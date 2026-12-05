@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.0-rc.3]
 ### Added
 - An up run verifies that each already-applied migration still matches its recorded checksum
   and aborts with `ChecksumMismatch` if one changed since it was applied. `apply` and `redo`
