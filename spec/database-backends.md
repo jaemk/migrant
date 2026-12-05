@@ -41,3 +41,22 @@ does not. See [repeatable-migrations.md](repeatable-migrations.md) REPEAT-6.
 Coverage: `migrant_lib/tests/sqlite.rs`; `server_dbs.rs` (postgres/mysql end-to-end,
 gated on POSTGRES_TEST_CONN_STR/MYSQL_TEST_CONN_STR, run via `test.sh` against docker
 databases).
+
+## BACKEND-7
+
+Setup upgrades an existing `__migrant_migrations` table that lacks any BACKEND-6 column
+(0.x through 1.0.0-rc.2 created a single nullable `tag` column):
+
+- postgres adds the missing columns in a transaction holding an exclusive table lock.
+- mysql adds the missing columns while holding the migration advisory lock, since its DDL
+  commits implicitly.
+- sqlite rebuilds the table in a `begin immediate` transaction (it cannot add a primary key
+  with `alter table`), carrying over the columns the old table has.
+
+Existing rows keep a null `checksum` and `is_repeatable` false, and get `id`s in storage
+order (sqlite: `rowid` order), which for the insert/delete-only legacy table is the order
+they were recorded in. Rows with a null `tag` are dropped and `tag` becomes `not null`. The
+columns are re-checked once the lock is held, so a concurrent setup does nothing.
+
+Coverage: `drivers::{sqlite,pg,mysql}::tests` (setup_upgrades_legacy_table; pg/mysql gated
+on the test connection env vars), `tests/migrant.rs` setup_upgrades_legacy_migrations_table.

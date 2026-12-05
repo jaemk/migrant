@@ -38,34 +38,11 @@
   inferred from file/tag order. `redo` and `apply --down` now target the most-recently-applied
   migration by this recorded order.
 
-  This is a one-time breaking change to the on-disk schema. If you don't need to preserve
-  applied history, the simplest upgrade is to drop the existing `__migrant_migrations` table
-  and let `migrant setup` recreate it. To upgrade an existing table in place instead, add the
-  missing columns and backfill them (existing rows can be left with `checksum` null):
-
-  ```sql
-  -- postgres
-  alter table __migrant_migrations add column id bigserial;
-  alter table __migrant_migrations add column checksum text;
-  alter table __migrant_migrations add column applied_at timestamptz not null default now();
-  alter table __migrant_migrations add column is_repeatable boolean not null default false;
-
-  -- sqlite
-  alter table __migrant_migrations add column id integer;
-  alter table __migrant_migrations add column checksum text;
-  alter table __migrant_migrations add column applied_at text not null default (datetime('now'));
-  alter table __migrant_migrations add column is_repeatable boolean not null default false;
-
-  -- mysql
-  alter table __migrant_migrations add column id bigint unsigned auto_increment unique;
-  alter table __migrant_migrations add column checksum text;
-  alter table __migrant_migrations add column applied_at timestamp not null default current_timestamp;
-  alter table __migrant_migrations add column is_repeatable boolean not null default false;
-  ```
-
-  Since applied order was not previously tracked, `id` will not necessarily reflect the
-  original apply order after an in-place upgrade; reconstruct it manually (e.g. from your own
-  deployment history) if order matters, or prefer the fresh-table path above.
+  `migrant setup` upgrades a table created by an earlier version in place: it adds the missing
+  columns (sqlite rebuilds the table, since it cannot add a primary key with `alter table`),
+  leaves existing rows with a null `checksum`, and drops rows with a null `tag`. Existing rows
+  are numbered in storage order, which for the old insert/delete-only table is the order they
+  were recorded in. Run `migrant setup` once after upgrading, before `apply`.
 
 ### Fixed
 - Timestamped tags may contain `_` in the name part (`[0-9]{14}_[a-z0-9_-]+`), as 0.x accepted;

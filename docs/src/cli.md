@@ -14,7 +14,8 @@ run from anywhere inside the project; migrant searches upward for the config.
 
 `migrant setup`
 : Verify database credentials and create the `__migrant_migrations` table if it
-  is missing.
+  is missing. A table created by migrant 0.x through 1.0.0-rc.2 (a single `tag`
+  column) is upgraded in place to the current schema, keeping its applied tags.
 
 `migrant which-config`
 : Print the path of the active `Migrant.toml`.

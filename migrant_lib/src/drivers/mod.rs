@@ -60,6 +60,60 @@ pub(crate) mod sql {
     pub static PG_MIGRATION_TABLE_EXISTS: &str =
         "select exists(select 1 from pg_tables where tablename = '__migrant_migrations');";
     pub static MYSQL_MIGRATION_TABLE_EXISTS: &str = "select exists(select 1 from information_schema.tables where table_name='__migrant_migrations' and table_schema = database()) as tag;";
+
+    // Column listings used to detect a table created by an older version
+    // (0.x through 1.0.0-rc.2 created a single nullable `tag` column).
+    // `to_regclass` resolves the table through the search path, the same way
+    // the unqualified DDL statements do.
+    pub static PG_TABLE_COLUMNS: &str = "select attname::text from pg_attribute where attrelid = to_regclass('__migrant_migrations') and attnum > 0 and not attisdropped;";
+    pub static SQLITE_TABLE_COLUMNS: &str = "pragma table_info(__migrant_migrations);";
+    pub static MYSQL_TABLE_COLUMNS: &str = "select column_name from information_schema.columns where table_name = '__migrant_migrations' and table_schema = database();";
+
+    // Per-column additions for upgrading a table from an older version. Adding
+    // the serial / auto_increment `id` numbers the existing rows in storage
+    // order, which for the insert-and-delete-only legacy table is insertion
+    // order.
+    pub static PG_ADD_COLUMNS: [(&str, &str); 4] = [
+        ("id", "alter table __migrant_migrations add column id serial primary key;"),
+        ("checksum", "alter table __migrant_migrations add column checksum text;"),
+        ("applied_at", "alter table __migrant_migrations add column applied_at timestamptz not null default now();"),
+        ("is_repeatable", "alter table __migrant_migrations add column is_repeatable boolean not null default false;"),
+    ];
+    pub static PG_TIGHTEN_TAG: &str = "delete from __migrant_migrations where tag is null; alter table __migrant_migrations alter column tag set not null;";
+    pub static MYSQL_ADD_COLUMNS: [(&str, &str); 4] = [
+        ("id", "alter table __migrant_migrations add column id integer not null auto_increment primary key first;"),
+        ("checksum", "alter table __migrant_migrations add column checksum text null;"),
+        ("applied_at", "alter table __migrant_migrations add column applied_at timestamp not null default current_timestamp;"),
+        ("is_repeatable", "alter table __migrant_migrations add column is_repeatable boolean not null default false;"),
+    ];
+    pub static MYSQL_TIGHTEN_TAG: [&str; 2] = [
+        "delete from __migrant_migrations where tag is null;",
+        "alter table __migrant_migrations modify column tag varchar(512) not null;",
+    ];
+}
+
+/// Every column of the current `__migrant_migrations` schema
+pub(crate) const TABLE_COLUMNS: [&str; 5] =
+    ["id", "tag", "checksum", "applied_at", "is_repeatable"];
+
+/// Columns of [`TABLE_COLUMNS`] missing from an existing table's `columns`
+pub(crate) fn missing_columns(columns: &[String]) -> Vec<&'static str> {
+    TABLE_COLUMNS
+        .iter()
+        .copied()
+        .filter(|want| !columns.iter().any(|c| c.eq_ignore_ascii_case(want)))
+        .collect()
+}
+
+/// What `setup_migration_table` did
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TableSetup {
+    /// The table was missing and has been created
+    Created,
+    /// The table was created by an older version and has been upgraded in place
+    Upgraded,
+    /// The table already had the current schema
+    Current,
 }
 
 /// One row of the `__migrant_migrations` bookkeeping table, in recorded
@@ -173,8 +227,9 @@ impl DbConnection {
         dispatch!(self, c => c.migration_table_exists())
     }
 
-    /// Create the `__migrant_migrations` table if missing, returning `true` if created
-    pub(crate) fn setup_migration_table(&mut self) -> Result<bool> {
+    /// Create the `__migrant_migrations` table if missing, or upgrade a table
+    /// created by an older version to the current schema
+    pub(crate) fn setup_migration_table(&mut self) -> Result<TableSetup> {
         dispatch!(self, c => c.setup_migration_table())
     }
 
@@ -293,6 +348,23 @@ mod tests {
                     && sql::INSERT_MIGRATION_MYSQL.contains(column),
                 "inserts must carry the {column} column"
             );
+        }
+    }
+
+    /// A legacy single-`tag` table is missing every other column; a current
+    /// table (in any case) is missing none.
+    #[test]
+    fn missing_columns_detects_legacy_tables() {
+        assert_eq!(
+            vec!["id", "checksum", "applied_at", "is_repeatable"],
+            super::missing_columns(&["tag".to_string()])
+        );
+        let current = ["ID", "tag", "checksum", "applied_at", "is_repeatable"].map(String::from);
+        assert!(super::missing_columns(&current).is_empty());
+        // Every column the upgrades add matches the current schema.
+        for adds in [sql::PG_ADD_COLUMNS, sql::MYSQL_ADD_COLUMNS] {
+            let added = adds.map(|(column, _)| column.to_string());
+            assert_eq!(vec!["tag"], super::missing_columns(&added));
         }
     }
 

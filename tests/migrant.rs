@@ -336,6 +336,61 @@ fn underscore_in_tag_name_applies_and_reloads() {
         .stdout(contains("[✓] 20260505000000_with_underscore"));
 }
 
+// `setup` upgrades a bookkeeping table created by 0.x through 1.0.0-rc.2 (a
+// single `tag` column), keeping its applied migrations applied.
+#[test]
+fn setup_upgrades_legacy_migrations_table() {
+    let dir = sqlite_project();
+    raw_migration(
+        dir.path(),
+        "20260101000000",
+        "first",
+        "create table first (x integer);",
+        "drop table first;",
+    );
+    raw_migration(
+        dir.path(),
+        "20260102000000",
+        "second",
+        "create table second (x integer);",
+        "drop table second;",
+    );
+    let db = rusqlite::Connection::open(dir.path().join("db.db")).expect("open db");
+    db.execute_batch(
+        "create table __migrant_migrations(tag text unique);
+         create table first (x integer);
+         insert into __migrant_migrations (tag) values ('20260101000000_first');",
+    )
+    .expect("create legacy table");
+    drop(db);
+
+    migrant()
+        .current_dir(dir.path())
+        .arg("setup")
+        .assert()
+        .success();
+    migrant()
+        .current_dir(dir.path())
+        .arg("apply")
+        .assert()
+        .success()
+        .stdout(contains("[✓] 20260101000000_first"))
+        .stdout(contains("[✓] 20260102000000_second"));
+    // The upgraded row reverts like any other.
+    migrant()
+        .current_dir(dir.path())
+        .args(["apply", "--down", "--step", "2"])
+        .assert()
+        .success();
+    migrant()
+        .current_dir(dir.path())
+        .arg("list")
+        .assert()
+        .success()
+        .stdout(contains("[ ] 20260101000000_first"))
+        .stdout(contains("[ ] 20260102000000_second"));
+}
+
 // A migration directory whose name is not a valid tag is rejected during
 // discovery, naming the directory.
 #[test]

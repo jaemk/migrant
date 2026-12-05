@@ -12,7 +12,9 @@ interactive prompts.
 ## CLIPRO-2
 
 `migrant setup` verifies database credentials and creates the `__migrant_migrations`
-tracking table if it does not exist.
+tracking table if it does not exist. An existing table missing any current column (as
+created by 0.x through 1.0.0-rc.2) is upgraded in place; see
+[database-backends.md](database-backends.md) BACKEND-7.
 
 ## CLIPRO-3
 
@@ -27,5 +29,6 @@ starting the interactive config-creation flow.
 database file path for SQLite.
 
 Coverage: `tests/migrant.rs` (kitchen_sink, no_config_errors_and_points_at_init,
-init_non_interactive_creates_config, init_rejects_invalid_database_type) and backend
+init_non_interactive_creates_config, init_rejects_invalid_database_type,
+setup_upgrades_legacy_migrations_table) and backend
 integration tests.

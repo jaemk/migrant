@@ -48,8 +48,8 @@
 - The `__migrant_migrations` bookkeeping table is now multi-column (`id`, `tag`, `checksum`,
   `applied_at`) instead of a single `tag` column. Applied order is tracked by `id` and is
   authoritative; `Down` targets the most-recently-applied migration by this recorded order,
-  not by scanning the defined migration list. This is a breaking change to the on-disk schema;
-  see the `migrant` CLI changelog for an upgrade note
+  not by scanning the defined migration list. `Config::setup` upgrades a table created by an
+  earlier version in place; see the `migrant` CLI changelog for details
 - A run now errors by default if the database records an applied tag absent from the defined
   migration set, or if it would apply migrations out of order. Opt out with
   `Migrator::allow_unknown_tags(true)` / `Migrator::allow_out_of_order(true)`
