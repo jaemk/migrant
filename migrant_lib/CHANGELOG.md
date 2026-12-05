@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.0.0-rc.4] (unreleased)
+### Fixed
+- Applied tags recorded by versions before 1.0.0-rc.3 are matched to their migrations again.
+  Those versions truncated a timestamped tag's name at its first `_`, recording
+  `20260505000000_s3_storage` as `20260505000000_s3`, so rc.3 reported them as unknown applied
+  tags (`Error::MigrationNotFound`) and showed them as unapplied. An applied tag now matches an
+  available migration if it is equal to it or to its legacy-truncated form. `Migrator`,
+  `migration_statuses`, `pending_migrations`, and `list` all use this matching
+- `Config::setup` rewrites legacy-truncated applied tags to the full tag of the migration they
+  belong to (postgres, mysql, sqlite). A truncated tag that could belong to more than one
+  available migration is not rewritten
+
 ## [1.0.0-rc.3]
 ### Added
 - `Migratable::checksum()` returns a sha256 checksum of a migration's up-SQL (`None` for

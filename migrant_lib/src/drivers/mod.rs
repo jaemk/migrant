@@ -45,6 +45,12 @@ pub(crate) mod sql {
         "insert into __migrant_migrations (tag, checksum, is_repeatable) values (?, ?, ?)";
     pub static REMOVE_MIGRATION_MYSQL: &str = "delete from __migrant_migrations where tag = ?";
 
+    // Rename a recorded tag in place (legacy truncated tag -> full tag), keeping
+    // the row's id, checksum and application order.
+    pub static RENAME_TAG_PG_SQLITE: &str =
+        "update __migrant_migrations set tag = $1 where tag = $2";
+    pub static RENAME_TAG_MYSQL: &str = "update __migrant_migrations set tag = ? where tag = ?";
+
     // A repeatable migration keeps one row, updated in place on each re-run, so
     // its `id` (and therefore recorded application order) is preserved.
     // `applied_at` is refreshed explicitly because the column default only
@@ -256,6 +262,11 @@ impl DbConnection {
     /// keeps its `id` and recorded application order is unchanged.
     pub(crate) fn update_tag(&mut self, tag: &str, checksum: Option<&str>) -> Result<()> {
         dispatch!(self, c => c.update_tag(tag, checksum))
+    }
+
+    /// Rename a recorded tag in place, keeping the row's id and checksum
+    pub(crate) fn rename_tag(&mut self, from: &str, to: &str) -> Result<()> {
+        dispatch!(self, c => c.rename_tag(from, to))
     }
 
     /// Remove a migration tag from the applied set

@@ -166,6 +166,12 @@ impl PgConn {
         Ok(())
     }
 
+    pub(crate) fn rename_tag(&mut self, from: &str, to: &str) -> Result<()> {
+        self.client
+            .execute(sql::RENAME_TAG_PG_SQLITE, &[&to, &from])?;
+        Ok(())
+    }
+
     pub(crate) fn remove_tag(&mut self, tag: &str) -> Result<()> {
         self.client
             .execute(sql::REMOVE_MIGRATION_PG_SQLITE, &[&tag])?;
@@ -345,6 +351,14 @@ mod tests {
             .unwrap()
             .get(0);
         assert_eq!(id_before, id_after, "the row keeps its recorded order");
+
+        // A rename changes the tag in place, keeping the row's position.
+        conn.rename_tag("alter1", "alter1-renamed").unwrap();
+        assert_eq!(
+            record("alter1-renamed", None, false),
+            conn.applied_records().unwrap()[1]
+        );
+        conn.rename_tag("alter1-renamed", "alter1").unwrap();
 
         conn.remove_tag("alter2").unwrap();
         assert_eq!(2, conn.applied_records().unwrap().len());

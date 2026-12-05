@@ -14,7 +14,8 @@ interactive prompts.
 `migrant setup` verifies database credentials and creates the `__migrant_migrations`
 tracking table if it does not exist. An existing table missing any current column (as
 created by 0.x through 1.0.0-rc.2) is upgraded in place; see
-[database-backends.md](database-backends.md) BACKEND-7.
+[database-backends.md](database-backends.md) BACKEND-7. Applied tags recorded in the
+legacy-truncated form (before 1.0.0-rc.3) are rewritten to the full tag; see BACKEND-8.
 
 ## CLIPRO-3
 
@@ -30,5 +31,5 @@ database file path for SQLite.
 
 Coverage: `tests/migrant.rs` (kitchen_sink, no_config_errors_and_points_at_init,
 init_non_interactive_creates_config, init_rejects_invalid_database_type,
-setup_upgrades_legacy_migrations_table) and backend
+setup_upgrades_legacy_migrations_table, setup_rewrites_legacy_truncated_tags) and backend
 integration tests.

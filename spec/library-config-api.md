@@ -16,8 +16,9 @@ CLI-compatible tag mode.
 ## LIBRAR-3
 
 `Config::setup()` verifies the database connection and creates the migration tracking
-table if missing, or upgrades one created by an earlier version (BACKEND-7). It returns
-`true` only when the table was created.
+table if missing, or upgrades one created by an earlier version (BACKEND-7). It also
+rewrites applied tags recorded in the legacy-truncated form to the full tag (BACKEND-8). It
+returns `true` only when the table was created.
 
 ## LIBRAR-4
 

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use log::{debug, error, info};
+use log::{debug, error, info, warn};
 
 use crate::drivers::{AppliedRecord, DbConnection, TableSetup};
 use crate::errors::*;
@@ -47,6 +47,11 @@ pub struct Config {
     /// `applied`. Lets the migrator recognize a recorded repeatable migration
     /// even when its tag is no longer in the available set.
     pub(crate) recorded_repeatable: HashSet<String>,
+    /// Full tag -> the legacy-truncated tag the database still records it
+    /// under (see [`tags::legacy_truncated`]). `applied`, `recorded_checksums`
+    /// and `recorded_repeatable` are keyed by the full tag; this maps it back
+    /// to the row so removal and in-place updates still find it.
+    pub(crate) legacy_recorded: HashMap<String, String>,
     pub(crate) migrations: Option<Vec<Box<dyn Migratable>>>,
     pub(crate) cli_compatible: bool,
     conn: Arc<Mutex<Option<DbConnection>>>,
@@ -67,6 +72,7 @@ impl Config {
             applied: vec![],
             recorded_checksums: HashMap::new(),
             recorded_repeatable: HashSet::new(),
+            legacy_recorded: HashMap::new(),
             migrations: None,
             cli_compatible: false,
             conn: Arc::new(Mutex::new(None)),
@@ -420,7 +426,30 @@ impl Config {
     /// `Config::reload`). Used by the migrator so a run stays on the
     /// connection its advisory lock was acquired on.
     pub(crate) fn refresh_applied(&mut self) -> Result<()> {
-        let records = self.load_applied_records()?;
+        let mut records = self.load_applied_records()?;
+        // Tags recorded by versions before 1.0.0-rc.3 are truncated at the first
+        // `_` of the name. Match them to the available migration they belong to
+        // so everything downstream (list, apply, down, the unknown-tag check)
+        // sees the full tag. `setup` rewrites the rows themselves.
+        self.legacy_recorded.clear();
+        if let Some(available) = self.available_tags() {
+            let applied: Vec<String> = records.iter().map(|r| r.tag.clone()).collect();
+            let plan = tags::plan_legacy_matches(&applied, &available);
+            for tag in &plan.ambiguous {
+                warn!(
+                    "Applied tag `{}` is the legacy-truncated form of more than one \
+                     available migration, so it cannot be matched",
+                    tag
+                );
+            }
+            for (legacy, full) in plan.rewrites {
+                debug!("Matching legacy tag `{}` to `{}`", legacy, full);
+                for record in records.iter_mut().filter(|r| r.tag == legacy) {
+                    record.tag = full.clone();
+                }
+                self.legacy_recorded.insert(full, legacy);
+            }
+        }
         self.applied = records.iter().map(|r| r.tag.clone()).collect();
         self.recorded_repeatable = records
             .iter()
@@ -472,12 +501,62 @@ impl Config {
     /// Update an already-recorded tag's checksum and `applied_at` in place,
     /// used when a repeatable migration re-runs.
     pub(crate) fn update_migration_tag(&self, tag: &str, checksum: Option<&str>) -> Result<()> {
-        self.with_conn(|conn| conn.update_tag(tag, checksum))
+        let recorded = self.recorded_tag(tag);
+        self.with_conn(|conn| conn.update_tag(recorded, checksum))
     }
 
     /// Remove a given tag from the database migration table
     pub(crate) fn delete_migration_tag(&self, tag: &str) -> Result<()> {
-        self.with_conn(|conn| conn.remove_tag(tag))
+        let recorded = self.recorded_tag(tag);
+        self.with_conn(|conn| conn.remove_tag(recorded))
+    }
+
+    /// The tag a migration's row is recorded under: the legacy-truncated tag
+    /// if `setup` has not rewritten it yet, otherwise the tag itself.
+    fn recorded_tag<'a>(&'a self, tag: &'a str) -> &'a str {
+        self.legacy_recorded.get(tag).map_or(tag, String::as_str)
+    }
+
+    /// The full tags of the migrations being managed, or `None` if they cannot
+    /// be determined (no migration location is configured, or it cannot be
+    /// searched). Callers that only use this to match legacy tags treat `None`
+    /// as "nothing to match against".
+    fn available_tags(&self) -> Option<Vec<String>> {
+        match self.migrations {
+            Some(ref migrations) => Some(migrations.iter().map(|m| m.tag()).collect()),
+            None => {
+                let location = self.migration_location().ok()?;
+                let found = crate::ops::search_for_migrations(&location).ok()?;
+                Some(found.iter().map(Migratable::tag).collect())
+            }
+        }
+    }
+
+    /// Rewrite applied tags recorded in the legacy-truncated form (see
+    /// [`tags::legacy_truncated`]) to the full tag of the migration they belong
+    /// to. Tags that match more than one available migration are left as is.
+    fn rewrite_legacy_tags(&self) -> Result<()> {
+        let Some(available) = self.available_tags() else {
+            return Ok(());
+        };
+        let applied: Vec<String> = self
+            .with_conn(|conn| conn.applied_records())?
+            .into_iter()
+            .map(|r| r.tag)
+            .collect();
+        let plan = tags::plan_legacy_matches(&applied, &available);
+        for tag in &plan.ambiguous {
+            warn!(
+                "Applied tag `{}` is the legacy-truncated form of more than one \
+                 available migration; leaving it as is",
+                tag
+            );
+        }
+        for (legacy, full) in &plan.rewrites {
+            self.with_conn(|conn| conn.rename_tag(legacy, full))?;
+            info!("Rewrote legacy applied tag `{}` to `{}`", legacy, full);
+        }
+        Ok(())
     }
 
     /// Confirm the database can be accessed and setup the database
@@ -485,7 +564,11 @@ impl Config {
     ///
     /// A table created by an earlier version (0.x through 1.0.0-rc.2, a single
     /// `tag` column) is upgraded in place to the current schema, keeping its
-    /// applied tags. Returns `true` only if the table was created.
+    /// applied tags. Applied tags recorded before 1.0.0-rc.3, which truncated
+    /// a timestamped tag's name at its first `_` (`20260505000000_s3` for
+    /// `20260505000000_s3_storage`), are rewritten to the full tag of the
+    /// available migration they belong to, unless that is ambiguous. Returns
+    /// `true` only if the table was created.
     pub fn setup(&self) -> Result<bool> {
         debug!(" ** Confirming database credentials...");
         match self.settings.inner {
@@ -564,6 +647,9 @@ impl Config {
             TableSetup::Current => {
                 debug!("    - `__migrant_migrations` table already exists ✓");
             }
+        }
+        if outcome != TableSetup::Created {
+            self.rewrite_legacy_tags()?;
         }
         Ok(outcome == TableSetup::Created)
     }

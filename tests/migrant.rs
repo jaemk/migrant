@@ -391,6 +391,206 @@ fn setup_upgrades_legacy_migrations_table() {
         .stdout(contains("[ ] 20260102000000_second"));
 }
 
+/// Migrations whose directory names contain `_` in the name, as recorded by
+/// versions before 1.0.0-rc.3 (truncated at the first `_` of the name).
+fn legacy_tag_project() -> tempfile::TempDir {
+    let dir = sqlite_project();
+    raw_migration(
+        dir.path(),
+        "20261012000000",
+        "player_stats",
+        "create table player_stats (x integer);",
+        "drop table player_stats;",
+    );
+    raw_migration(
+        dir.path(),
+        "20261012000001",
+        "player_stats_backfill",
+        "create table player_stats_backfill (x integer);",
+        "drop table player_stats_backfill;",
+    );
+    raw_migration(
+        dir.path(),
+        "20261013000000",
+        "plain-name",
+        "create table plain_name (x integer);",
+        "drop table plain_name;",
+    );
+    dir
+}
+
+/// The tags in `__migrant_migrations`, in recorded order
+fn recorded_tags(dir: &std::path::Path) -> Vec<String> {
+    let db = rusqlite::Connection::open(dir.join("db.db")).expect("open db");
+    let mut stmt = db
+        .prepare("select tag from __migrant_migrations order by id")
+        .expect("prepare");
+    stmt.query_map([], |row| row.get::<_, String>(0))
+        .expect("query")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("collect tags")
+}
+
+// Tags recorded by versions before 1.0.0-rc.3 (truncated at the first `_` of
+// the name) are matched to their migrations: `list` shows them applied, `apply`
+// does not re-run them, and they revert like any other.
+#[test]
+fn legacy_truncated_tags_are_seen_as_applied() {
+    let dir = legacy_tag_project();
+    migrant()
+        .current_dir(dir.path())
+        .arg("setup")
+        .assert()
+        .success();
+    let db = rusqlite::Connection::open(dir.path().join("db.db")).expect("open db");
+    // The tables exist, so re-running any of these migrations would fail.
+    db.execute_batch(
+        "create table player_stats (x integer);
+         create table player_stats_backfill (x integer);
+         create table plain_name (x integer);
+         insert into __migrant_migrations (tag) values ('20261012000000_player');
+         insert into __migrant_migrations (tag) values ('20261012000001_player');
+         insert into __migrant_migrations (tag) values ('20261013000000_plain-name');",
+    )
+    .expect("record legacy tags");
+    drop(db);
+
+    migrant()
+        .current_dir(dir.path())
+        .arg("list")
+        .assert()
+        .success()
+        .stdout(contains("[✓] 20261012000000_player_stats"))
+        .stdout(contains("[✓] 20261012000001_player_stats_backfill"))
+        .stdout(contains("[✓] 20261013000000_plain-name"));
+    migrant()
+        .current_dir(dir.path())
+        .arg("apply")
+        .assert()
+        .success()
+        .stdout(contains("Applying").not());
+    // Matching alone leaves the rows as recorded.
+    assert_eq!(
+        vec![
+            "20261012000000_player",
+            "20261012000001_player",
+            "20261013000000_plain-name"
+        ],
+        recorded_tags(dir.path())
+    );
+
+    // A legacy-recorded migration reverts, removing its row.
+    migrant()
+        .current_dir(dir.path())
+        .args(["apply", "--down", "--step", "2"])
+        .assert()
+        .success();
+    assert_eq!(
+        vec!["20261012000000_player"],
+        recorded_tags(dir.path()),
+        "reverting removes the legacy-recorded rows"
+    );
+    migrant()
+        .current_dir(dir.path())
+        .arg("list")
+        .assert()
+        .success()
+        .stdout(contains("[✓] 20261012000000_player_stats"))
+        .stdout(contains("[ ] 20261012000001_player_stats_backfill"))
+        .stdout(contains("[ ] 20261013000000_plain-name"));
+}
+
+// `setup` upgrades a legacy table and rewrites its legacy-truncated tags to the
+// full tags, leaving the migrations applied.
+#[test]
+fn setup_rewrites_legacy_truncated_tags() {
+    let dir = legacy_tag_project();
+    let db = rusqlite::Connection::open(dir.path().join("db.db")).expect("open db");
+    db.execute_batch(
+        "create table __migrant_migrations(tag text unique);
+         create table player_stats (x integer);
+         create table player_stats_backfill (x integer);
+         insert into __migrant_migrations (tag) values ('20261012000000_player');
+         insert into __migrant_migrations (tag) values ('20261012000001_player');
+         insert into __migrant_migrations (tag) values ('20990101000000_not-a-migration');",
+    )
+    .expect("create legacy table");
+    drop(db);
+
+    migrant()
+        .current_dir(dir.path())
+        .arg("setup")
+        .assert()
+        .success();
+    assert_eq!(
+        vec![
+            "20261012000000_player_stats",
+            "20261012000001_player_stats_backfill",
+            // Matches no available migration, so it is left as recorded.
+            "20990101000000_not-a-migration",
+        ],
+        recorded_tags(dir.path())
+    );
+    // Running setup again changes nothing.
+    migrant()
+        .current_dir(dir.path())
+        .arg("setup")
+        .assert()
+        .success();
+    assert_eq!(3, recorded_tags(dir.path()).len());
+
+    migrant()
+        .current_dir(dir.path())
+        .args(["apply", "--allow-unknown-tags"])
+        .assert()
+        .success()
+        .stdout(contains("[✓] 20261012000000_player_stats"))
+        .stdout(contains("[✓] 20261013000000_plain-name"));
+}
+
+// A legacy-truncated tag that could belong to more than one migration is not
+// rewritten and is reported as an unknown applied tag.
+#[test]
+fn ambiguous_legacy_tag_is_not_rewritten() {
+    let dir = sqlite_project();
+    raw_migration(
+        dir.path(),
+        "20260505000000",
+        "s3_storage",
+        "create table s3_storage (x integer);",
+        "drop table s3_storage;",
+    );
+    raw_migration(
+        dir.path(),
+        "20260505000000",
+        "s3_cache",
+        "create table s3_cache (x integer);",
+        "drop table s3_cache;",
+    );
+    let db = rusqlite::Connection::open(dir.path().join("db.db")).expect("open db");
+    db.execute_batch(
+        "create table __migrant_migrations(tag text unique);
+         insert into __migrant_migrations (tag) values ('20260505000000_s3');",
+    )
+    .expect("create legacy table");
+    drop(db);
+
+    migrant()
+        .current_dir(dir.path())
+        .arg("setup")
+        .assert()
+        .success();
+    assert_eq!(vec!["20260505000000_s3"], recorded_tags(dir.path()));
+    migrant()
+        .current_dir(dir.path())
+        .arg("apply")
+        .assert()
+        .failure()
+        .stderr(contains(
+            "Applied migration `20260505000000_s3` is not among the available migrations",
+        ));
+}
+
 // A migration directory whose name is not a valid tag is rejected during
 // discovery, naming the directory.
 #[test]
