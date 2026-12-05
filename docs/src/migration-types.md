@@ -109,4 +109,4 @@ behavior.
 Tags must be unique and contain `[a-z0-9-]`. To interoperate with the `migrant`
 CLI (whose file migrations are timestamp-prefixed), call
 `Config::use_cli_compatible_tags(true)` before `use_migrations`/`reload`, which
-requires tags of the form `[0-9]{14}_[a-z0-9-]+`.
+requires tags of the form `[0-9]{14}_[a-z0-9_-]+`.

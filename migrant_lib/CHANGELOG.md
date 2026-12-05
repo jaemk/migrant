@@ -54,6 +54,11 @@
   migration set, or if it would apply migrations out of order. Opt out with
   `Migrator::allow_unknown_tags(true)` / `Migrator::allow_out_of_order(true)`
 
+### Fixed
+- Timestamped tags may contain `_` in the name part (`[0-9]{14}_[a-z0-9_-]+`), as 0.x accepted;
+  rc.2 applied such migrations from disk and then rejected their tag when read back from the
+  database. Migration directories with invalid names now error during discovery
+
 ## [1.0.0-rc.2]
 Breaking pre-1.0 release, continuing the API cleanup from rc.1.
 

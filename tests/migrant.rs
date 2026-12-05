@@ -298,6 +298,69 @@ fn edit_migration_up(dir: &std::path::Path, tag: &str, up: &str) {
     std::fs::write(mig_dir.join("up.sql"), up).expect("write up.sql");
 }
 
+// A migration directory with `_` in the name part (accepted by 0.x) applies,
+// and the tag read back from the database is not rejected on later runs.
+#[test]
+fn underscore_in_tag_name_applies_and_reloads() {
+    let dir = sqlite_project();
+    raw_migration(
+        dir.path(),
+        "20260505000000",
+        "with_underscore",
+        "create table us_tag (x integer);",
+        "drop table us_tag;",
+    );
+    migrant()
+        .current_dir(dir.path())
+        .arg("setup")
+        .assert()
+        .success();
+    migrant()
+        .current_dir(dir.path())
+        .arg("apply")
+        .assert()
+        .success()
+        .stdout(contains("[✓] 20260505000000_with_underscore"));
+    // Nothing pending: reloads the saved tag from the database.
+    migrant()
+        .current_dir(dir.path())
+        .arg("apply")
+        .assert()
+        .success()
+        .stdout(contains("[✓] 20260505000000_with_underscore"));
+    migrant()
+        .current_dir(dir.path())
+        .arg("list")
+        .assert()
+        .success()
+        .stdout(contains("[✓] 20260505000000_with_underscore"));
+}
+
+// A migration directory whose name is not a valid tag is rejected during
+// discovery, naming the directory.
+#[test]
+fn invalid_migration_dir_name_errors_on_discovery() {
+    let dir = sqlite_project();
+    raw_migration(
+        dir.path(),
+        "20260505000000",
+        "Bad Name",
+        "create table bad_tag (x integer);",
+        "drop table bad_tag;",
+    );
+    migrant()
+        .current_dir(dir.path())
+        .arg("setup")
+        .assert()
+        .success();
+    migrant()
+        .current_dir(dir.path())
+        .arg("list")
+        .assert()
+        .failure()
+        .stderr(contains("20260505000000_Bad Name"));
+}
+
 // CLIMIG: `apply --step N --down` reverts at most N applied migrations
 // (newest-first) and stops early once nothing remains, mirroring the up
 // direction. Only the up direction was exercised before.
