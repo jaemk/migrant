@@ -69,6 +69,14 @@ pub(crate) fn search_for_migrations(mig_root: &Path) -> Result<Vec<FileMigration
             .file_name()
             .and_then(OsStr::to_str)
             .ok_or_else(|| err!(PathError, "Error extracting file-name from: {:?}", dir))?;
+        if !tags::is_valid_full_tag(full_name) {
+            bail!(
+                TagError,
+                "Invalid migration directory name: {:?} ({}), must follow `[0-9]{{14}}_[a-z0-9_-]+`",
+                full_name,
+                dir.display()
+            )
+        }
         let (stamp, tag) = full_name.split_once('_').ok_or_else(|| {
             err!(
                 TagError,

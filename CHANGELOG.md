@@ -67,6 +67,11 @@
   original apply order after an in-place upgrade; reconstruct it manually (e.g. from your own
   deployment history) if order matters, or prefer the fresh-table path above.
 
+### Fixed
+- Timestamped tags may contain `_` in the name part (`[0-9]{14}_[a-z0-9_-]+`), as 0.x accepted;
+  rc.2 applied such migrations from disk and then rejected their tag when read back from the
+  database. Migration directories with invalid names now error during discovery
+
 ### Removed
 - `apply --all`. Applying all pending migrations is now the default; use `--step N` if you
   need to control how many migrations move
