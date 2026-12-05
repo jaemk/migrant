@@ -1584,7 +1584,7 @@ dependencies = [
 
 [[package]]
 name = "migrant"
-version = "1.0.0-rc.3"
+version = "1.0.0-rc.4"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -1603,7 +1603,7 @@ dependencies = [
 
 [[package]]
 name = "migrant_lib"
-version = "1.0.0-rc.3"
+version = "1.0.0-rc.4"
 dependencies = [
  "chrono",
  "log",
