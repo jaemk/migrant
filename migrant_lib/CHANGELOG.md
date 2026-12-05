@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.0-rc.3]
 ### Added
 - `Migratable::checksum()` returns a sha256 checksum of a migration's up-SQL (`None` for
   `FnMigration`), recorded in the bookkeeping table when the migration is applied
