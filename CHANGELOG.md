@@ -38,34 +38,16 @@
   inferred from file/tag order. `redo` and `apply --down` now target the most-recently-applied
   migration by this recorded order.
 
-  This is a one-time breaking change to the on-disk schema. If you don't need to preserve
-  applied history, the simplest upgrade is to drop the existing `__migrant_migrations` table
-  and let `migrant setup` recreate it. To upgrade an existing table in place instead, add the
-  missing columns and backfill them (existing rows can be left with `checksum` null):
+  `migrant setup` upgrades a table created by an earlier version (0.x through 1.0.0-rc.2) in
+  place, so no manual SQL is needed: postgres adds the missing columns in a transaction under
+  an exclusive table lock, mysql adds them under the migration advisory lock, and sqlite
+  rebuilds the table, since it cannot add a primary key with `alter table`. Existing rows get
+  `id`s in the order they were inserted, a null `checksum` (so no drift check), and
+  `is_repeatable` false; rows with a null `tag` are dropped and `tag` becomes `not null`.
+  Concurrent `setup` runs are safe: the columns are re-checked once the lock is held.
 
-  ```sql
-  -- postgres
-  alter table __migrant_migrations add column id bigserial;
-  alter table __migrant_migrations add column checksum text;
-  alter table __migrant_migrations add column applied_at timestamptz not null default now();
-  alter table __migrant_migrations add column is_repeatable boolean not null default false;
-
-  -- sqlite
-  alter table __migrant_migrations add column id integer;
-  alter table __migrant_migrations add column checksum text;
-  alter table __migrant_migrations add column applied_at text not null default (datetime('now'));
-  alter table __migrant_migrations add column is_repeatable boolean not null default false;
-
-  -- mysql
-  alter table __migrant_migrations add column id bigint unsigned auto_increment unique;
-  alter table __migrant_migrations add column checksum text;
-  alter table __migrant_migrations add column applied_at timestamp not null default current_timestamp;
-  alter table __migrant_migrations add column is_repeatable boolean not null default false;
-  ```
-
-  Since applied order was not previously tracked, `id` will not necessarily reflect the
-  original apply order after an in-place upgrade; reconstruct it manually (e.g. from your own
-  deployment history) if order matters, or prefer the fresh-table path above.
+  Run `migrant setup` once after upgrading, before `apply`. `apply`, `status`, and the other
+  commands do not upgrade the table, and fail on the missing columns until `setup` has run.
 
 ### Fixed
 - Timestamped tags may contain `_` in the name part (`[0-9]{14}_[a-z0-9_-]+`), as 0.x accepted;

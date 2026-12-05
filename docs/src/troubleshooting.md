@@ -5,6 +5,13 @@
 Run `migrant setup` (or `Config::setup()` in the library) before applying
 migrations. It verifies credentials and creates the tracking table.
 
+## A column is missing from `__migrant_migrations` after upgrading
+
+migrant 0.x through 1.0.0-rc.2 created the tracking table with a single `tag`
+column. Run `migrant setup` (or `Config::setup()`) once to upgrade it in place;
+applied tags are kept, in the order they were recorded. Other commands do not
+upgrade the table.
+
 ## A PostgreSQL migration errors with "cannot run inside a transaction block"
 
 migrant wraps each migration in a transaction by default. Statements like

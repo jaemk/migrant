@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use log::{debug, error};
+use log::{debug, error, info};
 
-use crate::drivers::{AppliedRecord, DbConnection};
+use crate::drivers::{AppliedRecord, DbConnection, TableSetup};
 use crate::errors::*;
 use crate::macros::{bail, err};
 use crate::migratable::{validate_migrations, Migratable};
@@ -482,6 +482,10 @@ impl Config {
 
     /// Confirm the database can be accessed and setup the database
     /// migrations table if it doesn't already exist
+    ///
+    /// A table created by an earlier version (0.x through 1.0.0-rc.2, a single
+    /// `tag` column) is upgraded in place to the current schema, keeping its
+    /// applied tags. Returns `true` only if the table was created.
     pub fn setup(&self) -> Result<bool> {
         debug!(" ** Confirming database credentials...");
         match self.settings.inner {
@@ -548,14 +552,20 @@ impl Config {
         }
 
         debug!("\n ** Setting up migrations table");
-        let table_created = self.with_conn(|conn| conn.setup_migration_table())?;
-        if table_created {
-            debug!("    - migrations table missing");
-            debug!("    - `__migrant_migrations` table created ✓");
-        } else {
-            debug!("    - `__migrant_migrations` table already exists ✓");
+        let outcome = self.with_conn(|conn| conn.setup_migration_table())?;
+        match outcome {
+            TableSetup::Created => {
+                debug!("    - migrations table missing");
+                debug!("    - `__migrant_migrations` table created ✓");
+            }
+            TableSetup::Upgraded => {
+                info!("Upgraded `__migrant_migrations` table to the current schema");
+            }
+            TableSetup::Current => {
+                debug!("    - `__migrant_migrations` table already exists ✓");
+            }
         }
-        Ok(table_created)
+        Ok(outcome == TableSetup::Created)
     }
 
     /// Return the absolute path to the directory containing migration folders

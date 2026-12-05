@@ -3,7 +3,7 @@ MySQL driver
 */
 use mysql::{prelude::Queryable, Conn, Opts};
 
-use super::{sql, AppliedRecord};
+use super::{missing_columns, sql, AppliedRecord, TableSetup};
 use crate::errors::*;
 use crate::macros::{bail, err};
 
@@ -39,12 +39,42 @@ impl MySqlConn {
         Ok(rows[0] == 1)
     }
 
-    pub(crate) fn setup_migration_table(&mut self) -> Result<bool> {
-        if self.migration_table_exists()? {
-            return Ok(false);
+    pub(crate) fn setup_migration_table(&mut self) -> Result<TableSetup> {
+        if !self.migration_table_exists()? {
+            self.conn.query_drop(sql::MYSQL_CREATE_TABLE)?;
+            return Ok(TableSetup::Created);
         }
-        self.conn.query_drop(sql::MYSQL_CREATE_TABLE)?;
-        Ok(true)
+        if missing_columns(&self.table_columns()?).is_empty() {
+            return Ok(TableSetup::Current);
+        }
+        // MySQL DDL commits implicitly, so a transaction can't guard the
+        // upgrade. The migration advisory lock serializes concurrent setups
+        // instead; the columns are re-read once it is held.
+        self.acquire_lock()?;
+        let res = self.upgrade_table();
+        let _ = self.release_lock();
+        res
+    }
+
+    fn table_columns(&mut self) -> Result<Vec<String>> {
+        Ok(self.conn.query(sql::MYSQL_TABLE_COLUMNS)?)
+    }
+
+    /// Add the columns missing from a table created by an older version
+    fn upgrade_table(&mut self) -> Result<TableSetup> {
+        let missing = missing_columns(&self.table_columns()?);
+        if missing.is_empty() {
+            return Ok(TableSetup::Current);
+        }
+        for (column, stmt) in sql::MYSQL_ADD_COLUMNS {
+            if missing.contains(&column) {
+                self.conn.query_drop(stmt)?;
+            }
+        }
+        for stmt in sql::MYSQL_TIGHTEN_TAG {
+            self.conn.query_drop(stmt)?;
+        }
+        Ok(TableSetup::Upgraded)
     }
 
     pub(crate) fn applied_records(&mut self) -> Result<Vec<AppliedRecord>> {
@@ -168,8 +198,12 @@ mod tests {
             !conn.migration_table_exists().unwrap(),
             "no table before setup"
         );
-        assert!(conn.setup_migration_table().unwrap(), "table created");
-        assert!(!conn.setup_migration_table().unwrap(), "setup idempotent");
+        assert_eq!(TableSetup::Created, conn.setup_migration_table().unwrap());
+        assert_eq!(
+            TableSetup::Current,
+            conn.setup_migration_table().unwrap(),
+            "setup idempotent"
+        );
         assert!(conn.migration_table_exists().unwrap(), "table exists");
 
         conn.insert_tag("initial", Some("abc123"), false).unwrap();
@@ -214,6 +248,56 @@ mod tests {
         conn.remove_tag("alter1").unwrap();
         conn.remove_tag("initial").unwrap();
         assert_eq!(0, conn.applied_records().unwrap().len());
+
+        conn.execute_batch("drop table __migrant_migrations;")
+            .unwrap();
+
+        setup_upgrades_legacy_table(&mut conn);
+    }
+
+    /// A table created by 0.x through 1.0.0-rc.2 is upgraded in place, keeping
+    /// its tags in the order they were recorded. Runs inside
+    /// `migration_table_lifecycle` since both use the one table name.
+    fn setup_upgrades_legacy_table(conn: &mut MySqlConn) {
+        conn.execute_batch(
+            "create table __migrant_migrations(tag varchar(512) unique);
+             insert into __migrant_migrations (tag) values ('20170101000000_b');
+             insert into __migrant_migrations (tag) values ('20160101000000_a');
+             insert into __migrant_migrations (tag) values (null);
+             insert into __migrant_migrations (tag) values ('20180101000000_c');",
+        )
+        .unwrap();
+
+        assert_eq!(TableSetup::Upgraded, conn.setup_migration_table().unwrap());
+        assert_eq!(
+            TableSetup::Current,
+            conn.setup_migration_table().unwrap(),
+            "an upgraded table is current"
+        );
+        assert_eq!(
+            vec![
+                record("20170101000000_b", None, false),
+                record("20160101000000_a", None, false),
+                record("20180101000000_c", None, false),
+            ],
+            conn.applied_records().unwrap(),
+            "insertion order is kept and untagged rows are dropped"
+        );
+        conn.insert_tag("20190101000000_d", Some("abc"), true)
+            .unwrap();
+        assert_eq!(
+            record("20190101000000_d", Some("abc"), true),
+            conn.applied_records().unwrap()[3]
+        );
+        let stamped: Option<i64> = conn
+            .conn
+            .query_first("select count(*) from __migrant_migrations where applied_at is not null")
+            .unwrap();
+        assert_eq!(Some(4), stamped);
+        assert!(
+            conn.insert_tag("20190101000000_d", None, false).is_err(),
+            "tag stays unique"
+        );
 
         conn.execute_batch("drop table __migrant_migrations;")
             .unwrap();

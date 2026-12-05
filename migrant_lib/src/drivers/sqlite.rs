@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use rusqlite::Connection;
 
-use super::{sql, AppliedRecord};
+use super::{missing_columns, sql, AppliedRecord, TableSetup};
 use crate::errors::*;
 use crate::macros::err;
 
@@ -55,12 +55,28 @@ impl SqliteConn {
         Ok(exists)
     }
 
-    pub(crate) fn setup_migration_table(&self) -> Result<bool> {
-        if self.migration_table_exists()? {
-            return Ok(false);
+    pub(crate) fn setup_migration_table(&self) -> Result<TableSetup> {
+        if !self.migration_table_exists()? {
+            self.lock().execute(sql::SQLITE_CREATE_TABLE, [])?;
+            return Ok(TableSetup::Created);
         }
-        self.lock().execute(sql::SQLITE_CREATE_TABLE, [])?;
-        Ok(true)
+        let conn = self.lock();
+        if missing_columns(&table_columns(&conn)?).is_empty() {
+            return Ok(TableSetup::Current);
+        }
+        // `begin immediate` takes the write lock up front, so a concurrent
+        // setup waits here and then sees the upgraded table.
+        conn.execute_batch("begin immediate")?;
+        match upgrade_table(&conn) {
+            Ok(outcome) => {
+                conn.execute_batch("commit")?;
+                Ok(outcome)
+            }
+            Err(e) => {
+                let _ = conn.execute_batch("rollback");
+                Err(e)
+            }
+        }
     }
 
     pub(crate) fn applied_records(&self) -> Result<Vec<AppliedRecord>> {
@@ -149,6 +165,40 @@ impl SqliteConn {
     }
 }
 
+fn table_columns(conn: &Connection) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare(sql::SQLITE_TABLE_COLUMNS)?;
+    let columns = stmt
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(columns)
+}
+
+/// Rebuild a table created by an older version with the current schema.
+/// Sqlite cannot add a primary key column with `alter table`, so the rows are
+/// copied into a fresh table, in `rowid` (insertion) order so the new `id`s
+/// follow the order the tags were recorded in. Columns the old table already
+/// has are carried over; rows without a tag are dropped.
+fn upgrade_table(conn: &Connection) -> Result<TableSetup> {
+    let columns = table_columns(conn)?;
+    if missing_columns(&columns).is_empty() {
+        return Ok(TableSetup::Current);
+    }
+    let carried = ["tag", "checksum", "applied_at", "is_repeatable"]
+        .into_iter()
+        .filter(|want| columns.iter().any(|c| c.eq_ignore_ascii_case(want)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    conn.execute_batch(&format!(
+        "alter table __migrant_migrations rename to __migrant_migrations_old;
+         {create}
+         insert into __migrant_migrations ({carried})
+             select {carried} from __migrant_migrations_old where tag is not null order by rowid;
+         drop table __migrant_migrations_old;",
+        create = sql::SQLITE_CREATE_TABLE,
+    ))?;
+    Ok(TableSetup::Upgraded)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -169,8 +219,12 @@ mod tests {
             !conn.migration_table_exists().unwrap(),
             "no table before setup"
         );
-        assert!(conn.setup_migration_table().unwrap(), "table created");
-        assert!(!conn.setup_migration_table().unwrap(), "setup idempotent");
+        assert_eq!(TableSetup::Created, conn.setup_migration_table().unwrap());
+        assert_eq!(
+            TableSetup::Current,
+            conn.setup_migration_table().unwrap(),
+            "setup idempotent"
+        );
         assert!(conn.migration_table_exists().unwrap(), "table exists");
 
         conn.insert_tag("initial", Some("abc123"), false).unwrap();
@@ -268,6 +322,81 @@ mod tests {
             record("later", Some("ghi789"), true),
             conn.applied_records().unwrap()[2],
             "an in-place update marks the row repeatable"
+        );
+    }
+
+    /// A table created by 0.x through 1.0.0-rc.2 is upgraded in place, keeping
+    /// its tags in the order they were recorded.
+    #[test]
+    fn setup_upgrades_legacy_table() {
+        let conn = SqliteConn::open(MEMORY_PATH).unwrap();
+        conn.execute_batch(
+            "create table __migrant_migrations(tag text unique);
+             insert into __migrant_migrations (tag) values ('20170101000000_b');
+             insert into __migrant_migrations (tag) values ('20160101000000_a');
+             insert into __migrant_migrations (tag) values (null);
+             insert into __migrant_migrations (tag) values ('20180101000000_c');",
+        )
+        .unwrap();
+
+        assert_eq!(TableSetup::Upgraded, conn.setup_migration_table().unwrap());
+        assert_eq!(
+            TableSetup::Current,
+            conn.setup_migration_table().unwrap(),
+            "an upgraded table is current"
+        );
+        assert!(missing_columns(&table_columns(&conn.lock()).unwrap()).is_empty());
+        assert_eq!(
+            vec![
+                record("20170101000000_b", None, false),
+                record("20160101000000_a", None, false),
+                record("20180101000000_c", None, false),
+            ],
+            conn.applied_records().unwrap(),
+            "insertion order is kept and untagged rows are dropped"
+        );
+
+        // The upgraded table takes new rows like a freshly created one.
+        conn.insert_tag("20190101000000_d", Some("abc"), true)
+            .unwrap();
+        assert_eq!(
+            record("20190101000000_d", Some("abc"), true),
+            conn.applied_records().unwrap()[3]
+        );
+        let stamped: i64 = conn
+            .lock()
+            .query_row(
+                "select count(*) from __migrant_migrations where applied_at is not null",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(4, stamped);
+        let leftover: bool = conn
+            .lock()
+            .query_row(
+                "select exists(select 1 from sqlite_master where name = '__migrant_migrations_old')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!leftover, "the old table is dropped");
+    }
+
+    /// Columns an existing table already has are carried over by the rebuild.
+    #[test]
+    fn setup_upgrade_keeps_existing_columns() {
+        let conn = SqliteConn::open(MEMORY_PATH).unwrap();
+        conn.execute_batch(
+            "create table __migrant_migrations(tag text unique, checksum text);
+             insert into __migrant_migrations (tag, checksum) values ('a', 'sum-a');
+             insert into __migrant_migrations (tag, checksum) values ('b', null);",
+        )
+        .unwrap();
+        assert_eq!(TableSetup::Upgraded, conn.setup_migration_table().unwrap());
+        assert_eq!(
+            vec![record("a", Some("sum-a"), false), record("b", None, false)],
+            conn.applied_records().unwrap()
         );
     }
 
