@@ -6,7 +6,7 @@ backend feature (`sqlite`, `postgres`, `mysql`, or `all`):
 
 ```toml
 [dependencies]
-migrant_lib = { version = "1.0.0-rc.3", features = ["postgres"] }
+migrant_lib = { version = "1.0.0-rc.4", features = ["postgres"] }
 ```
 
 ## The pieces

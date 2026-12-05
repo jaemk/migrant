@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.0.0-rc.4] (unreleased)
+## [1.0.0-rc.4]
 ### Fixed
 - Applied tags recorded by versions before 1.0.0-rc.3 are matched to their migrations again.
   Those versions truncated a timestamped tag's name at its first `_`, recording the directory
