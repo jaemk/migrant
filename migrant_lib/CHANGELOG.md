@@ -46,10 +46,18 @@
   reference
 - `MigratableClone` is now a sealed trait and can no longer be implemented outside this crate
 - The `__migrant_migrations` bookkeeping table is now multi-column (`id`, `tag`, `checksum`,
-  `applied_at`) instead of a single `tag` column. Applied order is tracked by `id` and is
-  authoritative; `Down` targets the most-recently-applied migration by this recorded order,
-  not by scanning the defined migration list. `Config::setup` upgrades a table created by an
-  earlier version in place; see the `migrant` CLI changelog for details
+  `applied_at`, `is_repeatable`) instead of a single `tag` column. Applied order is tracked by
+  `id` and is authoritative; `Down` targets the most-recently-applied migration by this
+  recorded order, not by scanning the defined migration list.
+
+  `Config::setup` upgrades a table created by an earlier version (0.x through 1.0.0-rc.2) in
+  place: postgres adds the missing columns in a transaction under an exclusive table lock,
+  mysql adds them under the migration advisory lock, and sqlite rebuilds the table, since it
+  cannot add a primary key with `alter table`. Existing rows get `id`s in the order they were
+  inserted, a null `checksum`, and `is_repeatable` false; rows with a null `tag` are dropped
+  and `tag` becomes `not null`. `setup` still returns `true` only when it creates the table.
+  Call `Config::setup` once after upgrading, before running a `Migrator`: loading applied
+  state from an un-upgraded table fails on the missing columns
 - A run now errors by default if the database records an applied tag absent from the defined
   migration set, or if it would apply migrations out of order. Opt out with
   `Migrator::allow_unknown_tags(true)` / `Migrator::allow_out_of_order(true)`
