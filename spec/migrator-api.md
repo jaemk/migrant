@@ -73,7 +73,8 @@ Migrator::with_config(&config)
 By default, a run errors before applying anything if either check fails:
 
 - Unknown tags: the database records an applied tag that is not present in the defined
-  migration set.
+  migration set. An applied tag that is the legacy-truncated form of a defined tag is not
+  unknown (BACKEND-8).
 - Out of order: a pending migration would apply out of the order defined by the migration
   set, given what is already recorded as applied.
 

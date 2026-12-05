@@ -115,6 +115,12 @@ impl SqliteConn {
         Ok(())
     }
 
+    pub(crate) fn rename_tag(&self, from: &str, to: &str) -> Result<()> {
+        self.lock()
+            .execute(sql::RENAME_TAG_PG_SQLITE, rusqlite::params![to, from])?;
+        Ok(())
+    }
+
     pub(crate) fn remove_tag(&self, tag: &str) -> Result<()> {
         self.lock()
             .execute(sql::REMOVE_MIGRATION_PG_SQLITE, [tag])?;
@@ -381,6 +387,27 @@ mod tests {
             )
             .unwrap();
         assert!(!leftover, "the old table is dropped");
+    }
+
+    /// A rename changes one row's tag in place, keeping its id and checksum.
+    #[test]
+    fn rename_tag_keeps_the_row_in_place() {
+        let conn = SqliteConn::open(MEMORY_PATH).unwrap();
+        conn.setup_migration_table().unwrap();
+        conn.insert_tag("20260505000000_s3", Some("sum"), false)
+            .unwrap();
+        conn.insert_tag("20260506000000_other", None, false)
+            .unwrap();
+
+        conn.rename_tag("20260505000000_s3", "20260505000000_s3_storage")
+            .unwrap();
+        assert_eq!(
+            vec![
+                record("20260505000000_s3_storage", Some("sum"), false),
+                record("20260506000000_other", None, false),
+            ],
+            conn.applied_records().unwrap()
+        );
     }
 
     /// Columns an existing table already has are carried over by the rebuild.

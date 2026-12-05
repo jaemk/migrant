@@ -12,6 +12,25 @@ column. Run `migrant setup` (or `Config::setup()`) once to upgrade it in place;
 applied tags are kept, in the order they were recorded. Other commands do not
 upgrade the table.
 
+## An applied migration is "not among the available migrations" after upgrading
+
+Before 1.0.0-rc.3, a migration directory such as `20260505000000_s3_storage` was
+recorded as `20260505000000_s3` (the name cut at its first `_`). From rc.4 an
+applied tag also matches an available migration whose legacy-truncated form it
+equals, so `list` and `apply` work without changes. Run `migrant setup` (or
+`Config::setup()`) once to rewrite those rows to the full tag.
+
+If two migrations share a timestamp and a name prefix before the first `_`
+(`20260505000000_s3_storage` and `20260505000000_s3_cache`), a truncated
+`20260505000000_s3` cannot be attributed to either. It is not rewritten and is
+reported as an unknown applied tag. Update the row by hand to the intended full
+tag:
+
+```sql
+update __migrant_migrations set tag = '20260505000000_s3_storage'
+where tag = '20260505000000_s3';
+```
+
 ## A PostgreSQL migration errors with "cannot run inside a transaction block"
 
 migrant wraps each migration in a transaction by default. Statements like

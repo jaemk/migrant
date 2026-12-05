@@ -60,3 +60,25 @@ columns are re-checked once the lock is held, so a concurrent setup does nothing
 
 Coverage: `drivers::{sqlite,pg,mysql}::tests` (setup_upgrades_legacy_table; pg/mysql gated
 on the test connection env vars), `tests/migrant.rs` setup_upgrades_legacy_migrations_table.
+
+## BACKEND-8
+
+Before 1.0.0-rc.3 a timestamped tag was parsed as `[0-9]{14}_[a-z0-9-]+`, so the directory
+`20260505000000_s3_storage` was recorded as `20260505000000_s3`: the name cut at its first
+`_`. An applied tag matches an available migration if it equals the migration's tag, or
+(timestamped tags only) the migration's legacy-truncated tag: the same timestamp and the name
+cut at its first `_`. An exact match always wins. The applied state (`list`, `status`,
+`apply`, `redo`, the unknown-tag check) uses this matching, and removing or updating a
+legacy-recorded row addresses it by the tag it is recorded under.
+
+Setup rewrites each applied tag that is not an exact match but is the legacy-truncated form
+of exactly one available migration to that migration's full tag (an `update` of the row's
+`tag`, keeping its `id` and checksum), on postgres, mysql, and sqlite, logging each rewrite
+at info. A tag that is the legacy form of more than one available migration is left as
+recorded, with a warning, and stays an unknown applied tag. A rewrite is skipped when the
+full tag is already recorded. Setup skips the rewrite when the available migrations cannot
+be determined (no migration location, or a migration directory that fails discovery).
+
+Coverage: `tags::tests` (legacy matching), `drivers::{sqlite,pg,mysql}::tests` (rename),
+`tests/migrant.rs` legacy_truncated_tags_are_seen_as_applied,
+setup_rewrites_legacy_truncated_tags, ambiguous_legacy_tag_is_not_rewritten.

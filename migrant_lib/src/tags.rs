@@ -34,9 +34,182 @@ pub(crate) fn is_valid_opt_stamped_tag(tag: &str) -> bool {
     is_valid_simple_tag(tag) || is_valid_full_tag(tag)
 }
 
+/// The form a timestamped tag was recorded in before 1.0.0-rc.3.
+///
+/// Those versions parsed the directory name `[0-9]{14}_[a-z0-9-]+`, so a
+/// directory named `20260505000000_s3_storage` was recorded as
+/// `20260505000000_s3`: the name truncated at its first `_`. Returns `None`
+/// for a tag that is not timestamped, or whose name has no `_` (it was
+/// recorded unchanged).
+pub(crate) fn legacy_truncated(tag: &str) -> Option<&str> {
+    if !is_valid_full_tag(tag) {
+        return None;
+    }
+    // The stamp is 14 ascii digits followed by `_`, so the name starts at 15.
+    let name_end = tag[15..].find('_')?;
+    Some(&tag[..15 + name_end])
+}
+
+/// Applied tags rewritten, or left alone, by legacy-tag matching
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct LegacyPlan {
+    /// `(applied, full)`: the applied tag is the legacy-truncated form of
+    /// exactly one available tag, `full`
+    pub(crate) rewrites: Vec<(String, String)>,
+    /// Applied tags that are the legacy-truncated form of more than one
+    /// available tag, so cannot be attributed to either
+    pub(crate) ambiguous: Vec<String>,
+}
+
+/// Match applied tags against the available tags, allowing an applied tag to
+/// be the legacy-truncated form of an available timestamped tag (see
+/// [`legacy_truncated`]).
+///
+/// An applied tag that exactly equals an available tag always matches itself.
+/// Otherwise it is rewritten to the available tag it is the legacy form of,
+/// unless that is ambiguous (the same timestamp and name prefix on more than
+/// one available tag), or the available tag is already recorded exactly.
+/// Non-timestamped tags are never rewritten.
+pub(crate) fn plan_legacy_matches(applied: &[String], available: &[String]) -> LegacyPlan {
+    let mut plan = LegacyPlan::default();
+    for tag in applied {
+        if available.contains(tag) || !is_valid_full_tag(tag) {
+            continue;
+        }
+        let mut candidates = available
+            .iter()
+            .filter(|a| legacy_truncated(a) == Some(tag.as_str()));
+        match (candidates.next(), candidates.next()) {
+            (None, _) => {}
+            (Some(full), None) => {
+                let taken = applied.contains(full)
+                    || plan.rewrites.iter().any(|(_, claimed)| claimed == full);
+                if !taken {
+                    plan.rewrites.push((tag.clone(), full.clone()));
+                }
+            }
+            (Some(_), Some(_)) => plan.ambiguous.push(tag.clone()),
+        }
+    }
+    plan
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn v(tags: &[&str]) -> Vec<String> {
+        tags.iter().map(|t| (*t).to_owned()).collect()
+    }
+
+    #[test]
+    fn legacy_truncation() {
+        assert_eq!(
+            Some("20260505000000_s3"),
+            legacy_truncated("20260505000000_s3_storage")
+        );
+        assert_eq!(
+            Some("20261012000000_player"),
+            legacy_truncated("20261012000000_player_stats")
+        );
+        assert_eq!(
+            Some("20261012000001_player"),
+            legacy_truncated("20261012000001_player_stats_backfill")
+        );
+        // Hyphens are part of the legacy name; only `_` truncates.
+        assert_eq!(
+            Some("20260505000000_add-s3"),
+            legacy_truncated("20260505000000_add-s3_storage-v2")
+        );
+        // Recorded unchanged: no `_` in the name, or not timestamped.
+        assert_eq!(None, legacy_truncated("20260505000000_s3-storage"));
+        assert_eq!(None, legacy_truncated("create-users"));
+        assert_eq!(None, legacy_truncated("with_underscore"));
+        assert_eq!(None, legacy_truncated("2026_s3_storage"));
+    }
+
+    #[test]
+    fn legacy_matches_rewrite_to_the_full_tag() {
+        let available = v(&[
+            "20260505000000_s3_storage",
+            "20261012000000_player_stats",
+            "20261012000001_plain",
+        ]);
+        let applied = v(&[
+            "20260505000000_s3",
+            "20261012000000_player",
+            "20261012000001_plain",
+        ]);
+        let plan = plan_legacy_matches(&applied, &available);
+        assert_eq!(
+            vec![
+                (
+                    "20260505000000_s3".to_owned(),
+                    "20260505000000_s3_storage".to_owned()
+                ),
+                (
+                    "20261012000000_player".to_owned(),
+                    "20261012000000_player_stats".to_owned()
+                ),
+            ],
+            plan.rewrites
+        );
+        assert!(plan.ambiguous.is_empty());
+    }
+
+    #[test]
+    fn exact_matches_and_unknown_tags_are_left_alone() {
+        let available = v(&["20260505000000_s3_storage", "20260506000000_users"]);
+        // Already full, unknown, and a different timestamp with the same name.
+        let applied = v(&[
+            "20260505000000_s3_storage",
+            "20260507000000_gone",
+            "20260606000000_s3",
+        ]);
+        let plan = plan_legacy_matches(&applied, &available);
+        assert_eq!(LegacyPlan::default(), plan);
+    }
+
+    #[test]
+    fn an_exact_match_wins_over_a_legacy_match() {
+        // `..._s3` is itself available, so it is not the legacy form of
+        // `..._s3_storage` even though both share the timestamp.
+        let available = v(&["20260505000000_s3", "20260505000000_s3_storage"]);
+        let applied = v(&["20260505000000_s3"]);
+        assert_eq!(
+            LegacyPlan::default(),
+            plan_legacy_matches(&applied, &available)
+        );
+    }
+
+    #[test]
+    fn ambiguous_legacy_forms_are_not_rewritten() {
+        let available = v(&["20260505000000_s3_storage", "20260505000000_s3_cache"]);
+        let applied = v(&["20260505000000_s3"]);
+        let plan = plan_legacy_matches(&applied, &available);
+        assert!(plan.rewrites.is_empty());
+        assert_eq!(v(&["20260505000000_s3"]), plan.ambiguous);
+    }
+
+    #[test]
+    fn non_timestamped_tags_are_never_matched() {
+        let available = v(&["create-users", "add_nothing"]);
+        let applied = v(&["create", "add"]);
+        assert_eq!(
+            LegacyPlan::default(),
+            plan_legacy_matches(&applied, &available)
+        );
+    }
+
+    #[test]
+    fn a_legacy_tag_does_not_claim_an_already_recorded_full_tag() {
+        let available = v(&["20260505000000_s3_storage"]);
+        let applied = v(&["20260505000000_s3", "20260505000000_s3_storage"]);
+        assert_eq!(
+            LegacyPlan::default(),
+            plan_legacy_matches(&applied, &available)
+        );
+    }
 
     #[test]
     fn simple_tags() {

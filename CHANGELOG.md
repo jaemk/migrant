@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.0.0-rc.4] (unreleased)
+### Fixed
+- Applied tags recorded by versions before 1.0.0-rc.3 are matched to their migrations again.
+  Those versions truncated a timestamped tag's name at its first `_`, recording the directory
+  `20260505000000_s3_storage` as `20260505000000_s3`; rc.3 compares the full directory name, so
+  `apply` failed with `MigrationNotFound` and `list` showed such migrations as unapplied. An
+  applied tag now matches an available migration if it is equal to it or to its legacy-truncated
+  form (same timestamp, name cut at the first `_`). `list`, `status`, `apply`, `redo`, and the
+  unknown-tag check all use this matching, so nothing is re-applied or reported unknown
+- `migrant setup` rewrites legacy-truncated applied tags to the full tag of the migration they
+  belong to, and logs each rewrite. A truncated tag that could belong to more than one migration
+  (same timestamp and name prefix) is not rewritten, and is still reported as an unknown applied
+  tag
+
 ## [1.0.0-rc.3]
 ### Added
 - An up run verifies that each already-applied migration still matches its recorded checksum

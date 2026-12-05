@@ -16,6 +16,9 @@ run from anywhere inside the project; migrant searches upward for the config.
 : Verify database credentials and create the `__migrant_migrations` table if it
   is missing. A table created by migrant 0.x through 1.0.0-rc.2 (a single `tag`
   column) is upgraded in place to the current schema, keeping its applied tags.
+  Applied tags recorded before 1.0.0-rc.3, which cut a timestamped name at its
+  first `_` (`20260505000000_s3` for `20260505000000_s3_storage`), are rewritten
+  to the full tag. An ambiguous truncated tag is left as is.
 
 `migrant which-config`
 : Print the path of the active `Migrant.toml`.

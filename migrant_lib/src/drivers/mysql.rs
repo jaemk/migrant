@@ -108,6 +108,11 @@ impl MySqlConn {
         Ok(())
     }
 
+    pub(crate) fn rename_tag(&mut self, from: &str, to: &str) -> Result<()> {
+        self.conn.exec_drop(sql::RENAME_TAG_MYSQL, (to, from))?;
+        Ok(())
+    }
+
     pub(crate) fn remove_tag(&mut self, tag: &str) -> Result<()> {
         self.conn.exec_drop(sql::REMOVE_MIGRATION_MYSQL, (tag,))?;
         Ok(())
@@ -241,6 +246,14 @@ mod tests {
             .query_first("select id from __migrant_migrations where tag = 'alter2'")
             .unwrap();
         assert_eq!(id_before, id_after, "the row keeps its recorded order");
+
+        // A rename changes the tag in place, keeping the row's position.
+        conn.rename_tag("alter1", "alter1-renamed").unwrap();
+        assert_eq!(
+            record("alter1-renamed", None, false),
+            conn.applied_records().unwrap()[1]
+        );
+        conn.rename_tag("alter1-renamed", "alter1").unwrap();
 
         conn.remove_tag("alter2").unwrap();
         assert_eq!(2, conn.applied_records().unwrap().len());
