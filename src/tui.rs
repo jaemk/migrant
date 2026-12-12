@@ -353,10 +353,7 @@ mod tests {
 
         // apply a migration outside the app; config clones share the
         // same in-memory database
-        Migrator::with_config(&app.config)
-            .show_output(false)
-            .apply()
-            .unwrap();
+        Migrator::with_config(&app.config).step(1).apply().unwrap();
         assert_eq!(0, applied_count(&app));
 
         app.handle_key(key(KeyCode::Char('r')));

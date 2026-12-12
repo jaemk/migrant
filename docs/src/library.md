@@ -24,7 +24,7 @@ use migrant_lib::{Config, Migrator, Settings, EmbeddedMigration};
 
 # fn run() -> Result<(), Box<dyn std::error::Error>> {
 let settings = Settings::configure_sqlite()
-    .database_path("/abs/path/to/db.db")?
+    .database_path("/abs/path/to/db.db")
     .build()?;
 
 let mut config = Config::with_settings(settings);
@@ -37,12 +37,11 @@ config.use_migrations(&[
         .boxed(),
 ])?;
 
-// Apply everything. The migrator re-reads applied state from the database
-// itself, so no manual reload is needed before applying. `apply` returns a
-// `Report` of the tags it applied; an empty report means nothing was pending.
-let report = Migrator::with_config(&config)
-    .all(true)
-    .apply()?;
+// Apply every pending migration. The migrator re-reads applied state from the
+// database itself, so no manual reload is needed before applying. `apply`
+// returns a `Report` of the tags it applied; an empty report means nothing was
+// pending.
+let report = Migrator::with_config(&config).apply()?;
 println!("applied {} migration(s)", report.len());
 # Ok(())
 # }
@@ -82,13 +81,16 @@ first if you need it fresh.
 ```rust
 Migrator::with_config(&config)
     .direction(migrant_lib::Direction::Up) // or Down
-    .all(true)          // every remaining migration, not just the next
+    .step(2)            // at most 2; or .all(true) / .all(false)
     .force(migrant_lib::ForceMode::Off)    // or AcceptFailures / SkipFailures
     .fake(false)        // record without running SQL
     .synchronized(true) // advisory lock for server databases (default)
-    .show_output(true)
+    .show_output(true)  // print each migration (default false)
     .apply()?;
 ```
+
+By default an `Up` run applies every pending migration and a `Down` run reverts
+only the most recently applied one, the same as `migrant apply`.
 
 `ForceMode` controls failed-migration handling: `Off` (default) aborts the run,
 `AcceptFailures` continues and records the failed migration as applied,

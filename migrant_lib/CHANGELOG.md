@@ -6,9 +6,16 @@
   `Box<dyn std::error::Error + Send + Sync>`, displayed as the driver's message.
   `Error::driver_error()` returns it for downcasting to `rusqlite::Error`, `postgres::Error`,
   or `mysql::Error`, and `Error::is_driver()` tests for it
+- `Migrator::step(n)` runs at most `n` migrations in either direction, in one run (and one
+  advisory lock), stopping early when none remain
 
 ### Changed
 - An unparseable settings file is reported as `Error::Config` naming the file
+- `Migrator` applies every pending migration on an `Up` run by default, instead of just the
+  next one, matching `migrant apply`. A `Down` run still reverts one by default. Use
+  `.all(false)` or `.step(1)` for the previous `Up` behavior
+- `Migrator::show_output` defaults to `false`, so a library run no longer prints to stdout
+  unless asked
 
 ### Removed
 - `Error::Sqlite`, `Error::Postgres`, `Error::MySql`, and `Error::TomlDe`, along with their
