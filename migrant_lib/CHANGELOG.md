@@ -28,6 +28,10 @@
   two-argument `Result<T, E>`
 - The server settings builders' `database_name`, `database_user`, `database_password`, and
   `database_host` take `impl Into<String>`
+- `migration_statuses` and `pending_migrations` read applied state from the database on each
+  call, so they reflect a `Migrator` run without a `Config::reload`. Both now error when the
+  migrations table is missing (run `Config::setup` first), instead of reporting every migration
+  as unapplied
 - `Migratable` requires `Send + Sync`, and `apply_up`/`apply_down` return
   `Result<(), BoxError>`. `Config`, `Migrator`, `Report`, and `Error` are now `Send + Sync`
 - `FnMigration` accepts any `Fn(ConnConfig) -> Result<(), E> + Send + Sync + 'static` where

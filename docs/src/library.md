@@ -45,10 +45,9 @@ println!("applied {} migration(s)", report.len());
 # }
 ```
 
-`Config::reload()` re-reads the applied set from the database and returns a
-fresh `Config`. It is only needed when *your* code inspects applied state (for
-example via `migration_statuses`) after applying; `Migrator::apply` refreshes
-its own view.
+`Migrator::apply`, `migration_statuses`, and `pending_migrations` read applied
+state from the database themselves. `Config::reload()` is only needed to pick up
+changes to a settings file.
 
 ## Settings builders
 
@@ -71,8 +70,8 @@ and a relative sqlite `database_path` is an error, so give an absolute path (or
 
 `migration_statuses(&config)` returns every managed migration with an `applied`
 flag; `pending_migrations(&config)` returns just the un-applied tags, in the
-order they would run. Both read the config's current applied set, so `reload()`
-first if you need it fresh.
+order they would run. Both query the database on each call, so they reflect a
+`Migrator` run on the same config without a `reload()`.
 
 ## The Migrator
 
