@@ -96,6 +96,28 @@ only the most recently applied one, the same as `migrant apply`.
 `AcceptFailures` continues and records the failed migration as applied,
 `SkipFailures` continues without recording it so the next run retries it.
 
+## Errors
+
+Every fallible call returns `migrant_lib::Error`, a `#[non_exhaustive]` enum with
+`is_*` predicates. A migration that fails aborts the run with
+`Error::MigrationFailed { tag, direction, source }`, where `source` is the
+migration's own error. `driver_error()` reaches the database driver's error
+through it, e.g:
+
+```rust
+# fn check(err: &migrant_lib::Error) {
+if let Some(e) = err
+    .driver_error()
+    .and_then(|e| e.downcast_ref::<migrant_lib::rusqlite::Error>())
+{
+    eprintln!("sqlite error code: {:?}", e.sqlite_error_code());
+}
+# }
+```
+
+`Error`, `Config`, `Migrator`, and `Report` are `Send + Sync`, so a `Config` can
+be moved to or shared with another thread.
+
 `synchronized` controls the advisory lock; see
 [Concurrency and locking](concurrency.md). Transaction wrapping is per migration;
 see [Migration types](migration-types.md) and [Transactions](transactions.md).

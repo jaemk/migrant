@@ -16,8 +16,8 @@ This should be run with `cargo run --example embedded_programmable --features sq
 */
 #[cfg(feature = "sqlite")]
 use migrant_lib::{
-    Config, ConnConfig, Direction, EmbeddedMigration, FileMigration, FnMigration, Migrator,
-    Settings,
+    BoxError, Config, ConnConfig, Direction, EmbeddedMigration, FileMigration, FnMigration,
+    Migrator, Settings,
 };
 #[cfg(feature = "sqlite")]
 use std::env;
@@ -30,7 +30,7 @@ mod migrations {
     pub struct AddUserData;
 
     impl AddUserData {
-        pub fn up(config: ConnConfig) -> Result<(), Box<dyn std::error::Error>> {
+        pub fn up(config: ConnConfig) -> Result<(), BoxError> {
             // Reuse the live connection held by the config -- this also
             // works for in-memory (`:memory:`) databases
             let handle = config.sqlite_connection()?;
@@ -45,7 +45,7 @@ mod migrations {
             }
             Ok(())
         }
-        pub fn down(config: ConnConfig) -> Result<(), Box<dyn std::error::Error>> {
+        pub fn down(config: ConnConfig) -> Result<(), BoxError> {
             let handle = config.sqlite_connection()?;
             let conn = handle.lock().unwrap();
             let people = ["james", "lauren", "bean"];

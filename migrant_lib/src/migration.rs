@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 
 use crate::config::Config;
 use crate::connection::ConnConfig;
-use crate::migratable::Migratable;
+use crate::migratable::{BoxError, Migratable};
 use crate::migrator::Direction;
 
 /// SQL comment directive that opts a single migration direction out of the
@@ -185,10 +185,7 @@ impl FileMigration {
         Box::new(self)
     }
 
-    fn apply_file(
-        config: &Config,
-        file: &Option<PathBuf>,
-    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn apply_file(config: &Config, file: &Option<PathBuf>) -> std::result::Result<(), BoxError> {
         if let Some(file) = file {
             let sql = std::fs::read_to_string(file)?;
             config.execute_sql(&sql)?;
@@ -198,11 +195,11 @@ impl FileMigration {
 }
 
 impl Migratable for FileMigration {
-    fn apply_up(&self, config: &Config) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn apply_up(&self, config: &Config) -> std::result::Result<(), BoxError> {
         Self::apply_file(config, &self.up)
     }
 
-    fn apply_down(&self, config: &Config) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn apply_down(&self, config: &Config) -> std::result::Result<(), BoxError> {
         Self::apply_file(config, &self.down)
     }
 
@@ -374,14 +371,14 @@ impl EmbeddedMigration {
 }
 
 impl Migratable for EmbeddedMigration {
-    fn apply_up(&self, config: &Config) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn apply_up(&self, config: &Config) -> std::result::Result<(), BoxError> {
         if let Some(ref up) = self.up {
             config.execute_sql(up.as_ref())?;
         }
         Ok(())
     }
 
-    fn apply_down(&self, config: &Config) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn apply_down(&self, config: &Config) -> std::result::Result<(), BoxError> {
         if let Some(ref down) = self.down {
             config.execute_sql(down.as_ref())?;
         }
@@ -433,8 +430,42 @@ impl Migratable for EmbeddedMigration {
 }
 
 /// No-op to use with `FnMigration`
-pub fn noop(_: ConnConfig) -> std::result::Result<(), Box<dyn std::error::Error>> {
+pub fn noop(_: ConnConfig) -> std::result::Result<(), BoxError> {
     Ok(())
+}
+
+mod private {
+    /// Sealing marker for [`MigrationFn`](super::MigrationFn)
+    pub trait Sealed {}
+}
+
+/// A function usable as an [`FnMigration`] direction:
+/// `Fn(ConnConfig) -> Result<(), E>` where `E` converts into a [`BoxError`]
+/// (any `std::error::Error + Send + Sync`, `anyhow::Error`, or a `BoxError`
+/// itself).
+///
+/// Implemented automatically for every such `Send + Sync + 'static` function or
+/// closure; it is sealed and cannot be implemented directly.
+pub trait MigrationFn: private::Sealed + Send + Sync + 'static {
+    /// Run the function, converting its error into a [`BoxError`]
+    fn call(&self, conn: ConnConfig) -> std::result::Result<(), BoxError>;
+}
+
+impl<F, E> private::Sealed for F
+where
+    F: Fn(ConnConfig) -> std::result::Result<(), E> + Send + Sync + 'static,
+    E: Into<BoxError>,
+{
+}
+
+impl<F, E> MigrationFn for F
+where
+    F: Fn(ConnConfig) -> std::result::Result<(), E> + Send + Sync + 'static,
+    E: Into<BoxError>,
+{
+    fn call(&self, conn: ConnConfig) -> std::result::Result<(), BoxError> {
+        self(conn).map_err(Into::into)
+    }
 }
 
 /// Define a programmable migration
@@ -453,7 +484,9 @@ pub fn noop(_: ConnConfig) -> std::result::Result<(), Box<dyn std::error::Error>
 /// # use migrant_lib::{FnMigration, ConnConfig};
 /// # fn main() { run().unwrap(); }
 /// # fn run() -> Result<(), Box<dyn std::error::Error>> {
-/// fn add_data(config: ConnConfig) -> Result<(), Box<dyn std::error::Error>> {
+/// // Any error type that converts into `migrant_lib::BoxError` works, e.g.
+/// // `std::io::Error`, a driver error, or `anyhow::Error`.
+/// fn add_data(config: ConnConfig) -> Result<(), std::io::Error> {
 ///     // do stuff...
 ///     Ok(())
 /// }
@@ -473,8 +506,8 @@ pub struct FnMigration<T, U> {
 
 impl<T, U> FnMigration<T, U>
 where
-    T: 'static + Clone + Fn(ConnConfig) -> std::result::Result<(), Box<dyn std::error::Error>>,
-    U: 'static + Clone + Fn(ConnConfig) -> std::result::Result<(), Box<dyn std::error::Error>>,
+    T: MigrationFn + Clone,
+    U: MigrationFn + Clone,
 {
     /// Create a new `FnMigration` with the given tag
     pub fn with_tag(tag: &str) -> Self {
@@ -487,7 +520,8 @@ where
 
     /// Function to use for `up` migrations
     ///
-    /// Function must have the signature `fn(ConnConfig) -> Result<(), Box<dyn std::error::Error>>`.
+    /// Any `Fn(ConnConfig) -> Result<(), E>` where `E: Into<BoxError>`; see
+    /// [`MigrationFn`].
     pub fn up(mut self, f_up: T) -> Self {
         self.up = Some(f_up);
         self
@@ -495,7 +529,8 @@ where
 
     /// Function to use for `down` migrations
     ///
-    /// Function must have the signature `fn(ConnConfig) -> Result<(), Box<dyn std::error::Error>>`.
+    /// Any `Fn(ConnConfig) -> Result<(), E>` where `E: Into<BoxError>`; see
+    /// [`MigrationFn`].
     pub fn down(mut self, f_down: U) -> Self {
         self.down = Some(f_down);
         self
@@ -509,19 +544,19 @@ where
 
 impl<T, U> Migratable for FnMigration<T, U>
 where
-    T: 'static + Clone + Fn(ConnConfig) -> std::result::Result<(), Box<dyn std::error::Error>>,
-    U: 'static + Clone + Fn(ConnConfig) -> std::result::Result<(), Box<dyn std::error::Error>>,
+    T: MigrationFn + Clone,
+    U: MigrationFn + Clone,
 {
-    fn apply_up(&self, config: &Config) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn apply_up(&self, config: &Config) -> std::result::Result<(), BoxError> {
         if let Some(ref up) = self.up {
-            up(ConnConfig::new(config))?;
+            up.call(ConnConfig::new(config))?;
         }
         Ok(())
     }
 
-    fn apply_down(&self, config: &Config) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn apply_down(&self, config: &Config) -> std::result::Result<(), BoxError> {
         if let Some(ref down) = self.down {
-            down(ConnConfig::new(config))?;
+            down.call(ConnConfig::new(config))?;
         }
         Ok(())
     }
@@ -759,7 +794,7 @@ mod tests {
 
         // Programmatic migrations report their down function too, so the
         // predicate means the same thing for every migration type.
-        type Noop = fn(ConnConfig) -> std::result::Result<(), Box<dyn std::error::Error>>;
+        type Noop = fn(ConnConfig) -> std::result::Result<(), BoxError>;
         assert!(FnMigration::with_tag("f")
             .up(noop)
             .down(noop)

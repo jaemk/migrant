@@ -10,7 +10,6 @@ use rusqlite::Connection;
 
 use super::{missing_columns, sql, AppliedRecord, TableSetup};
 use crate::errors::*;
-use crate::macros::err;
 
 /// Path value indicating an in-memory sqlite database
 pub(crate) const MEMORY_PATH: &str = ":memory:";
@@ -147,25 +146,19 @@ impl SqliteConn {
             // connection; roll it back so later operations aren't poisoned.
             let _ = conn.execute_batch("rollback");
         }
-        res.map_err(|e| err!(Migration, "{}", e))
+        res.driver()
     }
 
     pub(crate) fn begin(&self) -> Result<()> {
-        self.lock()
-            .execute_batch("begin")
-            .map_err(|e| err!(Migration, "{}", e))
+        self.lock().execute_batch("begin").driver()
     }
 
     pub(crate) fn commit(&self) -> Result<()> {
-        self.lock()
-            .execute_batch("commit")
-            .map_err(|e| err!(Migration, "{}", e))
+        self.lock().execute_batch("commit").driver()
     }
 
     pub(crate) fn rollback(&self) -> Result<()> {
-        self.lock()
-            .execute_batch("rollback")
-            .map_err(|e| err!(Migration, "{}", e))
+        self.lock().execute_batch("rollback").driver()
     }
 
     /// Sqlite has no cross-process advisory lock (a single connection already

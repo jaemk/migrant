@@ -9,6 +9,8 @@
 - `apply --step N` runs as a single run under one advisory lock (`Migrator::step`), instead of
   N separate runs. With `--force=skip-failures`, a skipped migration counts toward `N` and the
   run continues with the next one
+- A failed migration is reported as ``MigrationFailed: `<tag>` (<Direction>): <error>``,
+  naming the migration, instead of `MigrationError: Migration was unsuccessful...`
 
 ## [1.0.0-rc.4]
 ### Fixed

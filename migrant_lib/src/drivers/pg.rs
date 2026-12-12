@@ -191,27 +191,19 @@ impl PgConn {
         if stmt.is_empty() {
             return Ok(());
         }
-        self.client
-            .batch_execute(stmt)
-            .map_err(|e| err!(Migration, "{}", e))
+        self.client.batch_execute(stmt).driver()
     }
 
     pub(crate) fn begin(&mut self) -> Result<()> {
-        self.client
-            .batch_execute("begin")
-            .map_err(|e| err!(Migration, "{}", e))
+        self.client.batch_execute("begin").driver()
     }
 
     pub(crate) fn commit(&mut self) -> Result<()> {
-        self.client
-            .batch_execute("commit")
-            .map_err(|e| err!(Migration, "{}", e))
+        self.client.batch_execute("commit").driver()
     }
 
     pub(crate) fn rollback(&mut self) -> Result<()> {
-        self.client
-            .batch_execute("rollback")
-            .map_err(|e| err!(Migration, "{}", e))
+        self.client.batch_execute("rollback").driver()
     }
 
     /// Take the session-level advisory lock, blocking until it is available.
@@ -219,14 +211,14 @@ impl PgConn {
     pub(crate) fn acquire_lock(&mut self) -> Result<()> {
         self.client
             .execute("select pg_advisory_lock($1)", &[&ADVISORY_LOCK_KEY])
-            .map_err(|e| err!(Migration, "{}", e))?;
+            .driver()?;
         Ok(())
     }
 
     pub(crate) fn release_lock(&mut self) -> Result<()> {
         self.client
             .execute("select pg_advisory_unlock($1)", &[&ADVISORY_LOCK_KEY])
-            .map_err(|e| err!(Migration, "{}", e))?;
+            .driver()?;
         Ok(())
     }
 }

@@ -247,11 +247,11 @@ impl Config {
     /// mod migrations {
     ///     pub struct Custom;
     ///     impl Custom {
-    ///         pub fn up(_: migrant_lib::ConnConfig) -> Result<(), Box<dyn std::error::Error>> {
+    ///         pub fn up(_: migrant_lib::ConnConfig) -> Result<(), migrant_lib::BoxError> {
     ///             print!(" <[Up!]>");
     ///             Ok(())
     ///         }
-    ///         pub fn down(_: migrant_lib::ConnConfig) -> Result<(), Box<dyn std::error::Error>> {
+    ///         pub fn down(_: migrant_lib::ConnConfig) -> Result<(), migrant_lib::BoxError> {
     ///             print!(" <[Down!]>");
     ///             Ok(())
     ///         }

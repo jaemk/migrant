@@ -4,7 +4,8 @@ Typed Error variants and helpers.
 
 ## ERRORH-1
 
-`Error` variants cover the main failure modes: `Migration`, `MigrationNotFound`,
+`Error` variants cover the main failure modes: `Migration` (an unusable migration
+set or state), `MigrationFailed` (a migration's own failure; see ERRORH-7), `MigrationNotFound`,
 `MigrationOrdering` (an applied migration is out of definition order),
 `ChecksumMismatch` (an already-applied migration's SQL changed since it was
 recorded; see [checksum-drift-detection.md](checksum-drift-detection.md)),
@@ -17,7 +18,7 @@ an empty `Report` (see [migrator-api.md](migrator-api.md)).
 ## ERRORH-2
 
 `Error` exposes predicate methods for branching without matching the
-`#[non_exhaustive]` enum: `is_config`, `is_migration`, `is_migration_not_found`,
+`#[non_exhaustive]` enum: `is_config`, `is_migration`, `is_migration_failed`, `is_migration_not_found`,
 `is_migration_ordering`, `is_checksum_mismatch`, `is_shell_command`, `is_tag_error`,
 `is_invalid_db_kind`, `is_feature_required`, `is_driver`.
 
@@ -29,6 +30,22 @@ own message. `Error::driver_error()` returns the boxed error for downcasting to 
 driver type. No driver error type appears in `Error`'s variants or `From` impls, so a
 driver version upgrade is not a breaking change to `Error`. Settings file parse
 errors are `Error::Config` naming the file.
+
+## ERRORH-7
+
+A migration that fails while being applied aborts the run (without a force mode) with
+`Error::MigrationFailed { tag, direction, source }`, displayed as
+``MigrationFailed: `<tag>` (<Direction>): <source>``. `source` is a `BoxError` holding the
+migration's own error: an `Error` (usually `Error::Driver`, including for failed SQL and
+transaction statements) for file and embedded migrations, or the error a function migration or
+custom `Migratable` returned, unchanged. It is the variant's `std::error::Error::source`, and
+`Error::driver_error()` looks through it to the driver error.
+
+## ERRORH-8
+
+`Error`, `Config`, `Settings`, `Migrator`, `Report`, and `Box<dyn Migratable>` are `Send + Sync`:
+`Migratable` has `Send + Sync` supertraits, and `BoxError` is
+`Box<dyn std::error::Error + Send + Sync + 'static>`.
 
 ## ERRORH-3
 
@@ -50,4 +67,7 @@ explicitly defined migrations and from the migrator's load of the available set 
 file-discovered ones. See [repeatable-migrations.md](repeatable-migrations.md) REPEAT-7.
 
 Coverage: unit tests in `migrant_lib/src/errors.rs`, `tags.rs`; exercised throughout the
-integration tests.
+integration tests. ERRORH-7 and ERRORH-8: `migrant_lib/tests/sqlite.rs`
+`a_failed_sql_migration_keeps_its_tag_and_driver_error`,
+`function_migrations_accept_any_error_type`, `public_types_are_send_and_sync`,
+`a_config_can_be_moved_into_a_thread_and_applied_there`.
