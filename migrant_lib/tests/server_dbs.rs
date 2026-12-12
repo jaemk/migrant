@@ -27,9 +27,9 @@ fn parse_conn_str(conn_str: &str, default_port: u16) -> ConnParts {
 }
 
 fn apply_and_unapply(settings: &Settings) {
-    let mut config = Config::with_settings(settings.clone());
+    let config = Config::with_settings(settings.clone());
     config.setup().unwrap();
-    config
+    let config = config
         .use_migrations(&[
             EmbeddedMigration::with_tag("create-users")
                 .up("create table users (name varchar(64));")
@@ -81,9 +81,9 @@ fn apply_and_unapply(settings: &Settings) {
 /// runs as a phase of both the postgres and mysql end-to-end tests, sharing
 /// their database.
 fn assert_checksum_drift_detected(settings: &Settings) {
-    let mut config = Config::with_settings(settings.clone());
+    let config = Config::with_settings(settings.clone());
     config.setup().unwrap();
-    config
+    let config = config
         .use_migrations(&[EmbeddedMigration::with_tag("drift-probe")
             .up("create table if not exists drift_probe (x integer);")
             .down("drop table drift_probe;")
@@ -97,8 +97,7 @@ fn assert_checksum_drift_detected(settings: &Settings) {
         .unwrap();
 
     // Same tag, edited up-SQL: the recorded checksum no longer matches.
-    let mut config = Config::with_settings(settings.clone());
-    config
+    let config = Config::with_settings(settings.clone())
         .use_migrations(&[EmbeddedMigration::with_tag("drift-probe")
             .up("create table if not exists drift_probe (x integer, y integer);")
             .down("drop table drift_probe;")
@@ -144,8 +143,7 @@ fn assert_checksum_drift_detected(settings: &Settings) {
 #[cfg(any(feature = "postgres", feature = "mysql"))]
 fn assert_repeatable_reruns_in_place(settings: &Settings) {
     fn config_with_seed(settings: &Settings, seed: &'static str) -> Config {
-        let mut config = Config::with_settings(settings.clone());
-        config
+        Config::with_settings(settings.clone())
             .use_migrations(&[
                 EmbeddedMigration::with_tag("create-roles")
                     .up("create table if not exists roles (name varchar(64));")
@@ -156,8 +154,7 @@ fn assert_repeatable_reruns_in_place(settings: &Settings) {
                     .up(seed)
                     .boxed(),
             ])
-            .unwrap();
-        config
+            .unwrap()
     }
 
     let config = config_with_seed(settings, "insert into roles (name) values ('admin');");
@@ -325,8 +322,8 @@ fn assert_unsynchronized_run_skips_lock(conn_str: &str, settings: &Settings) {
     let settings = settings.clone();
     std::thread::spawn(move || {
         let run = || -> Result<(), migrant_lib::Error> {
-            let mut config = Config::with_settings(settings);
-            config.use_migrations(&[EmbeddedMigration::with_tag("unsync")
+            let config = Config::with_settings(settings);
+            let config = config.use_migrations(&[EmbeddedMigration::with_tag("unsync")
                 .up("select 1;")
                 .down("select 1;")
                 .boxed()])?;
@@ -367,8 +364,7 @@ fn assert_pg_schema_records_checksum_and_order(conn_str: &str, settings: &Settin
     let up_a = "create table users (name varchar(64));";
     let up_b = "insert into users (name) values ('james');";
 
-    let mut config = Config::with_settings(settings.clone());
-    config
+    let config = Config::with_settings(settings.clone())
         .use_migrations(&[
             EmbeddedMigration::with_tag("create-users")
                 .up(up_a)
@@ -455,8 +451,7 @@ fn assert_failed_migration_rolls_back(conn_str: &str, settings: &Settings) {
     let mut client = postgres::Client::connect(conn_str, postgres::NoTls).unwrap();
     client.batch_execute("drop table if exists good;").unwrap();
 
-    let mut config = Config::with_settings(settings.clone());
-    config
+    let config = Config::with_settings(settings.clone())
         .use_migrations(&[EmbeddedMigration::with_tag("bad")
             .up("create table good (x integer); insert into does_not_exist values (1);")
             .down("drop table good;")
@@ -496,8 +491,7 @@ fn assert_force_continues_holding_lock(conn_str: &str, settings: &Settings) {
     let mut client = postgres::Client::connect(conn_str, postgres::NoTls).unwrap();
     client.batch_execute("drop table if exists later;").unwrap();
 
-    let mut config = Config::with_settings(settings.clone());
-    config
+    let config = Config::with_settings(settings.clone())
         .use_migrations(&[
             EmbeddedMigration::with_tag("bad")
                 .up("insert into does_not_exist values (1);")
@@ -598,8 +592,7 @@ fn assert_mysql_schema_records_checksum_and_order(conn_str: &str, settings: &Set
     let up_a = "create table users (name varchar(64));";
     let up_b = "insert into users (name) values ('james');";
 
-    let mut config = Config::with_settings(settings.clone());
-    config
+    let config = Config::with_settings(settings.clone())
         .use_migrations(&[
             EmbeddedMigration::with_tag("create-users")
                 .up(up_a)

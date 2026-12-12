@@ -10,12 +10,11 @@ Runs `up`/`down` SQL loaded from files at runtime.
 ```rust
 use migrant_lib::FileMigration;
 
-# fn run() -> Result<(), Box<dyn std::error::Error>> {
+# fn run() {
 FileMigration::with_tag("create-users")
-    .up("migrations/create_users/up.sql")?
-    .down("migrations/create_users/down.sql")?
+    .up("migrations/create_users/up.sql")
+    .down("migrations/create_users/down.sql")
     .boxed();
-# Ok(())
 # }
 ```
 

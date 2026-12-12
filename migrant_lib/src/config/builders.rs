@@ -145,25 +145,25 @@ impl ServerSettingsBuilder {
 macro_rules! server_builder_methods {
     () => {
         /// **Required** -- Set the database name.
-        pub fn database_name(mut self, name: &str) -> Self {
+        pub fn database_name(mut self, name: impl Into<String>) -> Self {
             self.inner.database_name = Some(name.into());
             self
         }
 
         /// **Required** -- Set the database user.
-        pub fn database_user(mut self, user: &str) -> Self {
+        pub fn database_user(mut self, user: impl Into<String>) -> Self {
             self.inner.database_user = Some(user.into());
             self
         }
 
         /// **Required** -- Set the database password.
-        pub fn database_password(mut self, pass: &str) -> Self {
+        pub fn database_password(mut self, pass: impl Into<String>) -> Self {
             self.inner.database_password = Some(pass.into());
             self
         }
 
         /// Set the database host.
-        pub fn database_host(mut self, host: &str) -> Self {
+        pub fn database_host(mut self, host: impl Into<String>) -> Self {
             self.inner.database_host = Some(host.into());
             self
         }

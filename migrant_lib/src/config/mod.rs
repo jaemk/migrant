@@ -260,9 +260,9 @@ impl Config {
     ///
     /// let p = search_for_settings_file(&std::env::current_dir()?)
     ///     .ok_or_else(|| "Settings file not found")?;
-    /// let mut config = Config::from_settings_file(&p)?;
+    /// let config = Config::from_settings_file(&p)?;
     /// # #[cfg(any(feature="sqlite", feature="postgres", feature="mysql"))]
-    /// config.use_migrations(&[
+    /// let config = config.use_migrations(&[
     ///     EmbeddedMigration::with_tag("create-users-table")
     ///         .up(include_str!("../../migrations/embedded/create_users_table/up.sql"))
     ///         .down(include_str!("../../migrations/embedded/create_users_table/down.sql"))
@@ -285,9 +285,9 @@ impl Config {
     /// # fn main() { run().unwrap(); }
     /// ```
     pub fn use_migrations<T: AsRef<[Box<dyn Migratable>]>>(
-        &mut self,
+        mut self,
         migrations: T,
-    ) -> Result<&mut Self> {
+    ) -> Result<Self> {
         let migrations = migrations.as_ref();
         let mut seen = HashSet::with_capacity(migrations.len());
         for mig in migrations {
@@ -329,14 +329,14 @@ impl Config {
 
     /// Toggle cli compatible tag validation.
     ///
-    /// Returns `&mut Self` so it can be chained directly onto construction,
-    /// before `use_migrations`/`reload`:
+    /// Takes and returns `self` so it can be chained directly onto
+    /// construction, before `use_migrations`/`reload`:
     ///
     /// ```rust,no_run
     /// # fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// let mut config = migrant_lib::Config::from_settings_file("Migrant.toml")?;
-    /// config.use_cli_compatible_tags(true);
-    /// let config = config.reload()?;
+    /// let config = migrant_lib::Config::from_settings_file("Migrant.toml")?
+    ///     .use_cli_compatible_tags(true)
+    ///     .reload()?;
     /// # let _ = config;
     /// # Ok(())
     /// # }
@@ -350,7 +350,8 @@ impl Config {
     /// Tags must be prefixed with a timestamp, following: `[0-9]{14}_[a-z0-9_-]+`.
     /// When not enabled (the default), tag timestamps are optional and
     /// the migrant CLI tool will not be able to identify tags.
-    pub fn use_cli_compatible_tags(&mut self, compat: bool) -> &mut Self {
+    #[must_use]
+    pub fn use_cli_compatible_tags(mut self, compat: bool) -> Self {
         self.cli_compatible = compat;
         self
     }

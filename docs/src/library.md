@@ -27,15 +27,13 @@ let settings = Settings::configure_sqlite()
     .database_path("/abs/path/to/db.db")
     .build()?;
 
-let mut config = Config::with_settings(settings);
-config.setup()?; // create the __migrant_migrations table
-
-config.use_migrations(&[
+let config = Config::with_settings(settings).use_migrations(&[
     EmbeddedMigration::with_tag("create-users")
         .up("create table users (id integer primary key, name text);")
         .down("drop table users;")
         .boxed(),
 ])?;
+config.setup()?; // create the __migrant_migrations table
 
 // Apply every pending migration. The migrator re-reads applied state from the
 // database itself, so no manual reload is needed before applying. `apply`

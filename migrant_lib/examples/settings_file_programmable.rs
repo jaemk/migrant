@@ -18,7 +18,7 @@ use std::env;
 #[cfg(feature = "sqlite")]
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let dir = env::current_dir().unwrap();
-    let mut config = match migrant_lib::search_for_settings_file(&dir) {
+    let config = match migrant_lib::search_for_settings_file(&dir) {
         None => {
             Config::init_in(&dir)
                 .with_sqlite_options(
@@ -38,7 +38,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     // Define migrations
-    config.use_migrations(&[
+    let config = config.use_migrations(&[
         EmbeddedMigration::with_tag("create-users-table")
             .up("create table users (id integer primary key, name text);")
             .down("drop table users;")

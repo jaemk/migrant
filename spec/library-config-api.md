@@ -28,7 +28,7 @@ migration list. For in-memory SQLite the live connection is preserved across rel
 ## LIBRAR-5
 
 `Config::use_cli_compatible_tags(bool)` toggles timestamp-prefixed tag validation so
-library-managed migrations interoperate with CLI-created ones, and returns `&mut Self`
+library-managed migrations interoperate with CLI-created ones. It takes and returns `self`
 so it can be chained onto construction before `use_migrations`/`reload`;
 `is_cli_compatible()` reports the current mode.
 
@@ -62,6 +62,23 @@ instead of by reference.
 
 `MigratableClone` is a sealed trait: it can no longer be implemented outside this crate.
 
+## LIBRAR-11
+
+`Config::use_migrations(migrations)` takes `self` and returns `Result<Config>`, so it chains
+onto construction: `Config::with_settings(s).use_migrations(&[...])?`.
+
+## LIBRAR-12
+
+The settings builders (`SqliteSettingsBuilder`, `PostgresSettingsBuilder`,
+`MySqlSettingsBuilder`) and `SettingsFileInitializer` are re-exported at the crate root as well
+as from `migrant_lib::config`. The server builders' `database_name`, `database_user`,
+`database_password`, and `database_host` take `impl Into<String>`.
+
+## LIBRAR-13
+
+`migrant_lib::Result<T, E = Error>` defaults its error type, so a glob import
+(`use migrant_lib::*`) does not break a two-argument `Result<T, E>` in the importing module.
+
 Coverage: `tests/migrant.rs` (init_non_interactive_creates_config,
 init_rejects_invalid_database_type, init --default-from-env); doc examples in
-`migrant_lib/src/config/init.rs`.
+`migrant_lib/src/config/init.rs`. LIBRAR-11 to LIBRAR-13: `migrant_lib/tests/consumer_api.rs`.

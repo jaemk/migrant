@@ -54,7 +54,7 @@
 
 ```rust,no_run
 # fn run() -> Result<(), Box<dyn std::error::Error>> {
-let mut config = migrant_lib::Config::from_settings_file("path")?;
+let config = migrant_lib::Config::from_settings_file("path")?;
 fn up(_: migrant_lib::ConnConfig) -> Result<(), migrant_lib::BoxError> {
     print!(" Up!");
     Ok(())
@@ -66,7 +66,7 @@ fn down(_: migrant_lib::ConnConfig) -> Result<(), migrant_lib::BoxError> {
 }
 
 # #[cfg(any(feature="sqlite", feature="postgres", feature="mysql"))]
-config.use_migrations(&[
+let config = config.use_migrations(&[
     migrant_lib::FileMigration::with_tag("create-users-table")
         .up("migrations/embedded/create_users_table/up.sql")
         .down("migrations/embedded/create_users_table/down.sql")
@@ -179,7 +179,10 @@ mod stamp;
 mod tags;
 mod util;
 
-pub use crate::config::{Config, Settings};
+pub use crate::config::{
+    Config, MySqlSettingsBuilder, PostgresSettingsBuilder, Settings, SettingsFileInitializer,
+    SqliteSettingsBuilder,
+};
 pub use crate::connection::ConnConfig;
 pub use crate::errors::{Error, Result};
 pub use crate::migratable::{BoxError, Migratable};
