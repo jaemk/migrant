@@ -1,0 +1,130 @@
+# Upgrading to 1.0
+
+Changes needed when moving from 0.x (or a 1.0 release candidate) to 1.0. The
+[CLI changelog](https://github.com/jaemk/migrant/blob/main/CHANGELOG.md) and
+[migrant_lib changelog](https://github.com/jaemk/migrant/blob/main/migrant_lib/CHANGELOG.md)
+list every change.
+
+## Upgrade the migrations table first
+
+The `__migrant_migrations` table gained columns (`id`, `checksum`, `applied_at`,
+`is_repeatable`). Run setup once after upgrading, before anything else:
+
+```sh
+migrant setup
+```
+
+or `Config::setup()` from the library. It upgrades the table in place and
+rewrites tags that versions before 1.0.0-rc.3 recorded truncated at the first
+`_`. `apply`, `status`, and the library's `Migrator` fail on an un-upgraded
+table. Existing rows get a null checksum, so they are not drift-checked.
+
+## CLI
+
+- `apply` applies every pending migration. `--all` is gone; use `--step N` to
+  limit a run. `apply --down` still reverts one migration by default.
+- A run now errors on an applied tag that is not in the migration set, an
+  out-of-order pending migration, or an applied migration whose SQL changed
+  since it ran. Opt out per run with `--allow-unknown-tags`,
+  `--allow-out-of-order`, or `--allow-checksum-mismatch`.
+- `down.sql` is optional. A migration without one removes only its bookkeeping
+  row when reverted.
+- `--force` takes a mode: `accept-failures` (bare `--force`) or
+  `skip-failures`.
+- An up-to-date database is no longer an error.
+- Commands other than `init` error when no `Migrant.toml` is found, instead of
+  starting interactive setup.
+
+## Library
+
+### Cargo
+
+```toml
+[dependencies]
+migrant_lib = { version = "1", features = ["sqlite"] }
+```
+
+- Features are `sqlite`, `postgres`, `mysql`, and `all` (the `d-*` names are
+  removed). `bundled-sqlite` compiles in SQLite.
+- `rusqlite` is 0.44 and re-exported as `migrant_lib::rusqlite`. A crate that
+  also depends on `rusqlite` must use 0.44, since only one version can link
+  SQLite in a build.
+- Minimum supported Rust version is 1.89.
+
+### Config
+
+`Config::use_migrations` and `Config::use_cli_compatible_tags` take and return
+`self`:
+
+```rust,ignore
+// before
+let mut config = Config::with_settings(settings);
+config.use_migrations(&[...])?;
+
+// after
+let config = Config::with_settings(settings).use_migrations(&[...])?;
+```
+
+`Config::with_settings` takes `Settings` by value. Settings builder setters take
+and return `self`, and `database_path`/`migration_location` no longer return a
+`Result` (validation happens in `build()`).
+
+### Migrator
+
+- An `Up` run applies every pending migration by default (it applied one
+  before). Use `.step(1)` for the old behavior. A `Down` run reverts one.
+- `show_output` defaults to `false`.
+- `apply` returns a `Report` of the tags it ran. An empty report means nothing
+  was pending; `Error::MigrationComplete` and `swallow_completion` are removed.
+- `force` takes a `ForceMode`.
+- The strict checks above apply: `allow_unknown_tags`, `allow_out_of_order`,
+  and `allow_checksum_mismatch` opt out.
+- No `Config::reload()` is needed before `apply`, `migration_statuses`, or
+  `pending_migrations`. They read applied state from the database.
+
+### Function migrations
+
+Migration functions return any error convertible into `BoxError`
+(`Box<dyn Error + Send + Sync>`). A function returning `Box<dyn Error>` no
+longer compiles:
+
+```rust,ignore
+// before
+fn seed(conn: ConnConfig) -> Result<(), Box<dyn std::error::Error>> { ... }
+
+// after
+fn seed(conn: ConnConfig) -> Result<(), migrant_lib::BoxError> { ... }
+```
+
+`anyhow::Result<()>` and concrete error types also work. A custom `Migratable`
+must be `Send + Sync`, and its `apply_up`/`apply_down` return
+`Result<(), BoxError>`.
+
+### Errors
+
+- A failed migration is `Error::MigrationFailed { tag, direction, source }`
+  with the migration's own error as `source`.
+- Database driver errors are `Error::Driver`, replacing `Error::Sqlite`,
+  `Error::Postgres`, and `Error::MySql`. Downcast through `driver_error()`:
+
+  ```rust,ignore
+  if let Some(e) = err
+      .driver_error()
+      .and_then(|e| e.downcast_ref::<migrant_lib::rusqlite::Error>())
+  { ... }
+  ```
+
+- A bad settings file is `Error::Config` (was `Error::TomlDe`).
+  `Error::ChronoParse` is removed.
+- `Error`, `DbKind`, and `ForceMode` are `#[non_exhaustive]`; prefer the
+  `is_*` predicates over matching.
+
+### Renames and moves
+
+| 0.x | 1.0 |
+| --- | --- |
+| `migrant_lib::new` | `migrant_lib::create_migration` (returns `NewMigration`) |
+| `migrant_lib::list` | `migrant_lib::cli::list` |
+| `migrant_lib::shell`, `edit` | `migrant_lib::cli::shell`, `cli::edit` |
+| `MigrationStatus` fields | `tag()`, `applied()`, `repeatable()`, `stale()` |
+| `&Direction` arguments | `Direction` by value |
