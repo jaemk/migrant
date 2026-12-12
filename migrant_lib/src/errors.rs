@@ -13,9 +13,27 @@ pub enum Error {
     #[error("ConfigError: {0}")]
     Config(String),
 
-    /// Failure while applying or un-applying a migration
+    /// An unusable migration set or migration state, found before or between
+    /// migrations (a migration's own failure is [`Error::MigrationFailed`])
     #[error("MigrationError: {0}")]
     Migration(String),
+
+    /// A migration failed while being applied, aborting the run.
+    ///
+    /// `source` is the migration's own error: an [`Error`] (usually
+    /// [`Error::Driver`]) for SQL migrations, or whatever a function migration
+    /// or custom [`Migratable`](crate::Migratable) returned.
+    /// [`Error::driver_error`] looks through it.
+    #[error("MigrationFailed: `{tag}` ({direction}): {source}")]
+    MigrationFailed {
+        /// Tag of the failed migration
+        tag: String,
+        /// Direction it was being applied in
+        direction: crate::Direction,
+        /// The migration's error
+        #[source]
+        source: crate::BoxError,
+    },
 
     /// A referenced migration could not be found
     #[error("MigrationNotFound: {0}")]
@@ -103,12 +121,22 @@ impl Error {
         matches!(self, Error::Driver(_))
     }
 
-    /// The underlying database driver error, for [`Error::Driver`]
+    /// The underlying database driver error: the boxed error of an
+    /// [`Error::Driver`], including one that caused an
+    /// [`Error::MigrationFailed`]
     pub fn driver_error(&self) -> Option<&(dyn std::error::Error + Send + Sync + 'static)> {
         match self {
             Error::Driver(e) => Some(e.as_ref()),
+            Error::MigrationFailed { source, .. } => {
+                source.downcast_ref::<Error>().and_then(Error::driver_error)
+            }
             _ => None,
         }
+    }
+
+    /// `true` for [`Error::MigrationFailed`]
+    pub fn is_migration_failed(&self) -> bool {
+        matches!(self, Error::MigrationFailed { .. })
     }
 
     /// `true` for [`Error::Config`]
@@ -168,6 +196,14 @@ mod tests {
         assert!(Error::MigrationOrdering("y".to_string()).is_migration_ordering());
         assert!(Error::ChecksumMismatch("z".to_string()).is_checksum_mismatch());
         assert!(Error::FeatureRequired("sqlite").is_feature_required());
+        let failed = Error::MigrationFailed {
+            tag: "t".to_string(),
+            direction: crate::Direction::Down,
+            source: "boom".into(),
+        };
+        assert!(failed.is_migration_failed());
+        assert!(!failed.is_migration());
+        assert_eq!(failed.to_string(), "MigrationFailed: `t` (Down): boom");
     }
 
     #[test]

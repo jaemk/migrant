@@ -32,15 +32,23 @@ where
     }
 }
 
-/// A type that can be used to define database migrations
-pub trait Migratable: MigratableClone {
+/// The error a [`Migratable`] or function migration returns: any error that can
+/// cross threads, boxed. `?` converts most error types (driver errors,
+/// `std::io::Error`, `anyhow::Error`, ...) into it.
+pub type BoxError = Box<dyn std::error::Error + Send + Sync + 'static>;
+
+/// A type that can be used to define database migrations.
+///
+/// Migrations are `Send + Sync`, so a [`Config`] holding them can move to or be
+/// shared with other threads.
+pub trait Migratable: MigratableClone + Send + Sync {
     /// Define functionality that runs for `up` migrations
-    fn apply_up(&self, _: &Config) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn apply_up(&self, _: &Config) -> std::result::Result<(), BoxError> {
         Ok(())
     }
 
     /// Define functionality that runs for `down` migrations
-    fn apply_down(&self, _: &Config) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn apply_down(&self, _: &Config) -> std::result::Result<(), BoxError> {
         Ok(())
     }
 

@@ -40,14 +40,16 @@ EmbeddedMigration::with_tag("create-places")
 
 ## FnMigration
 
-Runs arbitrary Rust with the signature
-`fn(ConnConfig) -> Result<(), Box<dyn std::error::Error>>`. Use it for data
-migrations or anything SQL alone cannot express.
+Runs a Rust function or closure, `Fn(ConnConfig) -> Result<(), E>`, where `E`
+is any error convertible into `migrant_lib::BoxError`
+(`Box<dyn std::error::Error + Send + Sync>`): a concrete error type,
+`anyhow::Error`, or `BoxError` itself. Use it for data migrations or anything
+SQL alone cannot express. The function must be `Send + Sync + 'static`.
 
 ```rust
-use migrant_lib::{FnMigration, ConnConfig};
+use migrant_lib::{BoxError, FnMigration, ConnConfig};
 
-fn seed(conn: ConnConfig) -> Result<(), Box<dyn std::error::Error>> {
+fn seed(conn: ConnConfig) -> Result<(), BoxError> {
     // open a connection from conn.connect_string()? / conn.sqlite_connection()?
     Ok(())
 }

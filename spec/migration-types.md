@@ -13,8 +13,11 @@ so binaries need no migration files on disk.
 
 ## MIGTYPE-3
 
-`FnMigration` runs arbitrary Rust functions with signature
-`fn(ConnConfig) -> Result<(), Box<dyn std::error::Error>>` for up and down.
+`FnMigration` runs arbitrary Rust functions or closures for up and down: any
+`Fn(ConnConfig) -> Result<(), E> + Send + Sync + 'static` where `E: Into<BoxError>`
+(a concrete `std::error::Error + Send + Sync` type, `anyhow::Error`, `String`, or `BoxError`).
+The sealed `MigrationFn` trait names this bound. `Migratable::apply_up`/`apply_down` return
+`Result<(), BoxError>`.
 
 ## MIGTYPE-4
 

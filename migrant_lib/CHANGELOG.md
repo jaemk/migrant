@@ -10,8 +10,22 @@
   (`rusqlite/bundled`), so bundling no longer requires a matching direct `rusqlite` dependency
 - `Migrator::step(n)` runs at most `n` migrations in either direction, in one run (and one
   advisory lock), stopping early when none remain
+- `Error::MigrationFailed { tag, direction, source }`: a migration that fails aborts the run with
+  this variant, carrying the migration's own error as `source` (previously its message was
+  flattened into `Error::Migration`). `Error::driver_error()` looks through it to the driver
+  error, and `Error::is_migration_failed()` tests for it
+- `BoxError` (`Box<dyn std::error::Error + Send + Sync + 'static>`) and the sealed `MigrationFn`
+  trait, at the crate root
 
 ### Changed
+- `Migratable` requires `Send + Sync`, and `apply_up`/`apply_down` return
+  `Result<(), BoxError>`. `Config`, `Migrator`, `Report`, and `Error` are now `Send + Sync`
+- `FnMigration` accepts any `Fn(ConnConfig) -> Result<(), E> + Send + Sync + 'static` where
+  `E: Into<BoxError>`, including closures and functions returning a concrete error type or
+  `anyhow::Error`. A function returning `Box<dyn std::error::Error>` (not `Send + Sync`) no
+  longer compiles; return `BoxError` instead
+- Failed SQL and transaction statements in file and embedded migrations are `Error::Driver`
+  (wrapped in `Error::MigrationFailed`) instead of `Error::Migration`
 - Update `rusqlite` to 0.44 (re-exported as `migrant_lib::rusqlite`). An application that also
   depends on `rusqlite` must use 0.44, since only one version can link SQLite in a build
 - Minimum supported Rust version is 1.89, required by `rusqlite` 0.44

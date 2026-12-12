@@ -43,7 +43,7 @@ impl<'a> ConnConfig<'a> {
     ///
     /// ```rust,no_run
     /// # #[cfg(feature = "sqlite")]
-    /// fn add_data(config: migrant_lib::ConnConfig) -> Result<(), Box<dyn std::error::Error>> {
+    /// fn add_data(config: migrant_lib::ConnConfig) -> Result<(), migrant_lib::BoxError> {
     ///     let conn = config.sqlite_connection()?;
     ///     let conn = conn.lock().unwrap();
     ///     conn.execute("insert into users (name) values (?1)", ["me"])?;

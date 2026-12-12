@@ -132,27 +132,19 @@ impl MySqlConn {
         if stmt.is_empty() {
             return Ok(());
         }
-        self.conn
-            .query_drop(stmt)
-            .map_err(|e| err!(Migration, "{}", e))
+        self.conn.query_drop(stmt).driver()
     }
 
     pub(crate) fn begin(&mut self) -> Result<()> {
-        self.conn
-            .query_drop("begin")
-            .map_err(|e| err!(Migration, "{}", e))
+        self.conn.query_drop("begin").driver()
     }
 
     pub(crate) fn commit(&mut self) -> Result<()> {
-        self.conn
-            .query_drop("commit")
-            .map_err(|e| err!(Migration, "{}", e))
+        self.conn.query_drop("commit").driver()
     }
 
     pub(crate) fn rollback(&mut self) -> Result<()> {
-        self.conn
-            .query_drop("rollback")
-            .map_err(|e| err!(Migration, "{}", e))
+        self.conn.query_drop("rollback").driver()
     }
 
     /// Take the named advisory lock, blocking until it is available (a negative
@@ -162,7 +154,7 @@ impl MySqlConn {
         let got: Option<Option<i64>> = self
             .conn
             .query_first(format!("select get_lock('{}', -1)", ADVISORY_LOCK_NAME))
-            .map_err(|e| err!(Migration, "{}", e))?;
+            .driver()?;
         match got {
             Some(Some(1)) => Ok(()),
             _ => bail!(
@@ -176,7 +168,7 @@ impl MySqlConn {
     pub(crate) fn release_lock(&mut self) -> Result<()> {
         self.conn
             .query_drop(format!("select release_lock('{}')", ADVISORY_LOCK_NAME))
-            .map_err(|e| err!(Migration, "{}", e))
+            .driver()
     }
 }
 

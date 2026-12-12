@@ -7,7 +7,7 @@ use std::fmt;
 use crate::config::Config;
 use crate::errors::*;
 use crate::macros::bail;
-use crate::migratable::{validate_migrations, Migratable};
+use crate::migratable::{validate_migrations, BoxError, Migratable};
 use crate::ops;
 use crate::util::print_flush;
 use crate::DbKind;
@@ -765,7 +765,7 @@ impl Migrator {
                 self.println("  ✓");
                 Ok(Step::Applied { tag, repeatable })
             }
-            Err(msg) => {
+            Err(source) => {
                 if transactional {
                     // `with_conn` already rolled the connection back in place on
                     // the error (preserving the session and its advisory lock);
@@ -773,8 +773,13 @@ impl Migrator {
                     config.rollback_transaction();
                 }
                 self.println("");
+                let msg = source.to_string();
                 match self.force {
-                    ForceMode::Off => bail!(Migration, "Migration was unsuccessful...\n{}", msg),
+                    ForceMode::Off => Err(Error::MigrationFailed {
+                        tag,
+                        direction: self.direction,
+                        source,
+                    }),
                     ForceMode::AcceptFailures => {
                         self.println(&format!(
                             " ** Error ** (Continuing and recording the migration \
@@ -807,18 +812,18 @@ impl Migrator {
 
     /// Apply the migration in the current direction and record its bookkeeping
     /// row. Runs inside the caller's transaction (when one is active) so the two
-    /// are atomic. Returns the failure's display string on error.
+    /// are atomic.
     fn apply_and_record(
         &self,
         config: &Config,
         next: &dyn Migratable,
-    ) -> std::result::Result<(), String> {
+    ) -> std::result::Result<(), BoxError> {
         match self.direction {
             Direction::Up => next.apply_up(config),
             Direction::Down => next.apply_down(config),
-        }
-        .map_err(|e| e.to_string())?;
-        self.record_tag(config, next).map_err(|e| e.to_string())
+        }?;
+        self.record_tag(config, next)?;
+        Ok(())
     }
 
     /// Record the migration as applied (`Up`) or un-applied (`Down`) in the

@@ -11,9 +11,11 @@ This should be run with `cargo run --example in_memory_sqlite --features sqlite`
 
 #[cfg(feature = "sqlite")]
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    use migrant_lib::{Config, ConnConfig, EmbeddedMigration, FnMigration, Migrator, Settings};
+    use migrant_lib::{
+        BoxError, Config, ConnConfig, EmbeddedMigration, FnMigration, Migrator, Settings,
+    };
 
-    fn seed(conn: ConnConfig) -> Result<(), Box<dyn std::error::Error>> {
+    fn seed(conn: ConnConfig) -> Result<(), BoxError> {
         let handle = conn.sqlite_connection()?;
         let conn = handle.lock().unwrap();
         for name in ["james", "lauren", "bean"] {

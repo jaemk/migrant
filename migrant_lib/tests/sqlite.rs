@@ -3,18 +3,18 @@
 #![cfg(feature = "sqlite")]
 
 use migrant_lib::{
-    Config, ConnConfig, Direction, EmbeddedMigration, FileMigration, FnMigration, ForceMode,
-    Migratable, Migrator, Settings,
+    BoxError, Config, ConnConfig, Direction, EmbeddedMigration, FileMigration, FnMigration,
+    ForceMode, Migratable, Migrator, Settings,
 };
 
-fn seed_users(conn: ConnConfig) -> Result<(), Box<dyn std::error::Error>> {
+fn seed_users(conn: ConnConfig) -> Result<(), BoxError> {
     let handle = conn.sqlite_connection()?;
     let conn = handle.lock().unwrap();
     conn.execute("insert into users (name) values (?1)", ["james"])?;
     Ok(())
 }
 
-fn unseed_users(conn: ConnConfig) -> Result<(), Box<dyn std::error::Error>> {
+fn unseed_users(conn: ConnConfig) -> Result<(), BoxError> {
     let handle = conn.sqlite_connection()?;
     let conn = handle.lock().unwrap();
     conn.execute("delete from users where name = ?1", ["james"])?;
@@ -795,13 +795,13 @@ fn custom_migratable_applies_and_records_null_checksum() {
         tag: String,
     }
     impl Migratable for Custom {
-        fn apply_up(&self, config: &Config) -> Result<(), Box<dyn std::error::Error>> {
+        fn apply_up(&self, config: &Config) -> Result<(), BoxError> {
             let handle = config.sqlite_connection()?;
             let conn = handle.lock().unwrap();
             conn.execute_batch("create table custom_made (x integer);")?;
             Ok(())
         }
-        fn apply_down(&self, config: &Config) -> Result<(), Box<dyn std::error::Error>> {
+        fn apply_down(&self, config: &Config) -> Result<(), BoxError> {
             let handle = config.sqlite_connection()?;
             let conn = handle.lock().unwrap();
             conn.execute_batch("drop table custom_made;")?;
@@ -1719,4 +1719,98 @@ fn a_skipped_failure_counts_as_a_step() {
         .apply()
         .unwrap();
     assert_eq!(report.tags(), ["later"]);
+}
+
+#[test]
+fn a_failed_sql_migration_keeps_its_tag_and_driver_error() {
+    let config = failing_migration_config(false);
+    config.setup().unwrap();
+
+    let err = Migrator::with_config(&config).apply().unwrap_err();
+    assert!(err.is_migration_failed(), "got: {err:?}");
+    assert!(!err.is_driver());
+    match &err {
+        migrant_lib::Error::MigrationFailed { tag, direction, .. } => {
+            assert_eq!(tag, "bad");
+            assert_eq!(*direction, Direction::Up);
+        }
+        other => panic!("expected MigrationFailed, got: {other:?}"),
+    }
+    assert!(err.to_string().contains("`bad`"), "got: {err}");
+    let driver = err
+        .driver_error()
+        .and_then(|e| e.downcast_ref::<migrant_lib::rusqlite::Error>())
+        .expect("the rusqlite error is reachable through driver_error");
+    assert!(
+        driver.to_string().contains("does_not_exist"),
+        "got: {driver}"
+    );
+}
+
+fn fail_with_io(_: ConnConfig) -> Result<(), std::io::Error> {
+    Err(std::io::Error::other("disk on fire"))
+}
+
+#[test]
+fn function_migrations_accept_any_error_type() {
+    let settings = Settings::configure_sqlite().memory().build().unwrap();
+    let mut config = Config::with_settings(settings);
+    config
+        .use_migrations(&[
+            FnMigration::with_tag("closure")
+                .up(|conn: ConnConfig<'_>| -> Result<(), String> {
+                    let handle = conn.sqlite_connection().map_err(|e| e.to_string())?;
+                    let conn = handle.lock().unwrap();
+                    conn.execute_batch("create table from_closure (x integer);")
+                        .map_err(|e| e.to_string())
+                })
+                .down(migrant_lib::noop)
+                .boxed(),
+            FnMigration::with_tag("io")
+                .up(fail_with_io)
+                .down(migrant_lib::noop)
+                .boxed(),
+        ])
+        .unwrap();
+    config.setup().unwrap();
+
+    let err = Migrator::with_config(&config).apply().unwrap_err();
+    assert!(table_exists(&config, "from_closure"));
+    assert_eq!(applied_tags(&config.reload().unwrap()), ["closure"]);
+    let source = std::error::Error::source(&err).expect("MigrationFailed has a source");
+    let io = source
+        .downcast_ref::<std::io::Error>()
+        .expect("the function's own error is the source");
+    assert_eq!(io.to_string(), "disk on fire");
+    assert!(err.driver_error().is_none());
+}
+
+#[test]
+fn public_types_are_send_and_sync() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<Config>();
+    assert_send_sync::<Settings>();
+    assert_send_sync::<Migrator>();
+    assert_send_sync::<migrant_lib::Report>();
+    assert_send_sync::<migrant_lib::Error>();
+    assert_send_sync::<Box<dyn Migratable>>();
+}
+
+#[test]
+fn a_config_can_be_moved_into_a_thread_and_applied_there() {
+    let settings = Settings::configure_sqlite().memory().build().unwrap();
+    let config = migrations_config(&settings);
+    config.setup().unwrap();
+
+    let config = std::thread::spawn(move || {
+        Migrator::with_config(&config).apply().unwrap();
+        config
+    })
+    .join()
+    .unwrap();
+    assert_eq!(
+        applied_tags(&config.reload().unwrap()),
+        ["create-users", "seed-users"]
+    );
+    assert_eq!(1, user_count(&config));
 }

@@ -44,7 +44,9 @@
   prefixed with a timestamp, following: `[0-9]{14}_[a-z0-9_-]+`.
   See the [embedded_cli_compatible](https://github.com/jaemk/migrant/blob/main/migrant_lib/examples/embedded_cli_compatible.rs)
   example.
-- Function migrations must have the signature `fn(ConnConfig) -> Result<(), Box<dyn std::error::Error>>`.
+- Function migrations have the signature `fn(ConnConfig) -> Result<(), E>`, where `E` is any
+  error convertible into a `BoxError` (`Box<dyn Error + Send + Sync>`): a concrete error type,
+  `anyhow::Error`, or a `BoxError` itself. A closure works as long as it is `Send + Sync`.
   See the [embedded_programmable](https://github.com/jaemk/migrant/blob/main/migrant_lib/examples/embedded_programmable.rs)
   example for a working sample of function migrations.
 - When working with embedded and function migrations, the respective database feature must be
@@ -53,12 +55,12 @@
 
 ```rust
 let mut config = migrant_lib::Config::from_settings_file("path")?;
-fn up(_: migrant_lib::ConnConfig) -> Result<(), Box<dyn std::error::Error>> {
+fn up(_: migrant_lib::ConnConfig) -> Result<(), migrant_lib::BoxError> {
     print!(" Up!");
     Ok(())
 }
 
-fn down(_: migrant_lib::ConnConfig) -> Result<(), Box<dyn std::error::Error>> {
+fn down(_: migrant_lib::ConnConfig) -> Result<(), migrant_lib::BoxError> {
     print!(" Down!");
     Ok(())
 }
