@@ -5,6 +5,10 @@ sqlite, postgres, and mysql drivers behind cargo feature flags.
 ## BACKEND-1
 
 SQLite support (feature `sqlite`, via rusqlite): file-backed and in-memory databases.
+`sqlite` links the system SQLite; `bundled-sqlite` enables `sqlite` with rusqlite's
+`bundled` feature. rusqlite is part of the public API (`migrant_lib::rusqlite`,
+`Config::sqlite_connection`), and its `links = "sqlite3"` limits a build to one rusqlite
+major, so a rusqlite major upgrade is a `migrant_lib` major release.
 
 ## BACKEND-2
 

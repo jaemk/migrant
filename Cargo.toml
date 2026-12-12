@@ -21,15 +21,12 @@ members = ["migrant_lib"]
 
 [workspace.package]
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.89"
 authors = ["James Kominick <james@kominick.com>"]
 license = "MIT"
 
 [workspace.dependencies]
 migrant_lib = { path = "migrant_lib", version = "1.0.0-rc.4" }
-
-# shared between the cli and the library
-rusqlite = "0.40"
 
 # cli-only
 clap = "4"
@@ -49,6 +46,7 @@ native-tls = "0.2"
 percent-encoding = "2"
 postgres = "0.19"
 postgres-native-tls = "0.5"
+rusqlite = "0.44"
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
 tempfile = "3"
@@ -64,7 +62,6 @@ crossterm = { workspace = true }
 dotenvy = { workspace = true }
 migrant_lib = { workspace = true }
 ratatui = { workspace = true }
-rusqlite = { workspace = true, optional = true, features = ["bundled"] }
 self_update = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -76,7 +73,7 @@ tempfile = { workspace = true }
 
 [features]
 default = []
-sqlite = ["migrant_lib/sqlite", "dep:rusqlite"]
+sqlite = ["migrant_lib/sqlite", "migrant_lib/bundled-sqlite"]
 postgres = ["migrant_lib/postgres"]
 mysql = ["migrant_lib/mysql"]
 update = ["dep:self_update"]
