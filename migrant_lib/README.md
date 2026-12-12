@@ -54,7 +54,7 @@
 
 
 ```rust
-let mut config = migrant_lib::Config::from_settings_file("path")?;
+let config = migrant_lib::Config::from_settings_file("path")?;
 fn up(_: migrant_lib::ConnConfig) -> Result<(), migrant_lib::BoxError> {
     print!(" Up!");
     Ok(())
@@ -65,7 +65,7 @@ fn down(_: migrant_lib::ConnConfig) -> Result<(), migrant_lib::BoxError> {
     Ok(())
 }
 
-config.use_migrations(&[
+let config = config.use_migrations(&[
     migrant_lib::FileMigration::with_tag("create-users-table")
         .up("migrations/embedded/create_users_table/up.sql")
         .down("migrations/embedded/create_users_table/down.sql")

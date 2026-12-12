@@ -22,8 +22,7 @@ fn unseed_users(conn: ConnConfig) -> Result<(), BoxError> {
 }
 
 fn migrations_config(settings: &Settings) -> Config {
-    let mut config = Config::with_settings(settings.clone());
-    config
+    Config::with_settings(settings.clone())
         .use_migrations(&[
             EmbeddedMigration::with_tag("create-users")
                 .up("create table users (id integer primary key, name text);")
@@ -34,8 +33,7 @@ fn migrations_config(settings: &Settings) -> Config {
                 .down(unseed_users)
                 .boxed(),
         ])
-        .unwrap();
-    config
+        .unwrap()
 }
 
 fn user_count(config: &Config) -> i64 {
@@ -105,17 +103,17 @@ fn failing_migration_config(no_transaction: bool) -> Config {
     if no_transaction {
         migration = migration.no_transaction();
     }
-    let mut config = Config::with_settings(settings);
-    config.use_migrations(&[migration.boxed()]).unwrap();
-    config
+    Config::with_settings(settings)
+        .use_migrations(&[migration.boxed()])
+        .unwrap()
 }
 
 /// Build an in-memory config where the first migration fails and a second,
 /// valid migration follows it -- the shape `force` runs care about.
 fn failing_then_good_config() -> Config {
     let settings = Settings::configure_sqlite().memory().build().unwrap();
-    let mut config = Config::with_settings(settings);
-    config
+
+    Config::with_settings(settings)
         .use_migrations(&[
             EmbeddedMigration::with_tag("bad")
                 .up("insert into does_not_exist values (1);")
@@ -126,8 +124,7 @@ fn failing_then_good_config() -> Config {
                 .down("drop table later;")
                 .boxed(),
         ])
-        .unwrap();
-    config
+        .unwrap()
 }
 
 #[test]
@@ -336,8 +333,7 @@ fn embedded_directive_opts_up_out_of_transaction() {
     // Without a wrapping transaction the earlier `create table` persists,
     // proving the directive was read from the embedded up SQL.
     let settings = Settings::configure_sqlite().memory().build().unwrap();
-    let mut config = Config::with_settings(settings);
-    config
+    let config = Config::with_settings(settings)
         .use_migrations(&[EmbeddedMigration::with_tag("bad-up")
             .up("-- migrant:no-transaction\ncreate table up_good (x integer); insert into nope values (1);")
             .down("select 1;")
@@ -363,8 +359,7 @@ fn directive_applies_per_direction() {
     // (non-transactional). Applying up succeeds; a failing down then leaves its
     // partial state behind, demonstrating the flag is resolved per direction.
     let settings = Settings::configure_sqlite().memory().build().unwrap();
-    let mut config = Config::with_settings(settings);
-    config
+    let config = Config::with_settings(settings)
         .use_migrations(&[EmbeddedMigration::with_tag("thing")
             .up("create table thing (x integer);")
             .down("-- migrant:no-transaction\ncreate table down_good (x integer); insert into nope values (1);")
@@ -408,8 +403,7 @@ fn file_migration_reads_no_transaction_directive() {
     std::fs::write(&down, "select 1;").unwrap();
 
     let settings = Settings::configure_sqlite().memory().build().unwrap();
-    let mut config = Config::with_settings(settings);
-    config
+    let config = Config::with_settings(settings)
         .use_migrations(&[FileMigration::with_tag("filed").up(&up).down(&down).boxed()])
         .unwrap();
     config.setup().unwrap();
@@ -490,8 +484,7 @@ fn file_migration_checksum_is_recorded() {
     std::fs::write(&down, "drop table filed;").unwrap();
 
     let settings = Settings::configure_sqlite().memory().build().unwrap();
-    let mut config = Config::with_settings(settings);
-    config
+    let config = Config::with_settings(settings)
         .use_migrations(&[FileMigration::with_tag("filed").up(&up).down(&down).boxed()])
         .unwrap();
     config.setup().unwrap();
@@ -632,8 +625,7 @@ fn same_second_file_migrations_apply_deterministically_under_strict_checks() {
 #[test]
 fn out_of_order_applied_tag_errors_and_allow_out_of_order_opts_out() {
     let settings = Settings::configure_sqlite().memory().build().unwrap();
-    let mut config = Config::with_settings(settings);
-    config
+    let config = Config::with_settings(settings)
         .use_migrations(&[
             EmbeddedMigration::with_tag("a")
                 .up("create table a (x integer);")
@@ -692,8 +684,7 @@ fn file_migration_missing_up_file_fails_and_records_nothing() {
     let missing_up = dir.path().join("does_not_exist_up.sql");
 
     let settings = Settings::configure_sqlite().memory().build().unwrap();
-    let mut config = Config::with_settings(settings);
-    config
+    let config = Config::with_settings(settings)
         .use_migrations(&[FileMigration::with_tag("filed")
             .up(&missing_up)
             .down(&down)
@@ -726,8 +717,7 @@ fn file_migration_missing_up_file_fails_and_records_nothing() {
 #[test]
 fn recorded_order_reflects_out_of_order_run_and_down_reverts_last_applied() {
     let settings = Settings::configure_sqlite().memory().build().unwrap();
-    let mut config = Config::with_settings(settings);
-    config
+    let config = Config::with_settings(settings)
         .use_migrations(&[
             EmbeddedMigration::with_tag("a")
                 .up("create table a (x integer);")
@@ -813,8 +803,7 @@ fn custom_migratable_applies_and_records_null_checksum() {
     }
 
     let settings = Settings::configure_sqlite().memory().build().unwrap();
-    let mut config = Config::with_settings(settings);
-    config
+    let config = Config::with_settings(settings)
         .use_migrations(&[Box::new(Custom {
             tag: "custom".to_string(),
         }) as Box<dyn Migratable>])
@@ -847,8 +836,7 @@ fn checksum_drift_aborts_up_run_and_opt_out_applies() {
     // (as if the file had been edited after it ran). The recorded checksum no
     // longer matches the current one, so the next up run aborts before applying.
     let settings = Settings::configure_sqlite().memory().build().unwrap();
-    let mut config = Config::with_settings(settings);
-    config
+    let config = Config::with_settings(settings)
         .use_migrations(&[EmbeddedMigration::with_tag("t")
             .up("create table t (x integer);")
             .down("drop table t;")
@@ -867,7 +855,7 @@ fn checksum_drift_aborts_up_run_and_opt_out_applies() {
     );
 
     // Same tag, edited up-SQL: a different checksum, on the same connection.
-    config
+    let config = config
         .use_migrations(&[EmbeddedMigration::with_tag("t")
             .up("create table t (x integer, y integer);")
             .down("drop table t;")
@@ -913,8 +901,7 @@ fn checksum_drift_aborts_up_run_and_opt_out_applies() {
 fn matching_checksum_does_not_trip_drift_check() {
     // Re-running with the identical migration set must not be flagged as drift.
     let settings = Settings::configure_sqlite().memory().build().unwrap();
-    let mut config = Config::with_settings(settings);
-    config
+    let config = Config::with_settings(settings)
         .use_migrations(&[EmbeddedMigration::with_tag("t")
             .up("create table t (x integer);")
             .down("drop table t;")
@@ -984,8 +971,7 @@ fn recorded_repeatable_rows(config: &Config) -> Vec<(i64, String, Option<String>
 /// An in-memory config with one versioned migration creating a `roles` table
 /// and one repeatable migration seeding it with the given SQL.
 fn repeatable_config(settings: &Settings, seed_sql: &'static str) -> Config {
-    let mut config = Config::with_settings(settings.clone());
-    config
+    Config::with_settings(settings.clone())
         .use_migrations(&[
             EmbeddedMigration::with_tag("create-roles")
                 .up("create table roles (name text);")
@@ -996,8 +982,7 @@ fn repeatable_config(settings: &Settings, seed_sql: &'static str) -> Config {
                 .up(seed_sql)
                 .boxed(),
         ])
-        .unwrap();
-    config
+        .unwrap()
 }
 
 fn role_names(config: &Config) -> Vec<String> {
@@ -1047,8 +1032,8 @@ fn repeatable_migration_reruns_only_when_its_checksum_changes() {
     // Changing the repeatable migration's SQL is the signal to re-run it. The
     // config carries the same live in-memory connection, so the seeded rows
     // survive into the new config.
-    let mut changed = config.clone();
-    changed
+    let changed = config
+        .clone()
         .use_migrations(&[
             EmbeddedMigration::with_tag("create-roles")
                 .up("create table roles (name text);")
@@ -1094,8 +1079,8 @@ fn a_changed_repeatable_migration_is_not_checksum_drift() {
         .apply()
         .unwrap();
 
-    let mut changed = config.clone();
-    changed
+    let changed = config
+        .clone()
         .use_migrations(&[
             EmbeddedMigration::with_tag("create-roles")
                 .up("create table roles (name text);")
@@ -1207,8 +1192,8 @@ fn statuses_report_repeatable_and_stale_state() {
 
     // Changing the repeatable migration's SQL makes it stale again while it
     // stays applied.
-    let mut changed = config.clone();
-    changed
+    let changed = config
+        .clone()
         .use_migrations(&[
             EmbeddedMigration::with_tag("create-roles")
                 .up("create table roles (name text);")
@@ -1238,8 +1223,7 @@ fn statuses_report_repeatable_and_stale_state() {
 #[test]
 fn repeatable_migrations_run_after_all_pending_versioned_ones() {
     let settings = Settings::configure_sqlite().memory().build().unwrap();
-    let mut config = Config::with_settings(settings);
-    config
+    let config = Config::with_settings(settings)
         .use_migrations(&[
             // Declared first, but must still run last.
             EmbeddedMigration::with_tag("seed-roles")
@@ -1285,8 +1269,8 @@ fn a_failed_repeatable_rerun_rolls_back_with_its_bookkeeping() {
 
     // Re-run with SQL that inserts a row and then fails. Both the insert and
     // the in-place bookkeeping update must roll back together.
-    let mut broken = config.clone();
-    broken
+    let broken = config
+        .clone()
         .use_migrations(&[
             EmbeddedMigration::with_tag("create-roles")
                 .up("create table roles (name text);")
@@ -1330,8 +1314,8 @@ fn fake_records_a_repeatable_rerun_without_running_its_sql() {
 
     // A faked re-run updates the recorded checksum without executing the SQL,
     // so the migration is no longer stale but nothing was seeded.
-    let mut changed = config.clone();
-    changed
+    let changed = config
+        .clone()
         .use_migrations(&[
             EmbeddedMigration::with_tag("create-roles")
                 .up("create table roles (name text);")
@@ -1376,8 +1360,8 @@ fn force_skip_failures_retries_a_repeatable_rerun_next_run() {
 
     // A failing re-run under skip-failures leaves the recorded checksum alone,
     // and the run still terminates rather than retrying the same migration.
-    let mut broken = config.clone();
-    broken
+    let broken = config
+        .clone()
         .use_migrations(&[
             EmbeddedMigration::with_tag("create-roles")
                 .up("create table roles (name text);")
@@ -1425,8 +1409,8 @@ fn force_accept_failures_records_a_failed_repeatable_rerun_in_place() {
     // Under accept-failures the re-run fails, its SQL is rolled back, but the
     // bookkeeping is still updated: the migration is marked up to date and is
     // NOT retried on the next run.
-    let mut broken = config.clone();
-    broken
+    let broken = config
+        .clone()
         .use_migrations(&[
             EmbeddedMigration::with_tag("create-roles")
                 .up("create table roles (name text);")
@@ -1559,7 +1543,7 @@ fn rerun_repeatable_does_not_re_apply_versioned_migrations() {
 fn registering_an_invalid_repeatable_migration_errors() {
     // A repeatable migration with a down direction.
     let settings = Settings::configure_sqlite().memory().build().unwrap();
-    let mut config = Config::with_settings(settings.clone());
+    let config = Config::with_settings(settings.clone());
     let res = config.use_migrations(&[EmbeddedMigration::with_tag("seed-roles")
         .repeatable()
         .up("select 1;")
@@ -1571,7 +1555,7 @@ fn registering_an_invalid_repeatable_migration_errors() {
     );
 
     // A repeatable migration with no up-SQL, so no checksum.
-    let mut config = Config::with_settings(settings);
+    let config = Config::with_settings(settings);
     let res = config.use_migrations(&[EmbeddedMigration::with_tag("seed-roles")
         .repeatable()
         .boxed()]);
@@ -1595,8 +1579,7 @@ fn file_migrations_declare_repeatable_through_the_up_file_directive() {
     .unwrap();
 
     let settings = Settings::configure_sqlite().memory().build().unwrap();
-    let mut config = Config::with_settings(settings);
-    config
+    let config = Config::with_settings(settings)
         .use_migrations(&[
             EmbeddedMigration::with_tag("create-roles")
                 .up("create table roles (name text);")
@@ -1636,8 +1619,7 @@ fn file_migrations_declare_repeatable_through_the_up_file_directive() {
 /// Three plain table migrations, `a`, `b`, `c`, set up on an in-memory database.
 fn abc_config() -> Config {
     let settings = Settings::configure_sqlite().memory().build().unwrap();
-    let mut config = Config::with_settings(settings);
-    config
+    let config = Config::with_settings(settings)
         .use_migrations(&[
             EmbeddedMigration::with_tag("a")
                 .up("create table a (x integer);")
@@ -1754,8 +1736,7 @@ fn fail_with_io(_: ConnConfig) -> Result<(), std::io::Error> {
 #[test]
 fn function_migrations_accept_any_error_type() {
     let settings = Settings::configure_sqlite().memory().build().unwrap();
-    let mut config = Config::with_settings(settings);
-    config
+    let config = Config::with_settings(settings)
         .use_migrations(&[
             FnMigration::with_tag("closure")
                 .up(|conn: ConnConfig<'_>| -> Result<(), String> {

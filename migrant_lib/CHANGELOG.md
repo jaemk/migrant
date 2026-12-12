@@ -16,8 +16,18 @@
   error, and `Error::is_migration_failed()` tests for it
 - `BoxError` (`Box<dyn std::error::Error + Send + Sync + 'static>`) and the sealed `MigrationFn`
   trait, at the crate root
+- `SqliteSettingsBuilder`, `PostgresSettingsBuilder`, `MySqlSettingsBuilder`, and
+  `SettingsFileInitializer` are re-exported at the crate root
 
 ### Changed
+- `Config::use_migrations` and `Config::use_cli_compatible_tags` take and return `self` instead
+  of `&mut self`, so they chain onto construction:
+  `Config::with_settings(s).use_migrations(&[...])?`. Bind the result
+  (`let config = config.use_migrations(&[...])?;`) where it was called on a `let mut config`
+- `migrant_lib::Result` is `Result<T, E = Error>`, so `use migrant_lib::*` no longer shadows a
+  two-argument `Result<T, E>`
+- The server settings builders' `database_name`, `database_user`, `database_password`, and
+  `database_host` take `impl Into<String>`
 - `Migratable` requires `Send + Sync`, and `apply_up`/`apply_down` return
   `Result<(), BoxError>`. `Config`, `Migrator`, `Report`, and `Error` are now `Send + Sync`
 - `FnMigration` accepts any `Fn(ConnConfig) -> Result<(), E> + Send + Sync + 'static` where

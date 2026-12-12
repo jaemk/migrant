@@ -63,11 +63,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let path = path.join("db/embedded_example.db");
     let settings = Settings::configure_sqlite().database_path(&path).build()?;
 
-    let mut config = Config::with_settings(settings);
+    let config = Config::with_settings(settings);
     config.setup()?;
 
     // Define migrations
-    config.use_migrations(&[
+    let config = config.use_migrations(&[
         EmbeddedMigration::with_tag("create-users-table")
             .up(include_str!(
                 "../migrations/embedded/create_users_table/up.sql"

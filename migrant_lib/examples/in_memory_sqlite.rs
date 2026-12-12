@@ -25,10 +25,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let settings = Settings::configure_sqlite().memory().build()?;
-    let mut config = Config::with_settings(settings);
+    let config = Config::with_settings(settings);
     config.setup()?;
 
-    config.use_migrations(&[
+    let config = config.use_migrations(&[
         EmbeddedMigration::with_tag("create-users-table")
             .up("create table users (id integer primary key, name text);")
             .down("drop table users;")

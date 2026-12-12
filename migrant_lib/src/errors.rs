@@ -2,8 +2,11 @@
 Error types
 */
 
-/// Convenience alias for `Result` with [`Error`]
-pub type Result<T> = std::result::Result<T, Error>;
+/// Convenience alias for `Result` with [`Error`].
+///
+/// The error type defaults to [`Error`] but can be overridden, so a glob
+/// import of this crate doesn't break `Result<T, E>` elsewhere in a module.
+pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 /// The error type returned by all fallible `migrant_lib` operations
 #[derive(Debug, thiserror::Error)]

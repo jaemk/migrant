@@ -225,8 +225,7 @@ mod tests {
 
     fn test_app() -> App {
         let settings = Settings::configure_sqlite().memory().build().unwrap();
-        let mut config = Config::with_settings(settings);
-        config
+        let config = Config::with_settings(settings)
             .use_migrations(&[
                 EmbeddedMigration::with_tag("create-users")
                     .up("create table users (id integer primary key);")

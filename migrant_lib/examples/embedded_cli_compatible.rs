@@ -22,14 +22,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let path = path.join("db/embedded_example.db");
     let settings = Settings::configure_sqlite().database_path(&path).build()?;
 
-    let mut config = Config::with_settings(settings);
+    // Toggle setting so tags are validated in a cli compatible manner.
+    // This needs to happen before any call to `Config::use_migrations` or `Config::reload`
+    let config = Config::with_settings(settings).use_cli_compatible_tags(true);
 
     // Initialize database migrations table
     config.setup()?;
-
-    // Toggle setting so tags are validated in a cli compatible manner.
-    // This needs to happen before any call to `Config::use_migrations` or `Config::reload`
-    config.use_cli_compatible_tags(true);
 
     // Define macro to embed cli compatible migrations
     macro_rules! make_migration {
@@ -50,7 +48,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Define migrations
-    config.use_migrations(&[
+    let config = config.use_migrations(&[
         make_migration!("20180105040947_initial"),
         make_migration!("20180105040952_second"),
     ])?;

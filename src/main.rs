@@ -68,8 +68,7 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             .into())
         }
     };
-    let mut config = Config::from_settings_file(&config_path)?;
-    config.use_cli_compatible_tags(true);
+    let config = Config::from_settings_file(&config_path)?.use_cli_compatible_tags(true);
 
     match matches.subcommand() {
         Some(("setup", _)) => {

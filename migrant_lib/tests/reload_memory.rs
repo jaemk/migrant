@@ -27,14 +27,13 @@ fn write_memory_settings() -> tempfile::NamedTempFile {
 }
 
 fn configure(path: &std::path::Path) -> Config {
-    let mut config = Config::from_settings_file(path).unwrap();
-    config
+    Config::from_settings_file(path)
+        .unwrap()
         .use_migrations(&[EmbeddedMigration::with_tag("create-users")
             .up("create table users (id integer primary key, name text);")
             .down("drop table users;")
             .boxed()])
-        .unwrap();
-    config
+        .unwrap()
 }
 
 fn applied_tags(config: &Config) -> Vec<String> {
