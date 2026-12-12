@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.0-rc.5]
 ### Added
 - `Error::Driver` holds a database driver error boxed as
   `Box<dyn std::error::Error + Send + Sync>`, displayed as the driver's message.
