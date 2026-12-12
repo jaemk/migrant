@@ -9,16 +9,26 @@ Typed Error variants and helpers.
 `ChecksumMismatch` (an already-applied migration's SQL changed since it was
 recorded; see [checksum-drift-detection.md](checksum-drift-detection.md)),
 `TagError` (invalid tag format), `ShellCommand`, `PathError`, `InvalidDbKind`,
-`FeatureRequired` (operation needs a disabled cargo feature), and `Config`. The
-enum is `#[non_exhaustive]`. There is no "nothing to apply" error variant: a run
-with nothing pending returns an empty `Report` (see [migrator-api.md](migrator-api.md)).
+`FeatureRequired` (operation needs a disabled cargo feature), `Config` (including
+an unparseable settings file), and `Driver`. The enum is `#[non_exhaustive]`.
+There is no "nothing to apply" error variant: a run with nothing pending returns
+an empty `Report` (see [migrator-api.md](migrator-api.md)).
 
 ## ERRORH-2
 
 `Error` exposes predicate methods for branching without matching the
 `#[non_exhaustive]` enum: `is_config`, `is_migration`, `is_migration_not_found`,
 `is_migration_ordering`, `is_checksum_mismatch`, `is_shell_command`, `is_tag_error`,
-`is_invalid_db_kind`, `is_feature_required`.
+`is_invalid_db_kind`, `is_feature_required`, `is_driver`.
+
+## ERRORH-6
+
+Database driver errors (`rusqlite`, `postgres`, `mysql`) are reported as
+`Error::Driver(Box<dyn std::error::Error + Send + Sync>)`, displayed as the driver's
+own message. `Error::driver_error()` returns the boxed error for downcasting to the
+driver type. No driver error type appears in `Error`'s variants or `From` impls, so a
+driver version upgrade is not a breaking change to `Error`. Settings file parse
+errors are `Error::Config` naming the file.
 
 ## ERRORH-3
 

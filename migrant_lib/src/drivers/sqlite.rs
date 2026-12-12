@@ -28,9 +28,9 @@ impl SqliteConn {
     /// if the path is `:memory:`
     pub(crate) fn open(path: &str) -> Result<Self> {
         let conn = if path == MEMORY_PATH {
-            Connection::open_in_memory()?
+            Connection::open_in_memory().driver()?
         } else {
-            Connection::open(path)?
+            Connection::open(path).driver()?
         };
         Ok(Self {
             handle: Arc::new(Mutex::new(conn)),
@@ -50,14 +50,15 @@ impl SqliteConn {
 
     pub(crate) fn migration_table_exists(&self) -> Result<bool> {
         let conn = self.lock();
-        let exists: bool =
-            conn.query_row(sql::SQLITE_MIGRATION_TABLE_EXISTS, [], |row| row.get(0))?;
+        let exists: bool = conn
+            .query_row(sql::SQLITE_MIGRATION_TABLE_EXISTS, [], |row| row.get(0))
+            .driver()?;
         Ok(exists)
     }
 
     pub(crate) fn setup_migration_table(&self) -> Result<TableSetup> {
         if !self.migration_table_exists()? {
-            self.lock().execute(sql::SQLITE_CREATE_TABLE, [])?;
+            self.lock().execute(sql::SQLITE_CREATE_TABLE, []).driver()?;
             return Ok(TableSetup::Created);
         }
         let conn = self.lock();
@@ -66,10 +67,10 @@ impl SqliteConn {
         }
         // `begin immediate` takes the write lock up front, so a concurrent
         // setup waits here and then sees the upgraded table.
-        conn.execute_batch("begin immediate")?;
+        conn.execute_batch("begin immediate").driver()?;
         match upgrade_table(&conn) {
             Ok(outcome) => {
-                conn.execute_batch("commit")?;
+                conn.execute_batch("commit").driver()?;
                 Ok(outcome)
             }
             Err(e) => {
@@ -81,7 +82,7 @@ impl SqliteConn {
 
     pub(crate) fn applied_records(&self) -> Result<Vec<AppliedRecord>> {
         let conn = self.lock();
-        let mut stmt = conn.prepare(sql::GET_MIGRATIONS)?;
+        let mut stmt = conn.prepare(sql::GET_MIGRATIONS).driver()?;
         let records = stmt
             .query_map([], |row| {
                 Ok(AppliedRecord {
@@ -89,8 +90,10 @@ impl SqliteConn {
                     checksum: row.get(1)?,
                     repeatable: row.get(2)?,
                 })
-            })?
-            .collect::<std::result::Result<Vec<AppliedRecord>, _>>()?;
+            })
+            .driver()?
+            .collect::<std::result::Result<Vec<AppliedRecord>, _>>()
+            .driver()?;
         Ok(records)
     }
 
@@ -100,30 +103,36 @@ impl SqliteConn {
         checksum: Option<&str>,
         repeatable: bool,
     ) -> Result<()> {
-        self.lock().execute(
-            sql::INSERT_MIGRATION_PG_SQLITE,
-            rusqlite::params![tag, checksum, repeatable],
-        )?;
+        self.lock()
+            .execute(
+                sql::INSERT_MIGRATION_PG_SQLITE,
+                rusqlite::params![tag, checksum, repeatable],
+            )
+            .driver()?;
         Ok(())
     }
 
     pub(crate) fn update_tag(&self, tag: &str, checksum: Option<&str>) -> Result<()> {
-        self.lock().execute(
-            sql::UPDATE_MIGRATION_SQLITE,
-            rusqlite::params![checksum, tag],
-        )?;
+        self.lock()
+            .execute(
+                sql::UPDATE_MIGRATION_SQLITE,
+                rusqlite::params![checksum, tag],
+            )
+            .driver()?;
         Ok(())
     }
 
     pub(crate) fn rename_tag(&self, from: &str, to: &str) -> Result<()> {
         self.lock()
-            .execute(sql::RENAME_TAG_PG_SQLITE, rusqlite::params![to, from])?;
+            .execute(sql::RENAME_TAG_PG_SQLITE, rusqlite::params![to, from])
+            .driver()?;
         Ok(())
     }
 
     pub(crate) fn remove_tag(&self, tag: &str) -> Result<()> {
         self.lock()
-            .execute(sql::REMOVE_MIGRATION_PG_SQLITE, [tag])?;
+            .execute(sql::REMOVE_MIGRATION_PG_SQLITE, [tag])
+            .driver()?;
         Ok(())
     }
 
@@ -172,10 +181,12 @@ impl SqliteConn {
 }
 
 fn table_columns(conn: &Connection) -> Result<Vec<String>> {
-    let mut stmt = conn.prepare(sql::SQLITE_TABLE_COLUMNS)?;
+    let mut stmt = conn.prepare(sql::SQLITE_TABLE_COLUMNS).driver()?;
     let columns = stmt
-        .query_map([], |row| row.get::<_, String>(1))?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
+        .query_map([], |row| row.get::<_, String>(1))
+        .driver()?
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .driver()?;
     Ok(columns)
 }
 
@@ -201,7 +212,8 @@ fn upgrade_table(conn: &Connection) -> Result<TableSetup> {
              select {carried} from __migrant_migrations_old where tag is not null order by rowid;
          drop table __migrant_migrations_old;",
         create = sql::SQLITE_CREATE_TABLE,
-    ))?;
+    ))
+    .driver()?;
     Ok(TableSetup::Upgraded)
 }
 

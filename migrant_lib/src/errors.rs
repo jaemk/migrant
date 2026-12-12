@@ -55,10 +55,6 @@ pub enum Error {
     #[error(transparent)]
     Io(#[from] std::io::Error),
 
-    /// Settings file deserialization error
-    #[error(transparent)]
-    TomlDe(#[from] toml::de::Error),
-
     /// Connection string construction error
     #[error(transparent)]
     UrlParse(#[from] url::ParseError),
@@ -67,23 +63,58 @@ pub enum Error {
     #[error(transparent)]
     ChronoParse(#[from] chrono::ParseError),
 
-    /// Sqlite driver error
-    #[cfg(feature = "sqlite")]
+    /// Database driver error.
+    ///
+    /// Holds the driver's own error (`rusqlite::Error`, `postgres::Error`, or
+    /// `mysql::Error`), boxed so that driver upgrades don't change this crate's
+    /// API. Downcast it to inspect driver details:
+    ///
+    /// ```rust
+    /// # fn check(err: &migrant_lib::Error) {
+    /// if let Some(e) = err.driver_error().and_then(|e| e.downcast_ref::<rusqlite::Error>()) {
+    ///     eprintln!("sqlite error code: {:?}", e.sqlite_error_code());
+    /// }
+    /// # }
+    /// ```
     #[error(transparent)]
-    Sqlite(#[from] rusqlite::Error),
+    Driver(Box<dyn std::error::Error + Send + Sync + 'static>),
+}
 
-    /// Postgres driver error
-    #[cfg(feature = "postgres")]
-    #[error(transparent)]
-    Postgres(#[from] postgres::Error),
+/// Converts a driver result into this crate's [`Result`], boxing the driver's
+/// error into [`Error::Driver`].
+///
+/// Crate-private instead of `From` impls on [`Error`], since a public
+/// `From<rusqlite::Error>` (etc.) would tie this crate's API to the driver
+/// versions.
+#[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql", test))]
+pub(crate) trait DriverResultExt<T> {
+    fn driver(self) -> Result<T>;
+}
 
-    /// MySQL driver error
-    #[cfg(feature = "mysql")]
-    #[error(transparent)]
-    MySql(#[from] mysql::Error),
+#[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql", test))]
+impl<T, E> DriverResultExt<T> for std::result::Result<T, E>
+where
+    E: std::error::Error + Send + Sync + 'static,
+{
+    fn driver(self) -> Result<T> {
+        self.map_err(|e| Error::Driver(Box::new(e)))
+    }
 }
 
 impl Error {
+    /// `true` for [`Error::Driver`]
+    pub fn is_driver(&self) -> bool {
+        matches!(self, Error::Driver(_))
+    }
+
+    /// The underlying database driver error, for [`Error::Driver`]
+    pub fn driver_error(&self) -> Option<&(dyn std::error::Error + Send + Sync + 'static)> {
+        match self {
+            Error::Driver(e) => Some(e.as_ref()),
+            _ => None,
+        }
+    }
+
     /// `true` for [`Error::Config`]
     pub fn is_config(&self) -> bool {
         matches!(self, Error::Config(_))
@@ -141,6 +172,20 @@ mod tests {
         assert!(Error::MigrationOrdering("y".to_string()).is_migration_ordering());
         assert!(Error::ChecksumMismatch("z".to_string()).is_checksum_mismatch());
         assert!(Error::FeatureRequired("sqlite").is_feature_required());
+    }
+
+    #[test]
+    fn driver_errors_are_boxed_and_downcastable() {
+        let res: std::result::Result<(), rusqlite::Error> = Err(rusqlite::Error::InvalidQuery);
+        let err = res.driver().unwrap_err();
+        assert!(err.is_driver());
+        assert_eq!(err.to_string(), rusqlite::Error::InvalidQuery.to_string());
+        let inner = err.driver_error().expect("driver error");
+        assert!(matches!(
+            inner.downcast_ref::<rusqlite::Error>(),
+            Some(rusqlite::Error::InvalidQuery)
+        ));
+        assert!(Error::Migration("x".to_string()).driver_error().is_none());
     }
 
     #[test]

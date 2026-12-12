@@ -76,23 +76,26 @@ impl PgConn {
     ///   `native-tls` connector using the system trust roots.
     pub(crate) fn connect(conn_str: &str, cert: Option<&Path>) -> Result<Self> {
         let client = match cert {
-            Some(cert) => Client::connect(conn_str, tls_connector(cert)?)?,
+            Some(cert) => Client::connect(conn_str, tls_connector(cert)?).driver()?,
             None if conn_str_wants_tls(conn_str) => {
-                Client::connect(conn_str, system_tls_connector()?)?
+                Client::connect(conn_str, system_tls_connector()?).driver()?
             }
-            None => Client::connect(conn_str, NoTls)?,
+            None => Client::connect(conn_str, NoTls).driver()?,
         };
         Ok(Self { client })
     }
 
     pub(crate) fn migration_table_exists(&mut self) -> Result<bool> {
-        let row = self.client.query_one(sql::PG_MIGRATION_TABLE_EXISTS, &[])?;
+        let row = self
+            .client
+            .query_one(sql::PG_MIGRATION_TABLE_EXISTS, &[])
+            .driver()?;
         Ok(row.get(0))
     }
 
     pub(crate) fn setup_migration_table(&mut self) -> Result<TableSetup> {
         if !self.migration_table_exists()? {
-            self.client.execute(sql::PG_CREATE_TABLE, &[])?;
+            self.client.execute(sql::PG_CREATE_TABLE, &[]).driver()?;
             return Ok(TableSetup::Created);
         }
         if missing_columns(&self.table_columns()?).is_empty() {
@@ -112,7 +115,7 @@ impl PgConn {
     }
 
     fn table_columns(&mut self) -> Result<Vec<String>> {
-        let rows = self.client.query(sql::PG_TABLE_COLUMNS, &[])?;
+        let rows = self.client.query(sql::PG_TABLE_COLUMNS, &[]).driver()?;
         Ok(rows.iter().map(|row| row.get(0)).collect())
     }
 
@@ -121,22 +124,23 @@ impl PgConn {
     /// and then find nothing left to do.
     fn upgrade_table(&mut self) -> Result<TableSetup> {
         self.client
-            .batch_execute("lock table __migrant_migrations in access exclusive mode")?;
+            .batch_execute("lock table __migrant_migrations in access exclusive mode")
+            .driver()?;
         let missing = missing_columns(&self.table_columns()?);
         if missing.is_empty() {
             return Ok(TableSetup::Current);
         }
         for (column, stmt) in sql::PG_ADD_COLUMNS {
             if missing.contains(&column) {
-                self.client.batch_execute(stmt)?;
+                self.client.batch_execute(stmt).driver()?;
             }
         }
-        self.client.batch_execute(sql::PG_TIGHTEN_TAG)?;
+        self.client.batch_execute(sql::PG_TIGHTEN_TAG).driver()?;
         Ok(TableSetup::Upgraded)
     }
 
     pub(crate) fn applied_records(&mut self) -> Result<Vec<AppliedRecord>> {
-        let rows = self.client.query(sql::GET_MIGRATIONS, &[])?;
+        let rows = self.client.query(sql::GET_MIGRATIONS, &[]).driver()?;
         Ok(rows
             .iter()
             .map(|row| AppliedRecord {
@@ -153,28 +157,33 @@ impl PgConn {
         checksum: Option<&str>,
         repeatable: bool,
     ) -> Result<()> {
-        self.client.execute(
-            sql::INSERT_MIGRATION_PG_SQLITE,
-            &[&tag, &checksum, &repeatable],
-        )?;
+        self.client
+            .execute(
+                sql::INSERT_MIGRATION_PG_SQLITE,
+                &[&tag, &checksum, &repeatable],
+            )
+            .driver()?;
         Ok(())
     }
 
     pub(crate) fn update_tag(&mut self, tag: &str, checksum: Option<&str>) -> Result<()> {
         self.client
-            .execute(sql::UPDATE_MIGRATION_PG, &[&checksum, &tag])?;
+            .execute(sql::UPDATE_MIGRATION_PG, &[&checksum, &tag])
+            .driver()?;
         Ok(())
     }
 
     pub(crate) fn rename_tag(&mut self, from: &str, to: &str) -> Result<()> {
         self.client
-            .execute(sql::RENAME_TAG_PG_SQLITE, &[&to, &from])?;
+            .execute(sql::RENAME_TAG_PG_SQLITE, &[&to, &from])
+            .driver()?;
         Ok(())
     }
 
     pub(crate) fn remove_tag(&mut self, tag: &str) -> Result<()> {
         self.client
-            .execute(sql::REMOVE_MIGRATION_PG_SQLITE, &[&tag])?;
+            .execute(sql::REMOVE_MIGRATION_PG_SQLITE, &[&tag])
+            .driver()?;
         Ok(())
     }
 

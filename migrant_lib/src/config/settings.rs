@@ -253,19 +253,22 @@ impl Settings {
         struct DbTypeField {
             database_type: String,
         }
-        let content = fs::read_to_string(path.as_ref())?;
-        let type_field: DbTypeField = toml::from_str(&content)?;
+        let path = path.as_ref();
+        let content = fs::read_to_string(path)?;
+        let invalid =
+            |e: toml::de::Error| err!(Config, "Invalid settings file {}: {}", path.display(), e);
+        let type_field: DbTypeField = toml::from_str(&content).map_err(invalid)?;
         let inner = match type_field.database_type.as_str() {
             "sqlite" => {
-                let settings: SqliteSettings = toml::from_str(&content)?;
+                let settings: SqliteSettings = toml::from_str(&content).map_err(invalid)?;
                 DbSettings::Sqlite(settings.resolve_env_vars()?)
             }
             "postgres" => {
-                let settings: ServerSettings = toml::from_str(&content)?;
+                let settings: ServerSettings = toml::from_str(&content).map_err(invalid)?;
                 DbSettings::Postgres(settings.resolve_env_vars()?)
             }
             "mysql" => {
-                let settings: ServerSettings = toml::from_str(&content)?;
+                let settings: ServerSettings = toml::from_str(&content).map_err(invalid)?;
                 DbSettings::MySql(settings.resolve_env_vars()?)
             }
             t => bail!(Config, "Invalid database_type: {:?}", t),
@@ -378,6 +381,21 @@ mod tests {
 
         env::remove_var(cert_var);
         env::remove_var(key_var);
+    }
+
+    #[test]
+    fn from_file_invalid_toml_is_config_error_naming_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Migrant.toml");
+        fs::write(&path, "database_type = \"sqlite\"\ndatabase_path = [").unwrap();
+
+        let err = Settings::from_file(&path).unwrap_err();
+        assert!(err.is_config(), "expected config error, got: {:?}", err);
+        assert!(
+            err.to_string().contains("Migrant.toml"),
+            "error should name the settings file, got: {}",
+            err
+        );
     }
 
     #[test]
