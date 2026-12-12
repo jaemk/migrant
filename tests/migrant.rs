@@ -10,6 +10,7 @@
 #![cfg(all(feature = "integration_tests", feature = "sqlite"))]
 
 use assert_cmd::Command;
+use migrant_lib::rusqlite;
 use predicates::prelude::PredicateBooleanExt;
 use predicates::str::contains;
 

@@ -6,10 +6,15 @@
   `Box<dyn std::error::Error + Send + Sync>`, displayed as the driver's message.
   `Error::driver_error()` returns it for downcasting to `rusqlite::Error`, `postgres::Error`,
   or `mysql::Error`, and `Error::is_driver()` tests for it
+- `bundled-sqlite` feature: enables `sqlite` and compiles in the SQLite C library
+  (`rusqlite/bundled`), so bundling no longer requires a matching direct `rusqlite` dependency
 - `Migrator::step(n)` runs at most `n` migrations in either direction, in one run (and one
   advisory lock), stopping early when none remain
 
 ### Changed
+- Update `rusqlite` to 0.44 (re-exported as `migrant_lib::rusqlite`). An application that also
+  depends on `rusqlite` must use 0.44, since only one version can link SQLite in a build
+- Minimum supported Rust version is 1.89, required by `rusqlite` 0.44
 - An unparseable settings file is reported as `Error::Config` naming the file
 - `Migrator` applies every pending migration on an `Up` run by default, instead of just the
   next one, matching `migrant apply`. A `Down` run still reverts one by default. Use

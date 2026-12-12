@@ -3,7 +3,7 @@ name = "migrant_lib"
 version = "1.0.0-rc.4"
 # explicit (not workspace-inherited) so `cargo readme` can parse the manifest
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.89"
 authors = ["James Kominick <james@kominick.com>"]
 license = "MIT"
 description = "Database migration and configuration library for postgres, sqlite, mysql"
@@ -42,6 +42,9 @@ rusqlite = { workspace = true, features = ["bundled"] }
 [features]
 default = []
 sqlite = ["dep:rusqlite"]
+# compile and statically link the sqlite C library (`rusqlite/bundled`) instead of
+# linking the system one
+bundled-sqlite = ["sqlite", "rusqlite?/bundled"]
 postgres = ["dep:postgres", "dep:postgres-native-tls", "dep:native-tls"]
 mysql = ["dep:mysql"]
 all = ["sqlite", "postgres", "mysql"]

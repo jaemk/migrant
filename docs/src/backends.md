@@ -9,16 +9,20 @@ you only build the drivers you need.
 | PostgreSQL | `postgres` | `postgres` | postgres |
 | MySQL | `mysql` | `mysql` | mysql |
 
-The library also has `all` to enable all three. No backend is enabled by
+The library also has `all` to enable all three, and `bundled-sqlite` to enable
+`sqlite` with the SQLite C library compiled in. No backend is enabled by
 default; invoking an operation whose feature is disabled returns
 `Error::FeatureRequired` rather than panicking.
 
 ## SQLite
 
 File-backed or in-memory. The `sqlite` CLI feature bundles SQLite; the library's
-`sqlite` feature does not bundle it (enable rusqlite's `bundled` feature in your
-own project if you want that). DDL is transactional, so migrations roll back
-cleanly on failure.
+`sqlite` feature links the system SQLite, and `bundled-sqlite` builds it in
+instead. DDL is transactional, so migrations roll back cleanly on failure.
+
+Only one rusqlite version can link SQLite in a build, so an application that
+also uses rusqlite must use the same major version as `migrant_lib` (re-exported
+as `migrant_lib::rusqlite`).
 
 An in-memory database (`:memory:`) lives entirely in one connection. migrant
 keeps that connection alive for the life of the `Config` and its clones, so

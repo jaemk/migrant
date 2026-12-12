@@ -20,14 +20,18 @@
 | `sqlite`    | Enable sqlite connectivity   |
 | `mysql`     | Enable mysql connectivity    |
 | `all`       | Enable all backends          |
+| `bundled-sqlite` | Enable `sqlite`, compiling and statically linking the sqlite C library |
 
 
 *Notes:*
 
 - No features are enabled by default
-- The `sqlite` feature does not use `rusqlite`s `bundled` feature.
-  If you would like `sqlite` to be bundled with your application, you will have to
-  include `rusqlite` and enable the `bundled` feature in your project.
+- The `sqlite` feature links the system sqlite library. Enable `bundled-sqlite` to
+  build it into your application instead.
+- Only one `rusqlite` version can link sqlite in a build, so if your application
+  also uses `rusqlite` it must use the same major version as `migrant_lib`
+  (re-exported as `migrant_lib::rusqlite`). A `rusqlite` major upgrade is a
+  `migrant_lib` major release.
 
 
 ## Usage

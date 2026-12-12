@@ -3,6 +3,7 @@
 ## [Unreleased]
 ### Changed
 - An unparseable `Migrant.toml` is reported as a config error naming the file
+- Update bundled SQLite (`rusqlite` 0.44); minimum supported Rust version is 1.89
 - Update `migrant_lib`: driver errors are boxed behind `Error::Driver`, and `chrono` is no
   longer a dependency. See the migrant_lib changelog
 - `apply --step N` runs as a single run under one advisory lock (`Migrator::step`), instead of
