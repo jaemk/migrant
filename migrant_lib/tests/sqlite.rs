@@ -654,10 +654,7 @@ fn out_of_order_applied_tag_errors_and_allow_out_of_order_opts_out() {
 
     // Apply `a`, then record `c` as applied while `b` is still pending: `c` is
     // out of order relative to definition order.
-    Migrator::with_config(&config)
-        .show_output(false)
-        .apply()
-        .unwrap();
+    Migrator::with_config(&config).step(1).apply().unwrap();
     raw_insert_tag(&config, "c");
 
     let err = Migrator::with_config(&config)
@@ -751,10 +748,7 @@ fn recorded_order_reflects_out_of_order_run_and_down_reverts_last_applied() {
 
     // Apply `a`, then record `c` (as if it ran on another branch), then apply the
     // intervening `b` with the out-of-order opt-out. `b` is inserted last.
-    Migrator::with_config(&config)
-        .show_output(false)
-        .apply()
-        .unwrap();
+    Migrator::with_config(&config).step(1).apply().unwrap();
     raw_insert_tag(&config, "c");
     let config = config.reload().unwrap();
     Migrator::with_config(&config)
@@ -1637,4 +1631,92 @@ fn file_migrations_declare_repeatable_through_the_up_file_directive() {
         .unwrap();
     assert_eq!(report.repeatable_tags(), ["seed-roles"]);
     assert_eq!(role_names(&config), ["admin", "editor"]);
+}
+
+/// Three plain table migrations, `a`, `b`, `c`, set up on an in-memory database.
+fn abc_config() -> Config {
+    let settings = Settings::configure_sqlite().memory().build().unwrap();
+    let mut config = Config::with_settings(settings);
+    config
+        .use_migrations(&[
+            EmbeddedMigration::with_tag("a")
+                .up("create table a (x integer);")
+                .down("drop table a;")
+                .boxed(),
+            EmbeddedMigration::with_tag("b")
+                .up("create table b (x integer);")
+                .down("drop table b;")
+                .boxed(),
+            EmbeddedMigration::with_tag("c")
+                .up("create table c (x integer);")
+                .down("drop table c;")
+                .boxed(),
+        ])
+        .unwrap();
+    config.setup().unwrap();
+    config
+}
+
+#[test]
+fn default_run_applies_every_pending_up_and_reverts_one_down() {
+    let config = abc_config();
+
+    let report = Migrator::with_config(&config).apply().unwrap();
+    assert_eq!(report.tags(), ["a", "b", "c"]);
+
+    let report = Migrator::with_config(&config)
+        .direction(Direction::Down)
+        .apply()
+        .unwrap();
+    assert_eq!(report.tags(), ["c"], "a default down run reverts one");
+
+    let report = Migrator::with_config(&config)
+        .direction(Direction::Down)
+        .all(true)
+        .apply()
+        .unwrap();
+    assert_eq!(report.tags(), ["b", "a"]);
+}
+
+#[test]
+fn step_bounds_a_run_in_either_direction() {
+    let config = abc_config();
+
+    let report = Migrator::with_config(&config).step(2).apply().unwrap();
+    assert_eq!(report.tags(), ["a", "b"]);
+    let report = Migrator::with_config(&config).step(5).apply().unwrap();
+    assert_eq!(report.tags(), ["c"], "stops early when none remain");
+    let report = Migrator::with_config(&config).step(0).apply().unwrap();
+    assert!(report.is_empty());
+
+    let report = Migrator::with_config(&config)
+        .direction(Direction::Down)
+        .step(2)
+        .apply()
+        .unwrap();
+    assert_eq!(report.tags(), ["c", "b"]);
+}
+
+#[test]
+fn a_skipped_failure_counts_as_a_step() {
+    let config = failing_then_good_config();
+    config.setup().unwrap();
+
+    let report = Migrator::with_config(&config)
+        .force(ForceMode::SkipFailures)
+        .step(1)
+        .apply()
+        .unwrap();
+    assert!(
+        report.is_empty(),
+        "the one step went to the failed migration"
+    );
+    assert!(!table_exists(&config, "later"));
+
+    let report = Migrator::with_config(&config)
+        .force(ForceMode::SkipFailures)
+        .step(2)
+        .apply()
+        .unwrap();
+    assert_eq!(report.tags(), ["later"]);
 }

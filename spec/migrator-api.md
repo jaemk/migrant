@@ -1,6 +1,6 @@
 # Migrator API
 
-Migrator builder: direction, all, force, fake, show_output, synchronized, apply.
+Migrator builder: direction, all, step, force, fake, show_output, synchronized, apply.
 
 ## MIGRATOR-1
 
@@ -18,8 +18,12 @@ apply returns an empty `Report`, not an error.
 
 ## MIGRATOR-2
 
-`direction(Direction::Up|Down)` sets the migration direction; `all(bool)` applies every
-remaining migration in that direction instead of just the next one. Applied order is
+`direction(Direction::Up|Down)` sets the migration direction. By default an `Up` run
+applies every pending migration and a `Down` run reverts only the most recently applied
+one, matching `migrant apply`. `all(true)` runs every remaining migration in either
+direction, `all(false)` exactly one, and `step(n)` at most `n`, stopping early when none
+remain; the last of `all`/`step` set wins. A migration skipped under
+`ForceMode::SkipFailures` counts toward the limit. Applied order is
 tracked in the bookkeeping table (by an `id` recorded per migration) and is authoritative
 for a `Direction::Down` run: it targets the most-recently-applied migration by this
 recorded order, not by scanning the defined migration list.
@@ -42,7 +46,8 @@ migration SQL.
 
 ## MIGRATOR-4
 
-`show_output(bool)` toggles progress output. There is no separate "nothing to
+`show_output(bool)` (default `false`) prints each migration to stdout as it is applied;
+the `migrant` CLI turns it on. There is no separate "nothing to
 apply" error to suppress: a run with no pending migrations returns an empty
 `Report` (see MIGRATOR-1).
 
@@ -55,7 +60,7 @@ row. See [advisory-locking.md](advisory-locking.md) and
 
 ## MIGRATOR-6
 
-The `Migrator` setters `direction`, `force`, `fake`, `all`, `show_output`, and
+The `Migrator` setters `direction`, `force`, `fake`, `all`, `step`, `show_output`, and
 `synchronized` take and return an owned `self`, not `&mut self`, so calls chain by
 value:
 

@@ -197,6 +197,17 @@ struct RunExclusions<'a> {
     ran_repeatable: &'a HashSet<String>,
 }
 
+/// How many migrations a run may attempt
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Steps {
+    /// Direction default: every pending migration `Up`, one `Down`
+    Default,
+    /// Every remaining migration
+    All,
+    /// At most this many
+    Max(usize),
+}
+
 /// Migration applicator
 ///
 /// By default each migration's SQL and its `__migrant_migrations` bookkeeping
@@ -215,7 +226,7 @@ pub struct Migrator {
     direction: Direction,
     force: ForceMode,
     fake: bool,
-    all: bool,
+    steps: Steps,
     show_output: bool,
     synchronized: bool,
     allow_unknown_tags: bool,
@@ -232,8 +243,8 @@ impl Migrator {
             direction: Direction::Up,
             force: ForceMode::Off,
             fake: false,
-            all: false,
-            show_output: true,
+            steps: Steps::Default,
+            show_output: false,
             synchronized: true,
             allow_unknown_tags: false,
             allow_out_of_order: false,
@@ -270,13 +281,29 @@ impl Migrator {
         self
     }
 
-    /// Set `all` to run all remaining available migrations in the given `direction`
+    /// Run every remaining migration in the given `direction` (`true`), or
+    /// exactly one (`false`).
+    ///
+    /// When neither this nor [`step`](Migrator::step) is set, an `Up` run
+    /// applies every pending migration and a `Down` run reverts only the most
+    /// recently applied one.
     pub fn all(mut self, all: bool) -> Self {
-        self.all = all;
+        self.steps = if all { Steps::All } else { Steps::Max(1) };
         self
     }
 
-    /// Toggle migration application output. Default is `true`
+    /// Run at most `n` migrations in the given `direction`, stopping early when
+    /// none remain. A migration that fails and is skipped under
+    /// [`ForceMode::SkipFailures`] counts toward `n`.
+    ///
+    /// Overrides [`all`](Migrator::all); the last of the two set wins.
+    pub fn step(mut self, n: usize) -> Self {
+        self.steps = Steps::Max(n);
+        self
+    }
+
+    /// Print each migration to stdout as it is applied. Default is `false`
+    /// (the `migrant` CLI turns it on).
     pub fn show_output(mut self, show_output: bool) -> Self {
         self.show_output = show_output;
         self
@@ -370,8 +397,24 @@ impl Migrator {
         self.run()
     }
 
-    /// Apply migrations until complete (`all`) or a single one has been applied
+    /// The most migrations this run may attempt, `None` for no limit
+    fn step_limit(&self) -> Option<usize> {
+        match self.steps {
+            Steps::All => None,
+            Steps::Max(n) => Some(n),
+            Steps::Default => match self.direction {
+                Direction::Up => None,
+                Direction::Down => Some(1),
+            },
+        }
+    }
+
+    /// Apply migrations until none remain or the step limit is reached
     fn run(&self) -> Result<Report> {
+        let limit = self.step_limit();
+        if limit == Some(0) {
+            return Ok(Report::new(self.direction));
+        }
         let mut config = self.config.clone();
 
         // For server databases, take the migration advisory lock so concurrent
@@ -409,6 +452,8 @@ impl Migrator {
         // still records, but this keeps the loop bounded regardless).
         let mut ran_repeatable = HashSet::new();
         let mut report = Report::new(self.direction);
+        // Applied and skipped migrations both count as an attempt.
+        let mut attempts = 0;
         loop {
             self.check_lock_still_held(&config, lock_generation)?;
             match self.apply_next(&config, &mut skipped, &ran_repeatable, lock_generation)? {
@@ -417,18 +462,14 @@ impl Migrator {
                         ran_repeatable.insert(tag.clone());
                     }
                     report.record(tag, repeatable);
-                    if !self.all {
-                        return Ok(report);
-                    }
                 }
-                Step::Skipped => {
-                    // The migration failed and was left unrecorded; a single-step
-                    // run has taken its one attempt, so stop.
-                    if !self.all {
-                        return Ok(report);
-                    }
-                }
+                // The migration failed and was left unrecorded.
+                Step::Skipped => {}
                 Step::Complete => return Ok(report),
+            }
+            attempts += 1;
+            if limit.is_some_and(|limit| attempts >= limit) {
+                return Ok(report);
             }
             config.refresh_applied()?;
         }
@@ -999,15 +1040,15 @@ mod tests {
             .force(ForceMode::AcceptFailures)
             .fake(true)
             .all(true)
-            .show_output(false)
+            .show_output(true)
             .synchronized(false)
             .allow_unknown_tags(true)
             .allow_out_of_order(true);
         assert_eq!(migrator.direction, Direction::Down);
         assert_eq!(migrator.force, ForceMode::AcceptFailures);
         assert!(migrator.fake);
-        assert!(migrator.all);
-        assert!(!migrator.show_output);
+        assert_eq!(migrator.steps, Steps::All);
+        assert!(migrator.show_output);
         assert!(!migrator.synchronized);
         assert!(migrator.allow_unknown_tags);
         assert!(migrator.allow_out_of_order);
@@ -1023,6 +1064,24 @@ mod tests {
         let migrator = Migrator::with_config(&config);
         assert!(!migrator.allow_unknown_tags);
         assert!(!migrator.allow_out_of_order);
+    }
+
+    #[test]
+    fn step_limit_defaults_to_all_up_and_one_down() {
+        let settings = crate::config::Settings::configure_sqlite()
+            .memory()
+            .build()
+            .unwrap();
+        let config = Config::with_settings(settings);
+        let up = Migrator::with_config(&config);
+        assert_eq!(None, up.step_limit());
+        assert!(!up.show_output, "a library run is quiet by default");
+        let down = Migrator::with_config(&config).direction(Direction::Down);
+        assert_eq!(Some(1), down.step_limit());
+        assert_eq!(None, down.clone().all(true).step_limit());
+        assert_eq!(Some(1), up.clone().all(false).step_limit());
+        assert_eq!(Some(3), up.clone().all(true).step(3).step_limit());
+        assert_eq!(None, up.step(3).all(true).step_limit());
     }
 
     #[test]

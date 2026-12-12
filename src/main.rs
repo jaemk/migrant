@@ -138,44 +138,22 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
                 Direction::Up
             };
 
-            match matches.get_one::<u64>("step") {
-                Some(&step) => {
-                    // Loop single-step runs, stopping early once a run
-                    // reports nothing left to do.
-                    for _ in 0..step {
-                        let report = Migrator::with_config(&config)
-                            .direction(direction)
-                            .force(force)
-                            .fake(fake)
-                            .all(false)
-                            .synchronized(!no_sync)
-                            .rerun_repeatable(rerun_repeatable)
-                            .allow_unknown_tags(allow_unknown_tags)
-                            .allow_out_of_order(allow_out_of_order)
-                            .allow_checksum_mismatch(allow_checksum_mismatch)
-                            .apply()?;
-                        if report.is_empty() {
-                            break;
-                        }
-                    }
-                }
-                None => {
-                    // Up defaults to applying every pending migration; down
-                    // defaults to reverting only the latest applied one.
-                    let all = direction == Direction::Up;
-                    Migrator::with_config(&config)
-                        .direction(direction)
-                        .force(force)
-                        .fake(fake)
-                        .all(all)
-                        .synchronized(!no_sync)
-                        .rerun_repeatable(rerun_repeatable)
-                        .allow_unknown_tags(allow_unknown_tags)
-                        .allow_out_of_order(allow_out_of_order)
-                        .allow_checksum_mismatch(allow_checksum_mismatch)
-                        .apply()?;
-                }
+            // Up defaults to applying every pending migration; down defaults to
+            // reverting only the latest applied one. `--step N` bounds either.
+            let mut migrator = Migrator::with_config(&config)
+                .direction(direction)
+                .force(force)
+                .fake(fake)
+                .show_output(true)
+                .synchronized(!no_sync)
+                .rerun_repeatable(rerun_repeatable)
+                .allow_unknown_tags(allow_unknown_tags)
+                .allow_out_of_order(allow_out_of_order)
+                .allow_checksum_mismatch(allow_checksum_mismatch);
+            if let Some(&step) = matches.get_one::<u64>("step") {
+                migrator = migrator.step(usize::try_from(step).unwrap_or(usize::MAX));
             }
+            migrator.apply()?;
 
             let config = config.reload()?;
             migrant_lib::cli::list(&config)?;
@@ -198,6 +176,7 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
                 .direction(Direction::Down)
                 .force(force)
                 .all(all)
+                .show_output(true)
                 .synchronized(!no_sync)
                 .allow_unknown_tags(allow_unknown_tags)
                 .allow_out_of_order(allow_out_of_order)
@@ -210,6 +189,7 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
                 .direction(Direction::Up)
                 .force(force)
                 .all(all)
+                .show_output(true)
                 .synchronized(!no_sync)
                 .rerun_repeatable(rerun_repeatable)
                 .allow_unknown_tags(allow_unknown_tags)

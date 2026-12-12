@@ -5,6 +5,9 @@
 - An unparseable `Migrant.toml` is reported as a config error naming the file
 - Update `migrant_lib`: driver errors are boxed behind `Error::Driver`, and `chrono` is no
   longer a dependency. See the migrant_lib changelog
+- `apply --step N` runs as a single run under one advisory lock (`Migrator::step`), instead of
+  N separate runs. With `--force=skip-failures`, a skipped migration counts toward `N` and the
+  run continues with the next one
 
 ## [1.0.0-rc.4]
 ### Fixed
