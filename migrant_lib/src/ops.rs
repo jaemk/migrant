@@ -9,7 +9,6 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use chrono::{NaiveDateTime, Utc};
 use log::warn;
 use walkdir::WalkDir;
 
@@ -20,7 +19,7 @@ use crate::migratable::{validate_migrations, Migratable};
 use crate::migration::FileMigration;
 use crate::migrator::Direction;
 use crate::util::{open_file_in_fg, prompt};
-use crate::{tags, DbKind, CONFIG_FILE, DT_FORMAT};
+use crate::{stamp, tags, DbKind, CONFIG_FILE};
 
 /// Search for a `Migrant.toml` settings file in the given directory
 /// and all of its parent directories
@@ -84,17 +83,14 @@ pub(crate) fn search_for_migrations(mig_root: &Path) -> Result<Vec<FileMigration
                 full_name
             )
         })?;
-        let stamp = NaiveDateTime::parse_from_str(stamp, DT_FORMAT)
-            .map(|dt| dt.and_utc())
-            .map_err(|_| {
-                err!(
-                    TagError,
-                    "Invalid timestamp format {:?}, on tag: {:?}, must follow `{}`",
-                    stamp,
-                    full_name,
-                    DT_FORMAT
-                )
-            })?;
+        if !stamp::is_valid(stamp) {
+            bail!(
+                TagError,
+                "Invalid timestamp {:?}, on tag: {:?}, must be a valid UTC date-time `YYYYMMDDhhmmss`",
+                stamp,
+                full_name
+            )
+        }
 
         let mut up = None;
         let mut down = None;
@@ -114,7 +110,7 @@ pub(crate) fn search_for_migrations(mig_root: &Path) -> Result<Vec<FileMigration
             up,
             down,
             tag: tag.to_owned(),
-            stamp: Some(stamp),
+            stamp: Some(stamp.to_owned()),
             no_transaction: false,
             repeatable: false,
         });
@@ -363,8 +359,7 @@ fn create_migration_dir(config: &Config, tag: &str) -> Result<(PathBuf, PathBuf)
             tag
         );
     }
-    let now = Utc::now();
-    let folder = format!("{stamp}_{tag}", stamp = now.format(DT_FORMAT), tag = tag);
+    let folder = format!("{stamp}_{tag}", stamp = stamp::now(), tag = tag);
 
     let mig_dir = config.migration_location()?.join(folder);
     fs::create_dir_all(&mig_dir)?;
@@ -780,6 +775,19 @@ mod tests {
         fs::create_dir_all(&down_only).unwrap();
         fs::write(down_only.join("down.sql"), "select 1;").unwrap();
         assert!(search_for_migrations(root).is_err());
+    }
+
+    #[test]
+    fn migration_search_rejects_an_invalid_calendar_stamp() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        // 14 digits, so the tag format matches, but there is no month 13.
+        let bad = root.join("20191301000000_first");
+        fs::create_dir_all(&bad).unwrap();
+        fs::write(bad.join("up.sql"), "select 1;").unwrap();
+        let err = search_for_migrations(root).unwrap_err();
+        assert!(err.is_tag_error(), "expected tag error, got: {:?}", err);
+        assert!(err.to_string().contains("20191301000000"), "{}", err);
     }
 
     // REPEAT-3, REPEAT-10

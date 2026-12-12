@@ -3,8 +3,8 @@
 ## [Unreleased]
 ### Changed
 - An unparseable `Migrant.toml` is reported as a config error naming the file
-- Update `migrant_lib`: driver errors are boxed behind `Error::Driver`. See the migrant_lib
-  changelog
+- Update `migrant_lib`: driver errors are boxed behind `Error::Driver`, and `chrono` is no
+  longer a dependency. See the migrant_lib changelog
 
 ## [1.0.0-rc.4]
 ### Fixed

@@ -59,10 +59,6 @@ pub enum Error {
     #[error(transparent)]
     UrlParse(#[from] url::ParseError),
 
-    /// Timestamp parsing error
-    #[error(transparent)]
-    ChronoParse(#[from] chrono::ParseError),
-
     /// Database driver error.
     ///
     /// Holds the driver's own error (`rusqlite::Error`, `postgres::Error`, or
