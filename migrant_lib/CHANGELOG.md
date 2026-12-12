@@ -15,6 +15,9 @@
   `From<rusqlite::Error>`, `From<postgres::Error>`, `From<mysql::Error>`, and
   `From<toml::de::Error>` impls. Driver errors are now `Error::Driver`, so upgrading a driver
   crate is no longer a breaking change to `Error`
+- The `chrono` dependency, and `Error::ChronoParse` with its `From<chrono::ParseError>` impl.
+  Migration timestamps are generated and validated without it. A discovered migration
+  directory whose 14-digit stamp is not a valid UTC date-time is an `Error::TagError`, as before
 
 ## [1.0.0-rc.4]
 ### Fixed

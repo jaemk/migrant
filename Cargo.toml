@@ -43,7 +43,6 @@ assert_cmd = "2"
 predicates = "3"
 
 # library-only
-chrono = "0.4"
 log = "0.4"
 mysql = "28"
 native-tls = "0.2"

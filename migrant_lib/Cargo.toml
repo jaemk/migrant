@@ -18,7 +18,6 @@ exclude = [
 ]
 
 [dependencies]
-chrono = { workspace = true }
 log = { workspace = true }
 percent-encoding = { workspace = true }
 serde = { workspace = true }

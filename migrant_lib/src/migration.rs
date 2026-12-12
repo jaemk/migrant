@@ -4,14 +4,12 @@ Embedded / programmable migrations
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
 
 use crate::config::Config;
 use crate::connection::ConnConfig;
 use crate::migratable::Migratable;
 use crate::migrator::Direction;
-use crate::DT_FORMAT;
 
 /// SQL comment directive that opts a single migration direction out of the
 /// migrator's automatic transaction wrapping.
@@ -113,7 +111,9 @@ pub struct FileMigration {
     pub(crate) tag: String,
     pub(crate) up: Option<PathBuf>,
     pub(crate) down: Option<PathBuf>,
-    pub(crate) stamp: Option<DateTime<Utc>>,
+    /// `YYYYMMDDhhmmss` UTC stamp prefixing the tag, set for file-discovered
+    /// migrations. Fixed-width digits, so string order is chronological.
+    pub(crate) stamp: Option<String>,
     pub(crate) no_transaction: bool,
     pub(crate) repeatable: bool,
 }
@@ -208,7 +208,7 @@ impl Migratable for FileMigration {
 
     fn tag(&self) -> String {
         match self.stamp.as_ref() {
-            Some(dt) => format!("{}_{}", dt.format(DT_FORMAT), self.tag),
+            Some(stamp) => format!("{}_{}", stamp, self.tag),
             None => self.tag.to_owned(),
         }
     }

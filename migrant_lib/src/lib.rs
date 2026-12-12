@@ -169,6 +169,7 @@ mod migratable;
 pub mod migration;
 mod migrator;
 mod ops;
+mod stamp;
 mod tags;
 mod util;
 
@@ -199,8 +200,6 @@ pub use rusqlite;
 
 /// Settings file name: `Migrant.toml`
 pub(crate) const CONFIG_FILE: &str = "Migrant.toml";
-/// Timestamp format used in migration tags
-pub(crate) const DT_FORMAT: &str = "%Y%m%d%H%M%S";
 /// Special sqlite database path selecting an in-memory database
 pub(crate) const SQLITE_MEMORY_PATH: &str = ":memory:";
 
