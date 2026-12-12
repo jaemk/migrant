@@ -24,6 +24,9 @@ returns `true` only when the table was created.
 
 `Config::reload()` re-reads the settings file (when one is used) and refreshes the applied
 migration list. For in-memory SQLite the live connection is preserved across reloads.
+`migration_statuses` and `pending_migrations` read applied state from the database on each
+call, like `Migrator::apply`, so neither needs a `reload()` after a run; both error when the
+migrations table is missing.
 
 ## LIBRAR-5
 
@@ -81,4 +84,6 @@ as from `migrant_lib::config`. The server builders' `database_name`, `database_u
 
 Coverage: `tests/migrant.rs` (init_non_interactive_creates_config,
 init_rejects_invalid_database_type, init --default-from-env); doc examples in
-`migrant_lib/src/config/init.rs`. LIBRAR-11 to LIBRAR-13: `migrant_lib/tests/consumer_api.rs`.
+`migrant_lib/src/config/init.rs`. LIBRAR-4 statuses: `migrant_lib/tests/sqlite.rs`
+`statuses_read_applied_state_live_without_reload`. LIBRAR-11 to LIBRAR-13:
+`migrant_lib/tests/consumer_api.rs`.

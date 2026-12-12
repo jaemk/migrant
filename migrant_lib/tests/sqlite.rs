@@ -1795,3 +1795,37 @@ fn a_config_can_be_moved_into_a_thread_and_applied_there() {
     );
     assert_eq!(1, user_count(&config));
 }
+
+#[test]
+fn statuses_read_applied_state_live_without_reload() {
+    let settings = Settings::configure_sqlite().memory().build().unwrap();
+    let config = migrations_config(&settings);
+    assert!(
+        migrant_lib::migration_statuses(&config).is_err(),
+        "statuses need the migrations table"
+    );
+    config.setup().unwrap();
+    assert_eq!(
+        migrant_lib::pending_migrations(&config).unwrap(),
+        ["create-users", "seed-users"]
+    );
+
+    Migrator::with_config(&config).step(1).apply().unwrap();
+    // `config` was never reloaded.
+    let applied: Vec<(String, bool)> = migrant_lib::migration_statuses(&config)
+        .unwrap()
+        .iter()
+        .map(|s| (s.tag().to_string(), s.applied()))
+        .collect();
+    assert_eq!(
+        applied,
+        [
+            ("create-users".to_string(), true),
+            ("seed-users".to_string(), false)
+        ]
+    );
+    assert_eq!(
+        migrant_lib::pending_migrations(&config).unwrap(),
+        ["seed-users"]
+    );
+}

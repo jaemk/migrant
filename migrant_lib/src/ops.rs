@@ -171,9 +171,11 @@ impl MigrationStatus {
 /// Return the status of all migrations being managed: either those explicitly
 /// defined on the config, or file-migrations under `migration_location`.
 ///
-/// Make sure the `Config` has been `reload`ed so its set of applied
-/// migrations is current.
+/// Applied state is read from the database on each call, so no
+/// `Config::reload` is needed after a `Migrator` run.
 pub fn migration_statuses(config: &Config) -> Result<Vec<MigrationStatus>> {
+    let mut config = config.clone();
+    config.refresh_applied()?;
     let available: Vec<Box<dyn Migratable>> = match config.migrations {
         Some(ref migs) => migs.clone(),
         None => {
@@ -220,8 +222,8 @@ pub fn migration_statuses(config: &Config) -> Result<Vec<MigrationStatus>> {
 /// order for explicit migrations, timestamp order for file migrations), then
 /// the stale repeatable migrations.
 ///
-/// This does not apply anything. Make sure the `Config` has been `reload`ed so
-/// its set of applied migrations is current.
+/// This does not apply anything. Applied state is read from the database on
+/// each call, as with [`migration_statuses`].
 pub fn pending_migrations(config: &Config) -> Result<Vec<String>> {
     let statuses = migration_statuses(config)?;
     let (repeatable, versioned): (Vec<_>, Vec<_>) = statuses
