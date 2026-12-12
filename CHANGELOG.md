@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+### Changed
+- An unparseable `Migrant.toml` is reported as a config error naming the file
+- Update `migrant_lib`: driver errors are boxed behind `Error::Driver`. See the migrant_lib
+  changelog
+
 ## [1.0.0-rc.4]
 ### Fixed
 - Applied tags recorded by versions before 1.0.0-rc.3 are matched to their migrations again.

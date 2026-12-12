@@ -1,5 +1,21 @@
 # Changelog
 
+## [Unreleased]
+### Added
+- `Error::Driver` holds a database driver error boxed as
+  `Box<dyn std::error::Error + Send + Sync>`, displayed as the driver's message.
+  `Error::driver_error()` returns it for downcasting to `rusqlite::Error`, `postgres::Error`,
+  or `mysql::Error`, and `Error::is_driver()` tests for it
+
+### Changed
+- An unparseable settings file is reported as `Error::Config` naming the file
+
+### Removed
+- `Error::Sqlite`, `Error::Postgres`, `Error::MySql`, and `Error::TomlDe`, along with their
+  `From<rusqlite::Error>`, `From<postgres::Error>`, `From<mysql::Error>`, and
+  `From<toml::de::Error>` impls. Driver errors are now `Error::Driver`, so upgrading a driver
+  crate is no longer a breaking change to `Error`
+
 ## [1.0.0-rc.4]
 ### Fixed
 - Applied tags recorded by versions before 1.0.0-rc.3 are matched to their migrations again.
