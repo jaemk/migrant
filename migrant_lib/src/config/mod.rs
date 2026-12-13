@@ -166,6 +166,28 @@ impl Config {
         f(guard.as_mut().expect("connection just established"))
     }
 
+    /// Drop a server database connection so the next use reconnects. Sqlite
+    /// keeps its connection, since an in-memory database lives in it.
+    ///
+    /// The async methods call this on the blocking thread: the postgres client
+    /// blocks on its own runtime when dropped, which panics if the last
+    /// `Config` holding it is dropped on a tokio runtime thread.
+    #[cfg(feature = "tokio")]
+    pub(crate) fn close_server_connection(&self) {
+        if self.database_type() == DbKind::Sqlite {
+            return;
+        }
+        let conn = self
+            .conn
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if conn.is_some() {
+            self.conn_generation.fetch_add(1, Ordering::SeqCst);
+        }
+        drop(conn);
+    }
+
     /// Generation of the current connection. Changes whenever an established
     /// connection had to be dropped (see `conn_generation`).
     pub(crate) fn connection_generation(&self) -> u64 {
@@ -611,6 +633,23 @@ impl Config {
         Ok(())
     }
 
+    /// [`setup`](Self::setup) on tokio's blocking thread pool, for async code.
+    /// The postgres driver panics when called directly from a tokio runtime
+    /// thread.
+    ///
+    /// A server database connection is closed before returning, so the
+    /// `Config` can be dropped on a runtime thread; the next use reconnects.
+    #[cfg(feature = "tokio")]
+    pub async fn setup_async(&self) -> Result<bool> {
+        let config = self.clone();
+        crate::blocking::run(move || {
+            let result = config.setup();
+            config.close_server_connection();
+            result
+        })
+        .await
+    }
+
     /// Confirm the database can be accessed and setup the database
     /// migrations table if it doesn't already exist
     ///
@@ -621,6 +660,9 @@ impl Config {
     /// `20260505000000_s3_storage`), are rewritten to the full tag of the
     /// available migration they belong to, unless that is ambiguous. Returns
     /// `true` only if the table was created.
+    ///
+    /// Like every `Config` method that touches the database, this blocks; see
+    /// `setup_async` (`tokio` feature) for async code.
     pub fn setup(&self) -> Result<bool> {
         debug!(" ** Confirming database credentials...");
         match self.settings.inner {

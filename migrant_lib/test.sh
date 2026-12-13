@@ -55,7 +55,7 @@ set -x
 cargo test
 POSTGRES_TEST_CONN_STR="postgres://migrant:pass@localhost:$PG_PORT/migrant_test" \
 MYSQL_TEST_CONN_STR="mysql://migrant:pass@localhost:$MYSQL_PORT/migrant_test" \
-    cargo test --features all -- --nocapture
+    cargo test --features all,tokio -- --nocapture
 POSTGRES_TEST_CONN_STR="postgres://migrant:pass@localhost:$PG_PORT/migrant_test" \
     cargo test --features sqlite,postgres-rustls --test pg_tls --test server_dbs -- --nocapture
 cargo test --features postgres --test pg_tls

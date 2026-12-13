@@ -34,10 +34,12 @@ postgres-native-tls = { workspace = true, optional = true }
 rusqlite = { workspace = true, optional = true }
 rustls = { workspace = true, optional = true }
 rustls-native-certs = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true, features = ["rt"] }
 tokio-postgres-rustls = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 # bundle sqlite for self-contained tests; the published library leaves
 # bundling up to the consumer
 rusqlite = { workspace = true, features = ["bundled"] }
@@ -52,7 +54,8 @@ bundled-sqlite = ["sqlite", "rusqlite?/bundled"]
 postgres = ["dep:postgres"]
 # postgres TLS through the platform library (OpenSSL, Secure Transport, SChannel)
 postgres-native-tls = ["postgres", "dep:postgres-native-tls", "dep:native-tls"]
-# postgres TLS through rustls (ring) and the system roots. Takes precedence over
+# postgres TLS through rustls (aws-lc-rs, or the process default provider) and the
+# system roots. Takes precedence over
 # `postgres-native-tls` when both are enabled
 postgres-rustls = [
     "postgres",
@@ -61,8 +64,11 @@ postgres-rustls = [
     "dep:tokio-postgres-rustls",
 ]
 mysql = ["dep:mysql"]
+# `Migrator::apply_async` and `Config::setup_async`, which run on tokio's
+# blocking thread pool
+tokio = ["dep:tokio"]
 all = ["sqlite", "postgres-native-tls", "mysql"]
 vendored-openssl = ["native-tls?/vendored"]
 
 [package.metadata.docs.rs]
-features = ["all"]
+features = ["all", "tokio"]

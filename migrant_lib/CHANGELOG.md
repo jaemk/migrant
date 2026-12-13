@@ -19,6 +19,8 @@
 - `SettingsFileInitializer::database_type()` and `path()`
 - `postgres-native-tls` and `postgres-rustls` features select the postgres TLS backend.
   rustls uses aws-lc-rs (or the process default `CryptoProvider`) and the system roots
+- `tokio` feature: `Migrator::apply_async` and `Config::setup_async` run on tokio's blocking
+  thread pool. The blocking methods document that the postgres driver panics on a runtime thread
 
 ### Changed
 - The `postgres` feature no longer includes TLS; enable `postgres-native-tls` for the previous
