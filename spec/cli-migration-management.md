@@ -41,6 +41,13 @@ after the timestamp when exactly one migration has it; a name shared by several 
 an error listing them. `--to` conflicts with `--all` and combines with `--step` and `--down`.
 Coverage: `tests/migrant.rs` `apply_to_stops_at_the_named_migration`.
 
+## CLIMIG-10
+
+`migrant apply --dry-run` prints `Would apply: <tag>` (or `Would revert: <tag>` with `--down`)
+for each migration `Migrator::plan` (MIGRATOR-12) selects, marking repeatable ones, or
+`Nothing to apply`/`Nothing to revert`. It changes nothing and conflicts with `--fake` and
+`--force`. Coverage: `tests/migrant.rs` `apply_dry_run_prints_the_plan_without_applying`.
+
 ## CLIMIG-5
 
 `migrant redo` unapplies then reapplies the latest migration (`--down` then up); `--all`

@@ -19,7 +19,8 @@ apply returns an empty `Report`, not an error.
 `Report::entries()` lists every migration the run attempted, in order, as a `ReportEntry` with
 `tag()`, `repeatable()`, `duration()` (running it and writing its row), `error()` (the failure
 a `force` mode continued past), and `outcome()`: a `#[non_exhaustive]` `MigrationOutcome` of
-`Applied`, `Faked`, `FailedRecorded` (`AcceptFailures`), or `FailedSkipped` (`SkipFailures`).
+`Applied`, `Faked`, `FailedRecorded` (`AcceptFailures`), or `FailedSkipped` (`SkipFailures`),
+plus `Planned` from `plan()` (MIGRATOR-12).
 `Report::skipped_tags()` lists the `FailedSkipped` tags, which are not in `tags()`.
 `Report::duration()` is the run's wall time, including waiting for the advisory lock.
 
@@ -142,6 +143,13 @@ leaves `tag` applied; with no `step` it reverts all of them instead of one. `ste
 either direction. A `tag` that is not an available migration, is repeatable, or (for `Down`)
 is not applied is `Error::Tag` before anything runs.
 
+## MIGRATOR-12
+
+`plan()` returns the `Report` an `apply` with the same settings would produce, without running
+SQL or writing bookkeeping: every entry's outcome is `MigrationOutcome::Planned` (counted in
+`tags()` like a recorded outcome), and the duration is zero. It runs the same consistency and
+target checks, but takes no advisory lock and does not create a missing migrations table.
+
 Coverage: `migrant_lib/tests/sqlite.rs`, `server_dbs.rs`, `reload_memory.rs`,
 `tests/migrant.rs`; unit tests in `migrant_lib/src/migrator.rs`. MIGRATOR-1 entries:
 `migrant_lib/tests/sqlite.rs` `force_accept_failures_records_failed_migration`,
@@ -152,4 +160,4 @@ Coverage: `migrant_lib/tests/sqlite.rs`, `server_dbs.rs`, `reload_memory.rs`,
 current-thread runtime). MIGRATOR-10: `migrant_lib/tests/sqlite.rs`
 `an_up_run_creates_a_missing_migrations_table`,
 `a_down_run_without_a_migrations_table_reverts_nothing`; `server_dbs.rs` `apply_and_unapply`.
-MIGRATOR-11: `migrant_lib/tests/sqlite.rs` `target_*`.
+MIGRATOR-11: `migrant_lib/tests/sqlite.rs` `target_*`. MIGRATOR-12: `sqlite.rs` `plan_*`.

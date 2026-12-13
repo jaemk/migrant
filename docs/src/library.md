@@ -98,6 +98,9 @@ Migrator::with_config(&config)
 
 By default an `Up` run applies every pending migration and a `Down` run reverts
 only the most recently applied one, the same as `migrant apply`.
+`.target("create-users")` stops an `Up` run after that migration, or a `Down`
+run when it is the latest applied one. `.plan()` in place of `.apply()` returns
+the `Report` the run would produce without running or recording anything.
 
 `ForceMode` controls failed-migration handling: `Off` (default) aborts the run,
 `AcceptFailures` continues and records the failed migration as applied,

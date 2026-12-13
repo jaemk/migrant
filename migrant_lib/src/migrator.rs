@@ -111,10 +111,13 @@ pub enum MigrationOutcome {
     /// Failed and left unrecorded under [`ForceMode::SkipFailures`]; the next
     /// run retries it
     FailedSkipped,
+    /// Selected by [`Migrator::plan`], which runs and records nothing
+    Planned,
 }
 
 impl MigrationOutcome {
-    /// `true` if the run changed the migration's bookkeeping row
+    /// `true` if the run changed the migration's bookkeeping row, or for
+    /// `Planned`, would change it
     pub fn is_recorded(self) -> bool {
         !matches!(self, MigrationOutcome::FailedSkipped)
     }
@@ -667,7 +670,29 @@ impl Migrator {
     /// panics with "Cannot start a runtime from within a runtime"; use
     /// `apply_async` (`tokio` feature) or `tokio::task::spawn_blocking` there.
     pub fn apply(&self) -> Result<Report> {
-        self.run()
+        self.run(false)
+    }
+
+    /// Preview what [`apply`](Self::apply) would do, without running or
+    /// recording anything.
+    ///
+    /// The report lists the migrations an `apply` with the same settings
+    /// would run, in order, each with [`MigrationOutcome::Planned`]. It runs
+    /// the same checks as `apply` (unknown tags, ordering, checksum drift, a
+    /// bad `target`) and returns their errors. It takes no migration lock and
+    /// creates no migrations table, so another migrator can change the
+    /// outcome before the real run.
+    ///
+    /// ```rust,no_run
+    /// # fn run(config: &migrant_lib::Config) -> migrant_lib::Result<()> {
+    /// for tag in migrant_lib::Migrator::with_config(config).plan()?.tags() {
+    ///     println!("would apply {tag}");
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn plan(&self) -> Result<Report> {
+        self.run(true)
     }
 
     /// [`apply`](Self::apply) on tokio's blocking thread pool, for async code.
@@ -707,8 +732,10 @@ impl Migrator {
         }
     }
 
-    /// Apply migrations until none remain or the step limit is reached
-    fn run(&self) -> Result<Report> {
+    /// Apply migrations until none remain or the step limit is reached. A
+    /// `plan` run selects them the same way but only updates the in-memory
+    /// applied state.
+    fn run(&self, plan: bool) -> Result<Report> {
         let started = Instant::now();
         let limit = self.step_limit();
         if limit == Some(0) {
@@ -722,7 +749,7 @@ impl Migrator {
         // observe any migrations a peer committed while we were waiting and
         // don't re-run them. Sqlite has no such lock (and no cross-process
         // concurrency), so it skips the lock.
-        let lock = if self.synchronized && config.database_type() != DbKind::Sqlite {
+        let lock = if !plan && self.synchronized && config.database_type() != DbKind::Sqlite {
             config.acquire_migration_lock()?;
             Some(MigrationLock::new(&config))
         } else {
@@ -738,7 +765,7 @@ impl Migrator {
         // run creates it, as `setup` would; a `Down` run reads it as nothing
         // applied. This runs under the lock so concurrent migrators don't race
         // to create it.
-        if self.direction == Direction::Up && !config.migration_table_exists()? {
+        if !plan && self.direction == Direction::Up && !config.migration_table_exists()? {
             info!("Creating the `__migrant_migrations` table");
             config.setup()?;
         }
@@ -780,6 +807,7 @@ impl Migrator {
                 &mut skipped,
                 &ran_repeatable,
                 lock_generation,
+                plan,
             )? {
                 Step::Ran(entry) => {
                     if entry.repeatable && entry.outcome.is_recorded() {
@@ -1045,7 +1073,8 @@ impl Migrator {
         Ok(())
     }
 
-    /// Try applying the next available migration in the specified `Direction`
+    /// Try applying the next available migration in the specified `Direction`.
+    /// With `plan`, only record it in the in-memory applied state.
     fn apply_next(
         &self,
         config: &mut Config,
@@ -1053,6 +1082,7 @@ impl Migrator {
         skipped: &mut HashSet<String>,
         ran_repeatable: &HashSet<String>,
         lock_generation: Option<u64>,
+        plan: bool,
     ) -> Result<Step> {
         let state = AppliedState::new(
             &config.applied,
@@ -1085,6 +1115,19 @@ impl Migrator {
             .expect("the selected migration is available");
         let repeatable = available.repeatable[index];
         let checksum = available.checksums[index].clone();
+        if plan {
+            match self.direction {
+                Direction::Up => config.note_applied(&tag, checksum.as_deref(), repeatable),
+                Direction::Down => config.note_reverted(&tag),
+            }
+            return Ok(Step::Ran(ReportEntry {
+                tag,
+                outcome: MigrationOutcome::Planned,
+                repeatable,
+                duration: Duration::ZERO,
+                error: None,
+            }));
+        }
         // A repeatable migration that already has a bookkeeping row is being
         // re-run rather than applied for the first time.
         let rerun = repeatable && config.recorded_checksums.contains_key(&tag);

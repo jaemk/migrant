@@ -170,10 +170,13 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             if let Some(to) = matches.get_one::<String>("to") {
                 migrator = migrator.target(commands::resolve_tag(&config, to)?);
             }
-            migrator.apply()?;
-
-            let config = config.reload()?;
-            commands::list(&config)?;
+            if matches.get_flag("dry-run") {
+                commands::print_plan(&migrator.plan()?);
+            } else {
+                migrator.apply()?;
+                let config = config.reload()?;
+                commands::list(&config)?;
+            }
         }
         Some(("redo", matches)) => {
             // load applied migrations from the database

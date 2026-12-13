@@ -217,6 +217,16 @@ pub fn build_cli() -> Command {
                         .action(ArgAction::SetTrue)
                         .help("Updates the migration table without running the migration"),
                 )
+                .arg(
+                    Arg::new("dry-run")
+                        .long("dry-run")
+                        .action(ArgAction::SetTrue)
+                        .conflicts_with_all(["fake", "force"])
+                        .help(
+                            "Print the migrations this run would apply or revert, without \
+                             running or recording them",
+                        ),
+                )
                 .arg(no_sync_arg())
                 .arg(rerun_repeatable_arg())
                 .arg(allow_unknown_tags_arg())

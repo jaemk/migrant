@@ -7,6 +7,7 @@
 - `postgres-rustls` feature: postgres TLS through rustls instead of the platform library
 - `apply --to TAG` applies through TAG, or with `--down` reverts back to it. TAG may omit the
   timestamp
+- `apply --dry-run` prints the migrations a run would apply or revert
 - `Migrant.toml` accepts `database_url` (e.g. `database_url = "env:DATABASE_URL"`) in place of
   `database_type` and the connection keys
 

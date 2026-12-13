@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use migrant_lib::config::{MySqlSettingsBuilder, PostgresSettingsBuilder, SqliteSettingsBuilder};
-use migrant_lib::{Config, DbKind, Direction, FileMigration, MigrationStatus};
+use migrant_lib::{Config, DbKind, Direction, FileMigration, MigrationStatus, Report};
 
 use crate::Result;
 
@@ -59,6 +59,25 @@ pub fn resolve_tag(config: &Config, arg: &str) -> Result<String> {
             named.join(", ")
         )
         .into()),
+    }
+}
+
+/// Print an `apply --dry-run` plan
+pub fn print_plan(plan: &Report) {
+    let verb = match plan.direction() {
+        Direction::Up => "apply",
+        _ => "revert",
+    };
+    if plan.is_empty() {
+        println!("Nothing to {}", verb);
+    }
+    for entry in plan.entries() {
+        let note = if entry.repeatable() {
+            " (repeatable)"
+        } else {
+            ""
+        };
+        println!("Would {}: {}{}", verb, entry.tag(), note);
     }
 }
 
