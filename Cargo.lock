@@ -1547,12 +1547,14 @@ dependencies = [
  "crossterm",
  "dotenvy",
  "migrant_lib",
+ "percent-encoding",
  "predicates",
  "ratatui",
  "self_update",
  "serde",
  "serde_json",
  "tempfile",
+ "url",
 ]
 
 [[package]]

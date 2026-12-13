@@ -23,7 +23,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let settings = Settings::configure_sqlite().database_path(&path).build()?;
 
     // Toggle setting so tags are validated in a cli compatible manner.
-    // This needs to happen before any call to `Config::use_migrations` or `Config::reload`
+    // This needs to happen before any call to `Config::use_migrations`
     let config = Config::with_settings(settings).use_cli_compatible_tags(true);
 
     // Initialize database migrations table
@@ -53,26 +53,25 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         make_migration!("20180105040952_second"),
     ])?;
 
-    // Reload config, ping the database for applied migrations
-    let config = config.reload()?;
-
     println!("Applying migrations...");
-    Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()?;
-
-    let config = config.reload()?;
-    migrant_lib::cli::list(&config)?;
+    Migrator::with_config(&config).all().apply()?;
+    print_statuses(&config)?;
 
     println!("\nUnapplying migrations...");
     Migrator::with_config(&config)
         .all()
         .direction(Direction::Down)
         .apply()?;
+    print_statuses(&config)?;
+    Ok(())
+}
 
-    let config = config.reload()?;
-    migrant_lib::cli::list(&config)?;
+#[cfg(feature = "sqlite")]
+fn print_statuses(config: &Config) -> Result<(), migrant_lib::Error> {
+    for status in migrant_lib::migration_statuses(config)? {
+        let mark = if status.applied() { "x" } else { " " };
+        println!("  [{}] {}", mark, status.tag());
+    }
     Ok(())
 }
 

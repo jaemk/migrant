@@ -1,0 +1,485 @@
+//! Interactive and terminal-facing commands: `init`, `list`, `edit`, `shell`.
+
+use std::env;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use migrant_lib::config::{MySqlSettingsBuilder, PostgresSettingsBuilder, SqliteSettingsBuilder};
+use migrant_lib::{Config, DbKind, Direction, FileMigration, MigrationStatus};
+
+use crate::Result;
+
+const CONFIG_FILE: &str = "Migrant.toml";
+
+/// Print `msg` and read a trimmed line from stdin
+fn prompt(msg: &str) -> Result<String> {
+    print!("{}", msg);
+    io::stdout().flush()?;
+    let mut s = String::new();
+    io::stdin().read_line(&mut s)?;
+    Ok(s.trim().to_string())
+}
+
+/// Open `path` with `$EDITOR` (default `vim`) and wait for it to exit
+fn open_in_editor(path: &Path) -> Result<()> {
+    let editor = env::var("EDITOR").unwrap_or_else(|_| "vim".to_string());
+    println!("* Running: `{} {}`", editor, path.display());
+    prompt(" -- Press [ENTER] to open now or [CTRL+C] to exit and edit manually")?;
+    let status = Command::new(&editor)
+        .arg(path)
+        .spawn()
+        .map_err(|e| format!("Error running editor `{}`: {}", editor, e))?
+        .wait()?;
+    if !status.success() {
+        return Err(format!("Editor `{}` exited with {}", editor, status).into());
+    }
+    Ok(())
+}
+
+/// Write a `Migrant.toml` template to `dir`.
+///
+/// When `interactive`, the location is confirmed, the database type is
+/// prompted for if `db_type` is `None`, and the written file is opened for
+/// editing before `setup` runs.
+pub fn init(
+    dir: &Path,
+    db_type: Option<&str>,
+    env_defaults: bool,
+    interactive: bool,
+) -> Result<()> {
+    let db_kind = db_type.map(str::parse::<DbKind>).transpose()?;
+    let dir = if interactive {
+        confirm_config_dir(dir)?
+    } else {
+        dir.to_owned()
+    };
+    let db_kind = match db_kind {
+        Some(kind) => kind,
+        None if interactive => prompt_for_database_type()?,
+        None => return Err("A database type must be specified with `--type`".into()),
+    };
+
+    // Prompted types get an explicit `migrations` location; `--type` keeps the
+    // template's defaults.
+    let migrations = if db_type.is_none() {
+        Some("migrations")
+    } else {
+        None
+    };
+    let initializer = Config::init_in(&dir).with_env_defaults(env_defaults);
+    let initializer = match db_kind {
+        DbKind::Sqlite => {
+            let mut options = SqliteSettingsBuilder::empty();
+            if let Some(loc) = migrations {
+                options = options.migration_location(loc);
+            }
+            initializer.with_sqlite_options(options)
+        }
+        DbKind::Postgres => {
+            let mut options = PostgresSettingsBuilder::empty();
+            if let Some(loc) = migrations {
+                options = options.migration_location(loc);
+            }
+            initializer.with_postgres_options(options)
+        }
+        DbKind::MySql => {
+            let mut options = MySqlSettingsBuilder::empty();
+            if let Some(loc) = migrations {
+                options = options.migration_location(loc);
+            }
+            initializer.with_mysql_options(options)
+        }
+        other => return Err(format!("unsupported database type: {}", other).into()),
+    };
+
+    println!(
+        "\n ** Writing {} config template to {:?}",
+        db_kind,
+        initializer.path()
+    );
+    let path = initializer.initialize()?;
+    println!(
+        "\n ** Please update `{}` with your database credentials and run `setup`\n",
+        CONFIG_FILE
+    );
+
+    if interactive {
+        println!(" -- After editing, the `setup` command will be run for you");
+        open_in_editor(&path)?;
+        println!();
+        Config::from_settings_file(&path)?.setup()?;
+    }
+    Ok(())
+}
+
+/// Confirm the settings file location, returning the directory to write it to
+fn confirm_config_dir(dir: &Path) -> Result<PathBuf> {
+    println!(
+        " A new `{}` config file will be created at the following location: ",
+        CONFIG_FILE
+    );
+    println!("   {:?}", dir.join(CONFIG_FILE).display());
+    let ans = prompt(" Is this ok? [Y/n] ")?;
+    if ans.is_empty() || ans.eq_ignore_ascii_case("y") {
+        return Ok(dir.to_owned());
+    }
+
+    println!(" You can specify the absolute location now, or nothing to exit");
+    let ans = prompt(" >> ")?;
+    if ans.is_empty() {
+        return Err(format!("No `{}` path provided", CONFIG_FILE).into());
+    }
+    let path = PathBuf::from(ans);
+    match path.parent() {
+        Some(parent) if path.is_absolute() && path.file_name() == Some(CONFIG_FILE.as_ref()) => {
+            Ok(parent.to_owned())
+        }
+        _ => Err(format!(
+            "Invalid absolute path: {}, must end in `{}`",
+            path.display(),
+            CONFIG_FILE
+        )
+        .into()),
+    }
+}
+
+fn prompt_for_database_type() -> Result<DbKind> {
+    println!("\n ** Gathering database information...");
+    let db_kind = prompt(" database type (sqlite|postgres|mysql) >> ")?;
+    db_kind
+        .parse::<DbKind>()
+        .map_err(|_| format!("unsupported database type: {}", db_kind).into())
+}
+
+/// Print the applied and available migrations
+pub fn list(config: &Config) -> Result<()> {
+    let statuses = migrant_lib::migration_statuses(config)?;
+    if statuses.is_empty() {
+        if config.is_explicit() {
+            println!("No migrations specified");
+        } else {
+            println!(
+                "No migrations found under {:?}",
+                config.migration_location()?
+            );
+        }
+        return Ok(());
+    }
+    println!("Current Migration Status:");
+    for mig in &statuses {
+        println!(" -> [{}] {}{}", mark(mig), mig.tag(), note(mig));
+    }
+    Ok(())
+}
+
+/// The status mark for a migration row: applied, pending, or a repeatable
+/// migration that is due to re-run.
+fn mark(status: &MigrationStatus) -> char {
+    match (status.applied(), status.pending()) {
+        (true, true) => '~',
+        (true, false) => '✓',
+        (false, _) => ' ',
+    }
+}
+
+/// The trailing annotation for a migration row. Empty for versioned migrations.
+/// A repeatable migration that has never run "will run"; only one with a
+/// recorded row it no longer matches "will re-run".
+fn note(status: &MigrationStatus) -> &'static str {
+    if status.drifted() {
+        return "  (changed since applied)";
+    }
+    match (status.repeatable(), status.pending(), status.applied()) {
+        (false, _, _) => "",
+        (true, true, true) => "  (repeatable, will re-run)",
+        (true, true, false) => "  (repeatable, will run)",
+        (true, false, _) => "  (repeatable)",
+    }
+}
+
+/// Open the up or down file of the migration whose tag contains `tag`,
+/// prompting for a selection when several match.
+pub fn edit(config: &Config, tag: &str, direction: Direction) -> Result<()> {
+    let mig_dir = config.migration_location()?;
+    let available = migrant_lib::discover_migrations(&mig_dir)?;
+    if available.is_empty() {
+        println!("No migrations found under {:?}", mig_dir);
+        return Ok(());
+    }
+
+    let matches = available
+        .into_iter()
+        .filter(|m| m.tag().contains(tag))
+        .collect::<Vec<_>>();
+    let mig = match matches.len() {
+        0 => return Err(format!("No migrations found with tag: {}", tag).into()),
+        1 => &matches[0],
+        _ => {
+            println!("* Multiple tags found!");
+            select_from_matches(tag, &matches)?
+        }
+    };
+    let file = match direction {
+        Direction::Up => mig.up_path(),
+        Direction::Down => mig.down_path(),
+    };
+    let file =
+        file.ok_or_else(|| format!("`{}` has no {} migration file", mig.tag(), direction))?;
+    open_in_editor(file)
+}
+
+fn select_from_matches<'a>(tag: &str, matches: &'a [FileMigration]) -> Result<&'a FileMigration> {
+    let max = matches.len();
+    loop {
+        println!("* Migrations matching `{}`:", tag);
+        for (row, mig) in matches.iter().enumerate() {
+            println!("    {}) {}", row + 1, mig.tag());
+        }
+        let ans = prompt(&format!("\n Please select a migration [1-{}] >> ", max))?;
+        match ans.parse::<usize>() {
+            Ok(n) if (1..=max).contains(&n) => return Ok(&matches[n - 1]),
+            Ok(_) => println!("\nPlease select a number between 1-{}", max),
+            Err(e) => println!("\nError: {}", e),
+        }
+    }
+}
+
+/// Open the database's own shell utility.
+///
+/// | database    | program                                                    |
+/// |-------------|------------------------------------------------------------|
+/// | `postgres`  | `psql`                                                     |
+/// | `sqlite`    | `sqlite3`                                                  |
+/// | `mysql`     | `mysqlsh` (`mysql-shell`) if installed, otherwise `mysql`  |
+pub fn shell(config: &Config) -> Result<()> {
+    let spec = build_shell_command(config, program_on_path("mysqlsh"))?;
+    let mut command = Command::new(&spec.program);
+    command.args(&spec.args);
+    for (key, value) in &spec.envs {
+        command.env(key, value);
+    }
+    command
+        .spawn()
+        .map_err(|e| {
+            format!(
+                "Error running command `{}`. Is it available on your PATH? -> {}",
+                spec.program, e
+            )
+        })?
+        .wait()?;
+    Ok(())
+}
+
+/// A database shell invocation: the program, its arguments, and extra
+/// environment variables.
+///
+/// The password is carried in `envs`, never in `args`, so it does not appear
+/// in the process' `argv` (`/proc/<pid>/cmdline`), which other local users
+/// can read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ShellCommandSpec {
+    program: String,
+    args: Vec<String>,
+    envs: Vec<(String, String)>,
+}
+
+/// Check whether an executable with the given name exists on `$PATH`.
+fn program_on_path(name: &str) -> bool {
+    let Some(path) = env::var_os("PATH") else {
+        return false;
+    };
+    env::split_paths(&path).any(|dir| dir.join(name).is_file())
+}
+
+fn decode(s: &str) -> Result<String> {
+    Ok(percent_encoding::percent_decode_str(s)
+        .decode_utf8()?
+        .into_owned())
+}
+
+/// Build the shell invocation for `config` without spawning anything.
+///
+/// `mysqlsh_available` selects the mysql client: MySQL Shell (`mysqlsh`) when
+/// installed, otherwise the classic `mysql` client.
+fn build_shell_command(config: &Config, mysqlsh_available: bool) -> Result<ShellCommandSpec> {
+    if config.database_type() == DbKind::Sqlite {
+        let path = config.database_path()?;
+        if path == Path::new(":memory:") {
+            return Err("shell is not supported for in-memory sqlite databases".into());
+        }
+        let path = path
+            .to_str()
+            .ok_or_else(|| format!("PathError: Invalid utf8: {:?}", path))?;
+        return Ok(ShellCommandSpec {
+            program: "sqlite3".to_string(),
+            args: vec![path.to_string()],
+            envs: vec![],
+        });
+    }
+
+    let mut url = url::Url::parse(&config.connect_string()?)?;
+    let password = decode(url.password().unwrap_or_default())?;
+    url.set_password(None)
+        .map_err(|_| "Unable to strip password from database connection string")?;
+    match config.database_type() {
+        // psql reads the password from `PGPASSWORD`.
+        DbKind::Postgres => Ok(ShellCommandSpec {
+            program: "psql".to_string(),
+            args: vec![url.to_string()],
+            envs: vec![("PGPASSWORD".to_string(), password)],
+        }),
+        // Both mysql clients read `MYSQL_PWD` for classic-protocol auth.
+        DbKind::MySql if mysqlsh_available => Ok(ShellCommandSpec {
+            program: "mysqlsh".to_string(),
+            args: vec!["--sql".to_string(), "--uri".to_string(), url.to_string()],
+            envs: vec![("MYSQL_PWD".to_string(), password)],
+        }),
+        // The classic `mysql` client does not accept a URI.
+        DbKind::MySql => Ok(ShellCommandSpec {
+            program: "mysql".to_string(),
+            args: vec![
+                "-h".to_string(),
+                decode(url.host_str().unwrap_or("localhost"))?,
+                "-P".to_string(),
+                url.port().unwrap_or(3306).to_string(),
+                "-u".to_string(),
+                decode(url.username())?,
+                "-D".to_string(),
+                decode(url.path().trim_start_matches('/'))?,
+            ],
+            envs: vec![("MYSQL_PWD".to_string(), password)],
+        }),
+        other => Err(format!("shell is not supported for {}", other).into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use migrant_lib::Settings;
+
+    // A password with characters that must be percent-encoded in a URL: `@`
+    // becomes `%40` and the space becomes `%20`. If the raw or encoded form
+    // ever leaks into `argv`, these tests catch it.
+    const RAW_PASSWORD: &str = "p@ss w";
+    const ENCODED_PASSWORD: &str = "p%40ss%20w";
+
+    fn postgres_config() -> Config {
+        let settings = Settings::configure_postgres()
+            .database_name("mydb")
+            .database_user("myuser")
+            .database_password(RAW_PASSWORD)
+            .database_host("localhost")
+            .database_port(5432)
+            .build()
+            .unwrap();
+        Config::with_settings(settings)
+    }
+
+    fn mysql_config() -> Config {
+        let settings = Settings::configure_mysql()
+            .database_name("mydb")
+            .database_user("myuser")
+            .database_password(RAW_PASSWORD)
+            .database_host("localhost")
+            .database_port(3306)
+            .build()
+            .unwrap();
+        Config::with_settings(settings)
+    }
+
+    fn assert_no_password_in_args(args: &[String]) {
+        for arg in args {
+            assert!(
+                !arg.contains(RAW_PASSWORD),
+                "raw password leaked into argv: {:?}",
+                arg
+            );
+            assert!(
+                !arg.contains(ENCODED_PASSWORD),
+                "encoded password leaked into argv: {:?}",
+                arg
+            );
+        }
+    }
+
+    fn has_env(spec: &ShellCommandSpec, key: &str) -> bool {
+        spec.envs.iter().any(|(k, v)| k == key && v == RAW_PASSWORD)
+    }
+
+    #[test]
+    fn postgres_shell_keeps_password_out_of_argv() {
+        let spec = build_shell_command(&postgres_config(), true).unwrap();
+        assert_eq!(spec.program, "psql");
+        assert_no_password_in_args(&spec.args);
+        assert!(spec.args.iter().any(|a| a.starts_with("postgres://")));
+        assert!(has_env(&spec, "PGPASSWORD"), "{:?}", spec.envs);
+    }
+
+    #[test]
+    fn mysqlsh_shell_keeps_password_out_of_argv() {
+        let spec = build_shell_command(&mysql_config(), true).unwrap();
+        assert_eq!(spec.program, "mysqlsh");
+        assert_no_password_in_args(&spec.args);
+        assert!(spec.args.iter().any(|a| a.starts_with("mysql://")));
+        assert!(has_env(&spec, "MYSQL_PWD"), "{:?}", spec.envs);
+    }
+
+    #[test]
+    fn mysql_classic_shell_fallback_keeps_password_out_of_argv() {
+        let spec = build_shell_command(&mysql_config(), false).unwrap();
+        assert_eq!(spec.program, "mysql");
+        assert_no_password_in_args(&spec.args);
+        assert_eq!(
+            spec.args,
+            vec![
+                "-h",
+                "localhost",
+                "-P",
+                "3306",
+                "-u",
+                "myuser",
+                "-D",
+                "mydb"
+            ]
+        );
+        assert!(has_env(&spec, "MYSQL_PWD"), "{:?}", spec.envs);
+    }
+
+    #[test]
+    fn mysql_classic_shell_decodes_url_components() {
+        let settings = Settings::configure_mysql()
+            .database_name("my db")
+            .database_user("my user")
+            .database_password(RAW_PASSWORD)
+            .database_host("db.local")
+            .database_port(3307)
+            .build()
+            .unwrap();
+        let spec = build_shell_command(&Config::with_settings(settings), false).unwrap();
+        assert_eq!(
+            spec.args,
+            vec!["-h", "db.local", "-P", "3307", "-u", "my user", "-D", "my db"]
+        );
+    }
+
+    #[test]
+    fn sqlite_shell_opens_database_path() {
+        let settings = Settings::configure_sqlite()
+            .database_path("/tmp/some.db")
+            .build()
+            .unwrap();
+        let spec = build_shell_command(&Config::with_settings(settings), false).unwrap();
+        assert_eq!(spec.program, "sqlite3");
+        assert_eq!(spec.args, vec!["/tmp/some.db"]);
+        assert!(spec.envs.is_empty());
+    }
+
+    #[test]
+    fn in_memory_sqlite_shell_errors() {
+        let settings = Settings::configure_sqlite().memory().build().unwrap();
+        let res = build_shell_command(&Config::with_settings(settings), true);
+        assert!(res.is_err(), "expected an error, got {:?}", res);
+    }
+}

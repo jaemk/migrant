@@ -13,9 +13,17 @@
   `Error::is_io()`
 - `MigrationStatus::applied_at()` (`Option<SystemTime>`, read from the `applied_at` column),
   `checksum()`, `recorded_checksum()`, and `drifted()` (an applied versioned migration whose
-  SQL changed since it was applied). `list` annotates a drifted migration
+  SQL changed since it was applied)
+- `discover_migrations(dir)` returns the `FileMigration`s under a directory in apply order.
+  `FileMigration::tag()` (no `Migratable` import needed), `up_path()`, and `down_path()`
+- `SettingsFileInitializer::database_type()` and `path()`
 
 ### Changed
+- `migrant_lib::cli` (`list`, `edit`, `shell`) is removed; the library does no terminal I/O for
+  them. Use `migration_statuses` and `discover_migrations`
+- `SettingsFileInitializer::initialize()` returns the written path, never prompts or prints, and
+  no longer opens `$EDITOR` or runs `setup`. `interactive(bool)` is removed. Without a database
+  type it returns `Error::Config`
 - `Migrator::all()` takes no argument (was `all(bool)`; use `step(1)` for `all(false)`)
 - `MigrationStatus::stale()` is renamed `MigrationStatus::pending()`
 - `Error::MigrationNotFound { tag, direction }`, `Error::MigrationOrdering { tag, pending }`,

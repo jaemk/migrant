@@ -64,3 +64,51 @@ fn config_setters_chain_onto_construction() {
     let report = Migrator::with_config(&config).apply().unwrap();
     assert_eq!(report.tags(), ["20260101000000_create-users"]);
 }
+
+#[test]
+fn initializer_writes_without_prompting() {
+    let dir = tempfile::tempdir().unwrap();
+    let initializer = Config::init_in(dir.path());
+    assert_eq!(initializer.database_type(), None);
+    let err = initializer.initialize().unwrap_err();
+    assert!(err.is_config(), "{err:?}");
+    assert!(!dir.path().join("Migrant.toml").exists());
+
+    let initializer = Config::init_in(dir.path())
+        .with_sqlite_options(SqliteSettingsBuilder::empty().database_path("db.sqlite"));
+    assert_eq!(initializer.database_type(), Some(DbKind::Sqlite));
+    let path = initializer.initialize().unwrap();
+    assert_eq!(path, initializer.path());
+    assert_eq!(path, dir.path().join("Migrant.toml"));
+
+    let config = Config::from_settings_file(&path).unwrap();
+    config.setup().unwrap();
+    assert!(dir.path().join("db.sqlite").is_file());
+}
+
+#[test]
+fn discover_migrations_lists_file_migrations() {
+    let dir = tempfile::tempdir().unwrap();
+    for (folder, down) in [
+        ("20260102000000_second", false),
+        ("20260101000000_first", true),
+    ] {
+        let d = dir.path().join(folder);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("up.sql"), "select 1;").unwrap();
+        if down {
+            std::fs::write(d.join("down.sql"), "select 1;").unwrap();
+        }
+    }
+
+    let migrations = discover_migrations(dir.path()).unwrap();
+    let tags = migrations.iter().map(|m| m.tag()).collect::<Vec<_>>();
+    assert_eq!(tags, ["20260101000000_first", "20260102000000_second"]);
+    let first = &migrations[0];
+    assert_eq!(
+        first.up_path(),
+        Some(dir.path().join("20260101000000_first/up.sql").as_path())
+    );
+    assert!(first.down_path().is_some());
+    assert_eq!(migrations[1].down_path(), None);
+}

@@ -3,10 +3,10 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use migrant_lib::config::{MySqlSettingsBuilder, PostgresSettingsBuilder, SqliteSettingsBuilder};
 use migrant_lib::{Config, DbKind, Direction, ForceMode, Migrator};
 
 mod cli;
+mod commands;
 mod status;
 mod tui;
 
@@ -55,26 +55,16 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
     }
 
     if let Some(init_matches) = matches.subcommand_matches("init") {
-        let from_env = init_matches.get_flag("default-from-env");
         let dir = init_matches
             .get_one::<String>("location")
             .map(PathBuf::from)
             .unwrap_or_else(|| dir.to_owned());
-        let mut initializer = Config::init_in(&dir)
-            .interactive(!init_matches.get_flag("no-confirm"))
-            .with_env_defaults(from_env);
-        if let Some(db_kind) = init_matches.get_one::<String>("type") {
-            initializer = match db_kind.parse::<DbKind>()? {
-                DbKind::Sqlite => initializer.with_sqlite_options(SqliteSettingsBuilder::empty()),
-                DbKind::Postgres => {
-                    initializer.with_postgres_options(PostgresSettingsBuilder::empty())
-                }
-                DbKind::MySql => initializer.with_mysql_options(MySqlSettingsBuilder::empty()),
-                _ => initializer, // DbKind is #[non_exhaustive]
-            };
-        }
-        initializer.initialize()?;
-        return Ok(());
+        return commands::init(
+            &dir,
+            init_matches.get_one::<String>("type").map(String::as_str),
+            init_matches.get_flag("default-from-env"),
+            !init_matches.get_flag("no-confirm"),
+        );
     }
 
     // Absolute path of the `Migrant.toml` file. Only `init` creates one;
@@ -113,7 +103,7 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             // load applied migrations from the database
             let config = config.reload()?;
 
-            migrant_lib::cli::list(&config)?;
+            commands::list(&config)?;
         }
         Some(("status", matches)) => {
             // load applied migrations from the database
@@ -140,7 +130,7 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             if let Some(down) = new_migration.down_path() {
                 println!("Created: {}", down.display());
             }
-            migrant_lib::cli::list(&config)?;
+            commands::list(&config)?;
         }
         Some(("apply", matches)) => {
             // load applied migrations from the database
@@ -180,7 +170,7 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             migrator.apply()?;
 
             let config = config.reload()?;
-            migrant_lib::cli::list(&config)?;
+            commands::list(&config)?;
         }
         Some(("redo", matches)) => {
             // load applied migrations from the database
@@ -214,7 +204,7 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
                 .allow_checksum_mismatch(allow_checksum_mismatch)
                 .apply()?;
             let config = config.reload()?;
-            migrant_lib::cli::list(&config)?;
+            commands::list(&config)?;
 
             steps(Migrator::with_config(&config))
                 .direction(Direction::Up)
@@ -227,10 +217,10 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
                 .allow_checksum_mismatch(allow_checksum_mismatch)
                 .apply()?;
             let config = config.reload()?;
-            migrant_lib::cli::list(&config)?;
+            commands::list(&config)?;
         }
         Some(("shell", _)) => {
-            migrant_lib::cli::shell(&config)?;
+            commands::shell(&config)?;
         }
         Some(("edit", matches)) => {
             let tag = matches.get_one::<String>("tag").expect("required arg");
@@ -239,7 +229,7 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             } else {
                 Direction::Up
             };
-            migrant_lib::cli::edit(&config, tag, up_down)?;
+            commands::edit(&config, tag, up_down)?;
         }
         Some(("which-config", _)) => {
             let path = config_path

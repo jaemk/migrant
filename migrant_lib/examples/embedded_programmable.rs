@@ -30,31 +30,36 @@ mod migrations {
     pub struct AddUserData;
 
     impl AddUserData {
-        pub fn up(config: ConnConfig) -> Result<(), BoxError> {
-            // Reuse the live connection held by the config -- this also
-            // works for in-memory (`:memory:`) databases
-            let handle = config.sqlite_connection()?;
-            let conn = handle.lock().unwrap();
-            let people = ["james", "lauren", "bean"];
-            for (i, name) in people.iter().enumerate() {
-                let id = i as u32 + 1;
-                conn.execute(
-                    "insert into users (id, name) values (?1, ?2);",
-                    rusqlite::params![id, name],
-                )?;
-            }
-            Ok(())
+        pub fn up(conn: ConnConfig) -> Result<(), BoxError> {
+            // Runs on the migrator's own connection, inside the migration's
+            // transaction (see `in_transaction` below). This also works for
+            // in-memory (`:memory:`) databases.
+            conn.with_sqlite_connection(|conn| {
+                let people = ["james", "lauren", "bean"];
+                for (i, name) in people.iter().enumerate() {
+                    let id = i as u32 + 1;
+                    conn.execute(
+                        "insert into users (id, name) values (?1, ?2);",
+                        rusqlite::params![id, name],
+                    )?;
+                }
+                Ok(())
+            })
         }
-        pub fn down(config: ConnConfig) -> Result<(), BoxError> {
-            let handle = config.sqlite_connection()?;
-            let conn = handle.lock().unwrap();
-            let people = ["james", "lauren", "bean"];
-            for name in &people {
-                conn.execute("delete from users where name = ?1", [name])?;
-            }
+        pub fn down(conn: ConnConfig) -> Result<(), BoxError> {
+            conn.execute("delete from users where name in ('james', 'lauren', 'bean');")?;
             Ok(())
         }
     }
+}
+
+#[cfg(feature = "sqlite")]
+fn print_statuses(config: &Config) -> Result<(), migrant_lib::Error> {
+    for status in migrant_lib::migration_statuses(config)? {
+        let mark = if status.applied() { "x" } else { " " };
+        println!("  [{}] {}", mark, status.tag());
+    }
+    Ok(())
 }
 
 #[cfg(feature = "sqlite")]
@@ -79,6 +84,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         FnMigration::with_tag("add-user-data")
             .up(migrations::AddUserData::up)
             .down(migrations::AddUserData::down)
+            .in_transaction()
             .boxed(),
         FileMigration::with_tag("create-places-table")
             .up("migrations/embedded/create_places_table/up.sql")
@@ -95,26 +101,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .boxed(),
     ])?;
 
-    // Reload config, ping the database for applied migrations
-    let config = config.reload()?;
-
     println!("Applying migrations...");
-    Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()?;
-
-    let config = config.reload()?;
-    migrant_lib::cli::list(&config)?;
+    Migrator::with_config(&config).all().apply()?;
+    print_statuses(&config)?;
 
     println!("\nUnapplying migrations...");
     Migrator::with_config(&config)
         .all()
         .direction(Direction::Down)
         .apply()?;
-
-    let config = config.reload()?;
-    migrant_lib::cli::list(&config)?;
+    print_statuses(&config)?;
     Ok(())
 }
 
