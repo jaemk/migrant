@@ -15,11 +15,14 @@
 
 | Feature       |    Backend                   |
 |---------------|------------------------------|
-| `postgres`  | Enable postgres connectivity |
+| `postgres`  | Enable postgres connectivity, without TLS |
+| `postgres-native-tls` | Enable `postgres` with TLS through the platform library (OpenSSL, Secure Transport, SChannel) |
+| `postgres-rustls` | Enable `postgres` with TLS through rustls; takes precedence over `postgres-native-tls` |
 | `sqlite`    | Enable sqlite connectivity   |
 | `mysql`     | Enable mysql connectivity    |
-| `all`       | Enable all backends          |
+| `all`       | Enable `sqlite`, `postgres-native-tls`, and `mysql` |
 | `bundled-sqlite` | Enable `sqlite`, compiling and statically linking the sqlite C library |
+| `vendored-openssl` | Statically link OpenSSL for `postgres-native-tls` |
 
 
 *Notes:*

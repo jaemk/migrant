@@ -637,6 +637,10 @@ impl Config {
             }
             DbSettings::Postgres(ref s) => {
                 if let Err(e) = self.with_conn(|_| Ok(())) {
+                    // Settings and feature errors are not a missing database.
+                    if !e.is_driver() {
+                        return Err(e);
+                    }
                     error!(" ERROR: Unable to connect to postgres database");
                     error!("        Please initialize your database and user and then run `setup`");
                     error!("\n  ex) sudo -u postgres createdb {}", s.database_name);
@@ -657,6 +661,9 @@ impl Config {
             }
             DbSettings::MySql(ref s) => {
                 if let Err(e) = self.with_conn(|_| Ok(())) {
+                    if !e.is_driver() {
+                        return Err(e);
+                    }
                     let localhost = String::from("localhost");
                     let host = s.database_host.as_ref().unwrap_or(&localhost);
                     error!(" ERROR: Unable to connect to mysql database");
@@ -744,6 +751,7 @@ impl Config {
         self.settings.inner.db_kind()
     }
 
+    #[cfg(feature = "sqlite")]
     pub(crate) fn database_path_string(&self) -> Result<String> {
         let path = self.database_path()?;
         path.to_str()

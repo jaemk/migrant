@@ -17,8 +17,18 @@
 - `discover_migrations(dir)` returns the `FileMigration`s under a directory in apply order.
   `FileMigration::tag()` (no `Migratable` import needed), `up_path()`, and `down_path()`
 - `SettingsFileInitializer::database_type()` and `path()`
+- `postgres-native-tls` and `postgres-rustls` features select the postgres TLS backend.
+  rustls uses aws-lc-rs (or the process default `CryptoProvider`) and the system roots
 
 ### Changed
+- The `postgres` feature no longer includes TLS; enable `postgres-native-tls` for the previous
+  behavior. `all` enables `postgres-native-tls`
+- Postgres `sslmode` follows libpq: `require` encrypts without verifying (or verifies the chain
+  when `ssl_cert_file` is set), `verify-ca` verifies the chain only, `verify-full` the chain and
+  hostname. `ssl_cert_file` replaces the system roots instead of adding to them, and with no
+  `sslmode` it means `verify-full`. `sslmode=disable` disables TLS even with `ssl_cert_file`
+- `Config::setup` returns settings and feature errors unchanged instead of as a
+  "Cannot connect" `Error::Config`
 - `migrant_lib::cli` (`list`, `edit`, `shell`) is removed; the library does no terminal I/O for
   them. Use `migration_statuses` and `discover_migrations`
 - `SettingsFileInitializer::initialize()` returns the written path, never prompts or prints, and
@@ -45,6 +55,7 @@
   annotation
 
 ### Fixed
+- Postgres: `sslmode=verify-ca` and `sslmode=verify-full` connect instead of failing to parse
 - Postgres: `Config::setup` creates the migrations table when a `__migrant_migrations` table
   exists only in another schema. The existence check resolves the table through the session's
   `search_path`, like every other statement, instead of matching it in any schema

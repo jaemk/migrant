@@ -175,6 +175,8 @@ pub(crate) fn untimed(records: Vec<AppliedRecord>) -> Vec<AppliedRecord> {
 pub(crate) mod mysql;
 #[cfg(feature = "postgres")]
 pub(crate) mod pg;
+#[cfg(feature = "postgres")]
+pub(crate) mod pg_tls;
 #[cfg(feature = "sqlite")]
 pub(crate) mod sqlite;
 

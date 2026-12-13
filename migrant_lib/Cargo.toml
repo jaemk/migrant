@@ -32,6 +32,9 @@ native-tls = { workspace = true, optional = true }
 postgres = { workspace = true, optional = true }
 postgres-native-tls = { workspace = true, optional = true }
 rusqlite = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+rustls-native-certs = { workspace = true, optional = true }
+tokio-postgres-rustls = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
@@ -45,9 +48,20 @@ sqlite = ["dep:rusqlite"]
 # compile and statically link the sqlite C library (`rusqlite/bundled`) instead of
 # linking the system one
 bundled-sqlite = ["sqlite", "rusqlite?/bundled"]
-postgres = ["dep:postgres", "dep:postgres-native-tls", "dep:native-tls"]
+# postgres without TLS; `sslmode` other than `disable` needs a TLS backend below
+postgres = ["dep:postgres"]
+# postgres TLS through the platform library (OpenSSL, Secure Transport, SChannel)
+postgres-native-tls = ["postgres", "dep:postgres-native-tls", "dep:native-tls"]
+# postgres TLS through rustls (ring) and the system roots. Takes precedence over
+# `postgres-native-tls` when both are enabled
+postgres-rustls = [
+    "postgres",
+    "dep:rustls",
+    "dep:rustls-native-certs",
+    "dep:tokio-postgres-rustls",
+]
 mysql = ["dep:mysql"]
-all = ["sqlite", "postgres", "mysql"]
+all = ["sqlite", "postgres-native-tls", "mysql"]
 vendored-openssl = ["native-tls?/vendored"]
 
 [package.metadata.docs.rs]

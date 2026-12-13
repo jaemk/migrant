@@ -21,6 +21,10 @@ jobs:
         run: cargo fmt --all --check
       - name: clippy (lib)
         run: cargo clippy -p migrant_lib --all-targets --features all -- -D warnings
+      - name: clippy (lib, postgres without tls)
+        run: cargo clippy -p migrant_lib --all-targets --features postgres -- -D warnings
+      - name: clippy (lib, rustls)
+        run: cargo clippy -p migrant_lib --all-targets --features sqlite,postgres-rustls,mysql -- -D warnings
       - name: clippy (cli)
         run: cargo clippy -p migrant --all-targets --features sqlite,postgres,mysql,update,integration_tests -- -D warnings
       - name: docs
@@ -61,14 +65,22 @@ jobs:
     env:
       POSTGRES_TEST_CONN_STR: postgres://migrant:pass@localhost:5432/migrant_test
       MYSQL_TEST_CONN_STR: mysql://migrant:pass@localhost:3306/migrant_test
+      POSTGRES_TLS_TEST_CONN_STR: postgres://migrant:pass@localhost:5433/migrant_test
+      POSTGRES_TLS_TEST_CA: /tmp/pg-tls/ca.crt
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: start tls postgres
+        run: bash migrant_lib/tls-postgres.sh migrant-test-pg-tls 5433 /tmp/pg-tls
       - name: test (no db features)
         run: cargo test -p migrant_lib
       - name: test (all db features)
         run: cargo test -p migrant_lib --features all
+      - name: test (postgres rustls)
+        run: cargo test -p migrant_lib --features sqlite,postgres-rustls --test pg_tls --test server_dbs
+      - name: test (postgres without tls)
+        run: cargo test -p migrant_lib --features postgres --test pg_tls
       - name: examples
         run: cargo run -p migrant_lib --example in_memory_sqlite --features sqlite
 

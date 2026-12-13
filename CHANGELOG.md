@@ -4,6 +4,7 @@
 ### Added
 - `apply --all` runs every remaining migration in the chosen direction, so `apply --down --all`
   reverts every applied migration. It conflicts with `--step`
+- `postgres-rustls` feature: postgres TLS through rustls instead of the platform library
 
 ### Changed
 - `status --format json` rows carry `pending` (the next `apply` runs it) instead of `stale`,
@@ -21,6 +22,8 @@
 ### Fixed
 - Postgres: `setup` creates the migrations table when a `__migrant_migrations` table exists only
   in another schema
+- Postgres: `sslmode` follows libpq. `require` no longer verifies the certificate unless
+  `ssl_cert_file` is set, and `verify-ca`/`verify-full` connect instead of failing to parse
 
 ## [1.0.0-rc.5]
 ### Changed

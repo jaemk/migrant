@@ -46,6 +46,12 @@ migrant_lib = { version = "1", features = ["sqlite"] }
 
 - Features are `sqlite`, `postgres`, `mysql`, and `all` (the `d-*` names are
   removed). `bundled-sqlite` compiles in SQLite.
+- `postgres` has no TLS. Use `postgres-native-tls` (the 0.x behavior, included
+  in `all`) or `postgres-rustls` to connect with an `sslmode`.
+- Postgres `sslmode` follows libpq: `require` no longer verifies the
+  certificate unless `ssl_cert_file` is set, so use `verify-full` for full
+  verification. `ssl_cert_file` replaces the system roots instead of adding to
+  them. See [Database backends](backends.md).
 - `rusqlite` is 0.44 and re-exported as `migrant_lib::rusqlite`. A crate that
   also depends on `rusqlite` must use 0.44, since only one version can link
   SQLite in a build.
