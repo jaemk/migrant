@@ -4,6 +4,9 @@
 `project-dir` is the closest parent directory containing a `Migrant.toml`.
 Applied migrations are tracked in a `__migrant_migrations` table. Commands are
 run from anywhere inside the project; migrant searches upward for the config.
+`migrant --config <path> <command>` (or `MIGRANT_CONFIG=<path>`) uses that
+settings file instead of searching. Relative paths in it still resolve against
+its own directory.
 
 ## Project setup
 
@@ -43,7 +46,7 @@ run from anywhere inside the project; migrant searches upward for the config.
 `migrant list`
 : List available migrations and mark those applied.
 
-`migrant status [--format <text|json>]`
+`migrant status [--format <text|json>] [--check]`
 : Report every managed migration with its applied/pending state and summary
   counts. `--format text` (the default) prints a summary line plus a
   `[✓]`/`[ ]`/`[~]` row per migration; `--format json` prints the same data as
@@ -53,7 +56,8 @@ run from anywhere inside the project; migrant searches upward for the config.
   `applied_at` in unix seconds. `pending` means the next `apply` runs it. A
   repeatable migration is annotated, and marked `[~]` when it is due to re-run
   (counted as both applied and pending). An applied migration whose SQL changed
-  is annotated `(changed since applied)`.
+  is annotated `(changed since applied)`. `--check` exits with status 2 when
+  anything is pending or changed since applied, for CI and deploy gates.
 
 `migrant apply [--down] [--step <N> | --all] [--to <TAG>] [--dry-run] [--force[=<mode>]] [--fake] [--no-sync] [--rerun-repeatable] [--allow-unknown-tags] [--allow-out-of-order] [--allow-checksum-mismatch]`
 : Apply every pending migration. `--down` reverts instead of applying, and

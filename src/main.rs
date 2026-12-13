@@ -12,6 +12,18 @@ mod tui;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+/// Exit with this status and no error message
+#[derive(Debug)]
+struct Exit(i32);
+
+impl std::fmt::Display for Exit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "exit status {}", self.0)
+    }
+}
+
+impl std::error::Error for Exit {}
+
 #[cfg(feature = "update")]
 static APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -22,6 +34,9 @@ fn main() {
         .map_err(Into::into)
         .and_then(|dir| run(&dir, &matches));
     if let Err(e) = result {
+        if let Some(Exit(code)) = e.downcast_ref::<Exit>() {
+            std::process::exit(*code);
+        }
         eprintln!("Error: {}", e);
         if let Some(hint) = e.downcast_ref::<migrant_lib::Error>().and_then(hint) {
             eprintln!("hint: {}", hint);
@@ -55,6 +70,9 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
     }
 
     if let Some(init_matches) = matches.subcommand_matches("init") {
+        if matches.contains_id("config") {
+            return Err("`--config` does not apply to `init`; use `init --location`".into());
+        }
         let dir = init_matches
             .get_one::<String>("location")
             .map(PathBuf::from)
@@ -67,18 +85,32 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
         );
     }
 
-    // Absolute path of the `Migrant.toml` file. Only `init` creates one;
+    // Path of the settings file: `--config`, then `MIGRANT_CONFIG`, then a
+    // `Migrant.toml` found searching upward. Only `init` creates one;
     // everything else requires it to already exist.
-    let config_path = match migrant_lib::search_for_settings_file(dir) {
-        Some(path) => path,
-        None => {
-            return Err(format!(
-                "No `Migrant.toml` found in `{}` or any parent directory. \
-                 Run `migrant init` to create one.",
-                dir.display()
-            )
-            .into())
+    let explicit = matches
+        .get_one::<String>("config")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("MIGRANT_CONFIG").map(PathBuf::from));
+    let config_path = match explicit {
+        Some(path) => {
+            let path = dir.join(path);
+            if !path.is_file() {
+                return Err(format!("Settings file `{}` does not exist", path.display()).into());
+            }
+            path
         }
+        None => match migrant_lib::search_for_settings_file(dir) {
+            Some(path) => path,
+            None => {
+                return Err(format!(
+                    "No `Migrant.toml` found in `{}` or any parent directory. \
+                     Run `migrant init` to create one.",
+                    dir.display()
+                )
+                .into())
+            }
+        },
     };
     let config = Config::from_settings_file(&config_path)?.use_cli_compatible_tags(true);
 
@@ -114,6 +146,9 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             match matches.get_one::<String>("format").map(String::as_str) {
                 Some("json") => println!("{}", report.render_json()?),
                 _ => println!("{}", report.render_text()),
+            }
+            if matches.get_flag("check") && !report.is_current() {
+                return Err(Exit(2).into());
             }
         }
         Some(("new", matches)) => {

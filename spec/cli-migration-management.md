@@ -68,7 +68,9 @@ reports the drifted count only when it is non-zero. `--format json` prints the s
 pretty-printed JSON
 (`{ total, applied, pending, drifted, migrations: [{ tag, applied, repeatable, pending,
 drifted, applied_at, checksum, recorded_checksum }] }`, `applied_at` in unix seconds) for
-scripting.
+scripting. `--check` prints the report as usual, then exits with status 2 (and no error
+message) when `pending` or `drifted` is non-zero; other failures still exit 1. Coverage:
+`status_check_exits_2_when_out_of_date`.
 
 ## CLIMIG-7
 

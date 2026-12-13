@@ -120,6 +120,11 @@ impl StatusReport {
         out
     }
 
+    /// `true` when nothing is pending and no applied migration changed
+    pub fn is_current(&self) -> bool {
+        self.pending == 0 && self.drifted == 0
+    }
+
     /// Render the report as pretty-printed JSON.
     pub fn render_json(&self) -> serde_json::Result<String> {
         serde_json::to_string_pretty(self)
@@ -158,6 +163,16 @@ mod tests {
             row("20171126194042_seed-roles", true, true, false),
             row("20171126194043_refresh-views", true, true, true),
         ])
+    }
+
+    #[test]
+    fn is_current_needs_nothing_pending_or_drifted() {
+        assert!(!report().is_current(), "a pending migration");
+        let mut current = StatusReport::from_rows(vec![row("a", true, false, false)]);
+        assert!(current.is_current());
+        current.migrations[0].drifted = true;
+        let drifted = StatusReport::from_rows(current.migrations);
+        assert!(!drifted.is_current(), "a drifted migration");
     }
 
     #[test]

@@ -75,7 +75,7 @@ When run interactively (without `--no-confirm`), `setup` will be run automatical
 
 `migrant list` - Display all available .sql files and mark those applied.
 
-`migrant status [--format <text|json>]` - Report every managed migration's applied/pending state with summary counts, as pretty text (default) or JSON. Repeatable migrations are annotated and marked when due to re-run, and applied migrations whose SQL changed are flagged.
+`migrant status [--format <text|json>] [--check]` - Report every managed migration's applied/pending state with summary counts, as pretty text (default) or JSON. Repeatable migrations are annotated and marked when due to re-run, and applied migrations whose SQL changed are flagged. `--check` exits 2 when anything is pending or changed.
 
 `migrant apply [--down, --step N, --all, --to TAG, --dry-run, --force, --fake, --no-sync, --rerun-repeatable, --allow-unknown-tags, --allow-out-of-order, --allow-checksum-mismatch]` - Apply all pending migrations. `--down` reverses direction and applies a single step by default; `--step N` applies exactly N steps in either direction, and `--all` every remaining one (`--down --all` reverts everything). `--to TAG` stops at a migration: up through TAG, or down to TAG leaving it applied. `--dry-run` prints what would run. `--rerun-repeatable` re-runs every repeatable migration even if its SQL is unchanged. The `--allow-*` flags each bypass one otherwise-fatal consistency check.
 
@@ -85,7 +85,7 @@ When run interactively (without `--no-confirm`), `setup` will be run automatical
 
 `migrant shell` - Open a repl
 
-`migrant which-config` - Display the full path of the `Migrant.toml` file being used
+`migrant which-config` - Display the full path of the `Migrant.toml` file being used. `migrant --config <path>` (or `MIGRANT_CONFIG`) selects a settings file instead of searching for one.
 
 `migrant connect-string` - Display either the connection-string generated from config-params or the database-path for sqlite
 
