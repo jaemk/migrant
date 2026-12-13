@@ -766,7 +766,7 @@ impl Migrator {
         // applied. This runs under the lock so concurrent migrators don't race
         // to create it.
         if !plan && self.direction == Direction::Up && !config.migration_table_exists()? {
-            info!("Creating the `__migrant_migrations` table");
+            info!("Creating the `{}` table", config.migrations_table());
             config.setup()?;
         }
 

@@ -22,6 +22,7 @@ fn path_to_string(p: &Path) -> Result<String> {
 pub struct SqliteSettingsBuilder {
     pub(crate) database_path: Option<PathBuf>,
     pub(crate) migration_location: Option<PathBuf>,
+    pub(crate) migrations_table: Option<String>,
 }
 
 impl SqliteSettingsBuilder {
@@ -65,6 +66,15 @@ impl SqliteSettingsBuilder {
         self
     }
 
+    /// Keep the bookkeeping rows in `name` instead of `__migrant_migrations`.
+    ///
+    /// The name may use lowercase letters, digits, and `_`; anything else
+    /// surfaces as `Error::Config` when `build()` is called.
+    pub fn migrations_table(mut self, name: impl Into<String>) -> Self {
+        self.migrations_table = Some(name.into());
+        self
+    }
+
     /// Build a `Settings` object
     pub fn build(&self) -> Result<Settings> {
         let database_path = self
@@ -77,10 +87,12 @@ impl SqliteSettingsBuilder {
             .as_deref()
             .map(path_to_string)
             .transpose()?;
-        Ok(Settings::new(DbSettings::Sqlite(SqliteSettings {
+        let inner = DbSettings::Sqlite(SqliteSettings {
             database_path,
             migration_location,
-        })))
+            migrations_table: self.migrations_table.clone(),
+        });
+        Ok(Settings::new(inner.check()?))
     }
 }
 
@@ -96,6 +108,7 @@ pub(crate) struct ServerSettingsBuilder {
     pub(crate) database_params: Option<BTreeMap<String, String>>,
     pub(crate) ssl_cert_file: Option<PathBuf>,
     pub(crate) migration_location: Option<PathBuf>,
+    pub(crate) migrations_table: Option<String>,
 }
 
 impl ServerSettingsBuilder {
@@ -138,6 +151,7 @@ impl ServerSettingsBuilder {
                 .as_deref()
                 .map(path_to_string)
                 .transpose()?,
+            migrations_table: self.migrations_table.clone(),
         })
     }
 
@@ -212,6 +226,17 @@ macro_rules! server_builder_methods {
             self.inner.migration_location = Some(p.as_ref().to_path_buf());
             self
         }
+
+        /// Keep the bookkeeping rows in `name` instead of
+        /// `__migrant_migrations`.
+        ///
+        /// The name may use lowercase letters, digits, and `_`, and on
+        /// postgres may be `schema.table` (the schema must exist). Anything
+        /// else surfaces as `Error::Config` when `build()` is called.
+        pub fn migrations_table(mut self, name: impl Into<String>) -> Self {
+            self.inner.migrations_table = Some(name.into());
+            self
+        }
     };
 }
 
@@ -237,9 +262,8 @@ impl PostgresSettingsBuilder {
 
     /// Build a `Settings` object
     pub fn build(&self) -> Result<Settings> {
-        Ok(Settings::new(DbSettings::Postgres(
-            self.inner.build(DbKind::Postgres)?,
-        )))
+        let inner = DbSettings::Postgres(self.inner.build(DbKind::Postgres)?);
+        Ok(Settings::new(inner.check()?))
     }
 }
 
@@ -259,9 +283,8 @@ impl MySqlSettingsBuilder {
 
     /// Build a `Settings` object
     pub fn build(&self) -> Result<Settings> {
-        Ok(Settings::new(DbSettings::MySql(
-            self.inner.build(DbKind::MySql)?,
-        )))
+        let inner = DbSettings::MySql(self.inner.build(DbKind::MySql)?);
+        Ok(Settings::new(inner.check()?))
     }
 }
 

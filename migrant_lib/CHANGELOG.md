@@ -25,6 +25,9 @@
   `PostgresSettingsBuilder::database_url` and `MySqlSettingsBuilder::database_url` fill the
   connection fields from a URL. A settings file can set `database_url` instead of
   `database_type` and the connection keys
+- `migrations_table(name)` on every settings builder, and a `migrations_table` settings file
+  key, record applied migrations in a table other than `__migrant_migrations` (`schema.table`
+  on postgres). `Config::migrations_table()` returns the name in use
 - `postgres-native-tls` and `postgres-rustls` features select the postgres TLS backend.
   rustls uses aws-lc-rs (or the process default `CryptoProvider`) and the system roots
 - `Report::entries()` lists every attempted migration as a `ReportEntry` with its

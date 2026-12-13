@@ -67,6 +67,7 @@ fn sqlite(raw: &str) -> Result<SqliteSettings> {
     Ok(SqliteSettings {
         database_path,
         migration_location: None,
+        migrations_table: None,
     })
 }
 
@@ -104,6 +105,7 @@ fn server(raw: &str, kind: DbKind) -> Result<ServerSettings> {
         database_params: (!params.is_empty()).then_some(params),
         ssl_cert_file,
         migration_location: None,
+        migrations_table: None,
     })
 }
 

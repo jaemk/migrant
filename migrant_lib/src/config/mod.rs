@@ -736,16 +736,17 @@ impl Config {
 
         debug!("\n ** Setting up migrations table");
         let outcome = self.with_conn(|conn| conn.setup_migration_table())?;
+        let table = self.migrations_table();
         match outcome {
             TableSetup::Created => {
                 debug!("    - migrations table missing");
-                debug!("    - `__migrant_migrations` table created ✓");
+                debug!("    - `{}` table created ✓", table);
             }
             TableSetup::Upgraded => {
-                info!("Upgraded `__migrant_migrations` table to the current schema");
+                info!("Upgraded `{}` table to the current schema", table);
             }
             TableSetup::Current => {
-                debug!("    - `__migrant_migrations` table already exists ✓");
+                debug!("    - `{}` table already exists ✓", table);
             }
         }
         if outcome != TableSetup::Created {
@@ -790,6 +791,12 @@ impl Config {
     /// Return the database type
     pub fn database_type(&self) -> DbKind {
         self.settings.inner.db_kind()
+    }
+
+    /// Return the name of the table that records applied migrations
+    /// (`__migrant_migrations` unless `migrations_table` is set).
+    pub fn migrations_table(&self) -> &str {
+        self.settings.inner.migrations_table()
     }
 
     #[cfg(feature = "sqlite")]

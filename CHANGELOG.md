@@ -12,6 +12,8 @@
 - `--config <path>` and `MIGRANT_CONFIG` select the settings file instead of searching upward
 - `Migrant.toml` accepts `database_url` (e.g. `database_url = "env:DATABASE_URL"`) in place of
   `database_type` and the connection keys
+- `Migrant.toml` accepts `migrations_table` to record applied migrations in a table other than
+  `__migrant_migrations`
 
 ### Changed
 - `apply` creates a missing `__migrant_migrations` table, so a fresh database needs no `setup`

@@ -1753,14 +1753,16 @@ fn config_flag_and_env_select_the_settings_file() {
         .stderr(contains("--location"));
 }
 
-// CLIMIG: a `Migrant.toml` can connect through `database_url`.
+// CLIMIG: a `Migrant.toml` can connect through `database_url` and name its
+// own migrations table.
 #[test]
 fn database_url_settings_file_applies() {
     let dir = tempfile::tempdir().expect("create tempdir");
     std::fs::write(
         dir.path().join("Migrant.toml"),
         "database_url = \"sqlite:app.db\"\n\
-         migration_location = \"migrations\"\n",
+         migration_location = \"migrations\"\n\
+         migrations_table = \"schema_history\"\n",
     )
     .expect("write Migrant.toml");
     new_migration(
@@ -1784,6 +1786,18 @@ fn database_url_settings_file_applies() {
         dir.path().join("app.db").exists(),
         "relative to Migrant.toml"
     );
+    let db = rusqlite::Connection::open(dir.path().join("app.db")).expect("open db");
+    let tables: Vec<String> = db
+        .prepare(
+            "select name from sqlite_master where type = 'table' \
+             and name in ('schema_history', '__migrant_migrations')",
+        )
+        .expect("prepare")
+        .query_map([], |row| row.get(0))
+        .expect("query")
+        .collect::<Result<_, _>>()
+        .expect("collect");
+    assert_eq!(tables, ["schema_history"]);
 }
 
 // CLIMIG: `apply --step N` applies at most N migrations and stops early once
