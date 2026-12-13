@@ -199,6 +199,13 @@ fn status_reports_text_and_json() {
         migrations.iter().filter(|m| m["applied"] == true).count(),
         1
     );
+    let applied = migrations
+        .iter()
+        .find(|m| m["applied"] == true)
+        .expect("one applied row");
+    assert!(applied["applied_at"].as_u64().is_some(), "{applied}");
+    assert_eq!(applied["checksum"], applied["recorded_checksum"]);
+    assert_eq!(applied["drifted"], false);
 }
 
 // TUI-1: with stdout piped (not a terminal) the tui refuses to start,
@@ -915,7 +922,7 @@ fn new_repeatable_creates_only_a_seeded_up_file() {
 }
 
 // REPEAT-1/REPEAT-8/CLIMIG-6: a repeatable migration re-runs when its up file
-// changes, and `status` reports it as repeatable and stale beforehand.
+// changes, and `status` reports it as repeatable and pending beforehand.
 #[test]
 fn repeatable_migration_reruns_through_the_cli() {
     let dir = sqlite_project();
@@ -936,14 +943,14 @@ fn repeatable_migration_reruns_through_the_cli() {
         "insert into roles (name) values ('admin');",
     );
 
-    // Before the first run the repeatable migration is pending and stale.
+    // Before the first run the repeatable migration is pending.
     migrant()
         .current_dir(dir.path())
         .args(["status", "--format", "json"])
         .assert()
         .success()
         .stdout(contains("\"repeatable\": true"))
-        .stdout(contains("\"stale\": true"));
+        .stdout(contains("\"pending\": true"));
 
     migrant()
         .current_dir(dir.path())
@@ -982,7 +989,7 @@ fn repeatable_migration_reruns_through_the_cli() {
         .assert()
         .success()
         .stdout(contains("(repeatable, will re-run)"))
-        .stdout(contains("1 stale"));
+        .stdout(contains("2 applied, 1 pending"));
 
     migrant()
         .current_dir(dir.path())

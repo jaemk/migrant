@@ -74,8 +74,11 @@ expressions on either enum must include a wildcard arm.
 ## ERRORH-4
 
 `MigrationStatus`'s fields are private, accessed via `tag(&self) -> &str`,
-`applied(&self) -> bool`, `repeatable(&self) -> bool`, and `stale(&self) -> bool`
-(see [repeatable-migrations.md](repeatable-migrations.md) REPEAT-8).
+`applied(&self) -> bool`, `repeatable(&self) -> bool`, `pending(&self) -> bool`,
+`drifted(&self) -> bool`, `applied_at(&self) -> Option<SystemTime>`, `checksum(&self)` and
+`recorded_checksum(&self)` (`Option<&str>`), so fields can be added without a breaking change
+(see [repeatable-migrations.md](repeatable-migrations.md) REPEAT-8 and
+[checksum-drift-detection.md](checksum-drift-detection.md) DRIFT-7).
 
 ## ERRORH-5
 

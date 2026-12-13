@@ -39,16 +39,17 @@ when it will not revert applied repeatable migrations (see
 ## CLIMIG-6
 
 `migrant status` reports every managed migration with its applied/pending state plus summary
-counts (total, applied, pending, stale). The summary `stale` count covers only applied
-migrations that will re-run (repeatable ones whose SQL changed), so `applied + pending` still
-equals `total`; the per-row `stale` field is broader, true for anything that would run next
-including a versioned migration with no row yet. `--format text` (the default) prints a summary line
-followed by a `[✓]`/`[ ]` row per migration; a repeatable migration is annotated
-`(repeatable)` and, when stale, marked `[~]` with `(repeatable, will re-run)`. The summary
-line reports the stale count only when it is non-zero. `--format json` prints the same data
-as pretty-printed JSON
-(`{ total, applied, pending, stale, migrations: [{ tag, applied, repeatable, stale }] }`)
-for scripting.
+counts (total, applied, pending, drifted). `pending`, per row and in the summary, means the
+next `apply` runs it: a migration with no row yet, or an applied repeatable migration whose
+SQL changed (counted in both `applied` and `pending`). `--format text` (the default) prints a
+summary line followed by a `[✓]`/`[ ]` row per migration; a repeatable migration is annotated
+`(repeatable)` and, when due to re-run, marked `[~]` with `(repeatable, will re-run)`. A
+drifted migration (DRIFT-7) is annotated `(changed since applied)`, and the summary line
+reports the drifted count only when it is non-zero. `--format json` prints the same data as
+pretty-printed JSON
+(`{ total, applied, pending, drifted, migrations: [{ tag, applied, repeatable, pending,
+drifted, applied_at, checksum, recorded_checksum }] }`, `applied_at` in unix seconds) for
+scripting.
 
 ## CLIMIG-7
 

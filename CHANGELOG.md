@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 ### Changed
+- `status --format json` rows carry `pending` (the next `apply` runs it) instead of `stale`,
+  plus `drifted`, `applied_at` (unix seconds), `checksum`, and `recorded_checksum`. The summary
+  `pending` count includes repeatable re-runs, and the `stale` count is replaced by `drifted`.
+  The text summary drops `, N stale` and adds `, N changed since applied` when non-zero
+- `status`, `list`, and `tui` annotate an applied migration whose SQL changed
+  `(changed since applied)`
 - A failed unknown-tag, ordering, or checksum check prints a `hint:` line naming the CLI flag
   that opts out, instead of the library method name in the error message
 - An invalid tag is reported as ``TagError: invalid tag `<tag>`: <reason>``

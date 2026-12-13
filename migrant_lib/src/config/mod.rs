@@ -47,6 +47,8 @@ pub struct Config {
     /// `applied`. Lets the migrator recognize a recorded repeatable migration
     /// even when its tag is no longer in the available set.
     pub(crate) recorded_repeatable: HashSet<String>,
+    /// `applied_at` per applied tag, in unix seconds, loaded alongside `applied`
+    pub(crate) recorded_applied_at: HashMap<String, i64>,
     /// Full tag -> the legacy-truncated tag the database still records it
     /// under (see [`tags::legacy_truncated`]). `applied`, `recorded_checksums`
     /// and `recorded_repeatable` are keyed by the full tag; this maps it back
@@ -72,6 +74,7 @@ impl Config {
             applied: vec![],
             recorded_checksums: HashMap::new(),
             recorded_repeatable: HashSet::new(),
+            recorded_applied_at: HashMap::new(),
             legacy_recorded: HashMap::new(),
             migrations: None,
             cli_compatible: false,
@@ -469,6 +472,10 @@ impl Config {
             .filter(|r| r.repeatable)
             .map(|r| r.tag.clone())
             .collect();
+        self.recorded_applied_at = records
+            .iter()
+            .filter_map(|r| Some((r.tag.clone(), r.applied_at?)))
+            .collect();
         self.recorded_checksums = records.into_iter().map(|r| (r.tag, r.checksum)).collect();
         Ok(())
     }
@@ -487,6 +494,12 @@ impl Config {
         if repeatable {
             self.recorded_repeatable.insert(tag.to_owned());
         }
+        // The database stamps the row with its own clock; this process's clock
+        // stands in until the next refresh reads it back.
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+        self.recorded_applied_at.insert(tag.to_owned(), now);
     }
 
     /// Reflect a bookkeeping row this process just deleted in the in-memory
@@ -495,6 +508,7 @@ impl Config {
         self.applied.retain(|t| t != tag);
         self.recorded_checksums.remove(tag);
         self.recorded_repeatable.remove(tag);
+        self.recorded_applied_at.remove(tag);
         self.legacy_recorded.remove(tag);
     }
 

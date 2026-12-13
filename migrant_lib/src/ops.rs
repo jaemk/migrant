@@ -8,6 +8,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use log::warn;
 use walkdir::WalkDir;
@@ -131,14 +132,13 @@ pub(crate) fn search_for_migrations(mig_root: &Path) -> Result<Vec<FileMigration
 /// The status of a single migration
 #[derive(Debug, Clone)]
 pub struct MigrationStatus {
-    /// The full migration tag
     tag: String,
-    /// Whether the migration is currently applied
     applied: bool,
-    /// Whether the migration re-runs on every checksum change
     repeatable: bool,
-    /// Whether the migration will run on the next `Up` run
-    stale: bool,
+    pending: bool,
+    applied_at: Option<SystemTime>,
+    checksum: Option<String>,
+    recorded_checksum: Option<String>,
 }
 
 impl MigrationStatus {
@@ -150,7 +150,7 @@ impl MigrationStatus {
     /// Whether the migration is currently applied, i.e. has a bookkeeping row.
     ///
     /// A repeatable migration that has run at least once is `applied` even when
-    /// it is [`stale`](MigrationStatus::stale) and due to re-run.
+    /// it is [`pending`](MigrationStatus::pending) a re-run.
     pub fn applied(&self) -> bool {
         self.applied
     }
@@ -165,8 +165,41 @@ impl MigrationStatus {
     /// Whether the migration would run on the next `Up` run: a versioned
     /// migration that is not yet applied, or a repeatable migration whose
     /// current checksum differs from the recorded one (or that has never run).
-    pub fn stale(&self) -> bool {
-        self.stale
+    pub fn pending(&self) -> bool {
+        self.pending
+    }
+
+    /// When the migration was applied (for a repeatable migration, when it
+    /// last ran), as recorded by the database. `None` when not applied.
+    pub fn applied_at(&self) -> Option<SystemTime> {
+        self.applied_at
+    }
+
+    /// The migration's current checksum (see
+    /// [`Migratable::checksum`](crate::Migratable::checksum))
+    pub fn checksum(&self) -> Option<&str> {
+        self.checksum.as_deref()
+    }
+
+    /// The checksum recorded when the migration was applied. `None` when not
+    /// applied, or when the row has no checksum (programmatic migrations and
+    /// rows recorded before checksums existed).
+    pub fn recorded_checksum(&self) -> Option<&str> {
+        self.recorded_checksum.as_deref()
+    }
+
+    /// Whether an applied versioned migration has changed since it was
+    /// applied: both checksums are known and differ. An `Up` run fails on it
+    /// with [`Error::ChecksumMismatch`](crate::Error::ChecksumMismatch) unless
+    /// [`allow_checksum_mismatch`](crate::Migrator::allow_checksum_mismatch) is
+    /// set. Always `false` for a repeatable migration, where a change is
+    /// reported by [`pending`](MigrationStatus::pending) instead.
+    pub fn drifted(&self) -> bool {
+        !self.repeatable
+            && matches!(
+                (&self.recorded_checksum, &self.checksum),
+                (Some(recorded), Some(current)) if recorded != current
+            )
     }
 }
 
@@ -196,25 +229,31 @@ pub fn migration_statuses(config: &Config) -> Result<Vec<MigrationStatus>> {
         .into_iter()
         .map(|m| {
             let tag = m.tag().to_owned();
+            let checksum = m.checksum();
             // Every applied tag has an entry (`None` for a NULL checksum).
-            let applied = config.recorded_checksums.contains_key(&tag);
+            let recorded = config.recorded_checksums.get(&tag);
+            let applied = recorded.is_some();
             let repeatable = m.is_repeatable();
             // A repeatable migration is due whenever its recorded checksum no
             // longer matches its current one (or it has never run); a versioned
             // one is due only until it is applied.
-            let stale = if repeatable {
-                match config.recorded_checksums.get(&tag) {
-                    None => true,
-                    Some(recorded) => recorded.as_deref() != m.checksum().as_deref(),
-                }
-            } else {
-                !applied
+            let pending = match recorded {
+                None => true,
+                Some(recorded) => repeatable && recorded.as_deref() != checksum.as_deref(),
             };
+            let applied_at = config
+                .recorded_applied_at
+                .get(&tag)
+                .and_then(|&secs| u64::try_from(secs).ok())
+                .map(|secs| UNIX_EPOCH + Duration::from_secs(secs));
             MigrationStatus {
+                recorded_checksum: recorded.cloned().flatten(),
                 tag,
                 applied,
                 repeatable,
-                stale,
+                pending,
+                applied_at,
+                checksum,
             }
         })
         .collect())
@@ -223,7 +262,7 @@ pub fn migration_statuses(config: &Config) -> Result<Vec<MigrationStatus>> {
 /// Preview the managed migrations that would run on the next `Up` run, in the
 /// order they would be applied: pending versioned migrations first (definition
 /// order for explicit migrations, timestamp order for file migrations), then
-/// the stale repeatable migrations.
+/// the pending repeatable migrations.
 ///
 /// This does not apply anything. Applied state is read from the database on
 /// each call, as with [`migration_statuses`].
@@ -231,7 +270,7 @@ pub fn pending_migrations(config: &Config) -> Result<Vec<String>> {
     let statuses = migration_statuses(config)?;
     let (repeatable, versioned): (Vec<_>, Vec<_>) = statuses
         .into_iter()
-        .filter(|status| status.stale)
+        .filter(|status| status.pending)
         .partition(|status| status.repeatable);
     Ok(versioned
         .into_iter()
@@ -269,7 +308,7 @@ pub fn list(config: &Config) -> Result<()> {
 /// The status mark for a migration row: applied, pending, or a repeatable
 /// migration that is due to re-run.
 fn mark(status: &MigrationStatus) -> char {
-    match (status.applied, status.stale) {
+    match (status.applied, status.pending) {
         (true, true) => '~',
         (true, false) => '✓',
         (false, _) => ' ',
@@ -280,7 +319,10 @@ fn mark(status: &MigrationStatus) -> char {
 /// A repeatable migration that has never run "will run"; only one with a
 /// recorded row it no longer matches "will re-run".
 fn note(status: &MigrationStatus) -> &'static str {
-    match (status.repeatable, status.stale, status.applied) {
+    if status.drifted() {
+        return "  (changed since applied)";
+    }
+    match (status.repeatable, status.pending, status.applied) {
         (false, _, _) => "",
         (true, true, true) => "  (repeatable, will re-run)",
         (true, true, false) => "  (repeatable, will run)",
@@ -607,38 +649,62 @@ mod tests {
     fn migration_status_accessors_read_private_fields() {
         // `tag`/`applied` are private; the public accessors are the only outside
         // read path and must reflect the constructed values.
+        let at = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
         let status = MigrationStatus {
             tag: "20200101000000_first".to_string(),
             applied: true,
             repeatable: false,
-            stale: false,
+            pending: false,
+            applied_at: Some(at),
+            checksum: Some("a".to_string()),
+            recorded_checksum: Some("a".to_string()),
         };
         assert_eq!(status.tag(), "20200101000000_first");
         assert!(status.applied());
         assert!(!status.repeatable());
-        assert!(!status.stale());
+        assert!(!status.pending());
+        assert_eq!(status.applied_at(), Some(at));
+        assert_eq!(status.checksum(), Some("a"));
+        assert_eq!(status.recorded_checksum(), Some("a"));
+        assert!(!status.drifted());
 
         let unapplied = MigrationStatus {
             tag: "20200102000000_second".to_string(),
             applied: false,
             repeatable: false,
-            stale: true,
+            pending: true,
+            applied_at: None,
+            checksum: Some("b".to_string()),
+            recorded_checksum: None,
         };
         assert_eq!(unapplied.tag(), "20200102000000_second");
         assert!(!unapplied.applied());
-        assert!(unapplied.stale());
+        assert!(unapplied.pending());
+        assert!(!unapplied.drifted(), "nothing recorded to drift from");
+
+        // An applied versioned migration whose SQL changed has drifted.
+        let changed = MigrationStatus {
+            checksum: Some("b".to_string()),
+            ..status.clone()
+        };
+        assert!(changed.drifted());
+        assert!(!changed.pending());
 
         // A repeatable migration that has run but whose SQL has since changed
-        // is both applied and stale.
+        // is both applied and pending; the change is not drift.
         let re_run = MigrationStatus {
             tag: "20200103000000_seed".to_string(),
             applied: true,
             repeatable: true,
-            stale: true,
+            pending: true,
+            applied_at: Some(at),
+            checksum: Some("new".to_string()),
+            recorded_checksum: Some("old".to_string()),
         };
         assert!(re_run.applied());
         assert!(re_run.repeatable());
-        assert!(re_run.stale());
+        assert!(re_run.pending());
+        assert!(!re_run.drifted());
     }
 
     #[test]

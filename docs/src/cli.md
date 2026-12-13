@@ -47,11 +47,13 @@ run from anywhere inside the project; migrant searches upward for the config.
 : Report every managed migration with its applied/pending state and summary
   counts. `--format text` (the default) prints a summary line plus a
   `[✓]`/`[ ]`/`[~]` row per migration; `--format json` prints the same data as
-  JSON
-  (`{ total, applied, pending, stale, migrations: [{ tag, applied, repeatable, stale }] }`)
-  for scripting. A repeatable migration is annotated, and marked `[~]` when it is
-  due to re-run. The summary `stale` count covers applied migrations that will
-  re-run; migrations with no row yet are counted in `pending`.
+  JSON for scripting:
+  `{ total, applied, pending, drifted, migrations: [{ tag, applied, repeatable,
+  pending, drifted, applied_at, checksum, recorded_checksum }] }`, with
+  `applied_at` in unix seconds. `pending` means the next `apply` runs it. A
+  repeatable migration is annotated, and marked `[~]` when it is due to re-run
+  (counted as both applied and pending). An applied migration whose SQL changed
+  is annotated `(changed since applied)`.
 
 `migrant apply [--down] [--step <N>] [--force[=<mode>]] [--fake] [--no-sync] [--rerun-repeatable] [--allow-unknown-tags] [--allow-out-of-order] [--allow-checksum-mismatch]`
 : Apply every pending migration. `--down` reverts instead of applying, and
