@@ -106,7 +106,8 @@ can be embedded in your actual project.
 
 The library and the CLI are versioned and released separately, triggered by pushing a tag:
 
-- `lib-v<version>` publishes `migrant_lib` to crates.io. The tag must match the version in `migrant_lib/Cargo.toml`.
+- `lib-v<version>` publishes `migrant_macros` and `migrant_lib` to crates.io. The tag must match the version in
+  `migrant_lib/Cargo.toml` and `migrant_macros/Cargo.toml`, which move together.
 - `cli-v<version>` publishes `migrant` to crates.io and builds release binaries
   (linux gnu/musl, macos x86_64/aarch64, windows) attached to a GitHub release.
   The tag must match the version in `Cargo.toml`.

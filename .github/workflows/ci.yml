@@ -20,7 +20,9 @@ jobs:
       - name: rustfmt
         run: cargo fmt --all --check
       - name: clippy (lib)
-        run: cargo clippy -p migrant_lib --all-targets --features all,tokio -- -D warnings
+        run: cargo clippy -p migrant_lib --all-targets --features all,tokio,embed -- -D warnings
+      - name: clippy (macros)
+        run: cargo clippy -p migrant_macros --all-targets -- -D warnings
       - name: clippy (lib, postgres without tls)
         run: cargo clippy -p migrant_lib --all-targets --features postgres -- -D warnings
       - name: clippy (lib, rustls)
@@ -28,7 +30,7 @@ jobs:
       - name: clippy (cli)
         run: cargo clippy -p migrant --all-targets --features sqlite,postgres,mysql,update,integration_tests -- -D warnings
       - name: docs
-        run: cargo doc -p migrant_lib --features all,tokio --no-deps
+        run: cargo doc -p migrant_lib -p migrant_macros --features migrant_lib/all,migrant_lib/tokio,migrant_lib/embed --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
 
@@ -76,7 +78,9 @@ jobs:
       - name: test (no db features)
         run: cargo test -p migrant_lib
       - name: test (all db features)
-        run: cargo test -p migrant_lib --features all,tokio
+        run: cargo test -p migrant_lib --features all,tokio,embed
+      - name: test (macros)
+        run: cargo test -p migrant_macros
       - name: test (postgres rustls)
         run: cargo test -p migrant_lib --features sqlite,postgres-rustls --test pg_tls --test server_dbs
       - name: test (postgres without tls)

@@ -17,7 +17,7 @@ exclude = [
 ]
 
 [workspace]
-members = ["migrant_lib"]
+members = ["migrant_lib", "migrant_macros"]
 
 [workspace.package]
 edition = "2021"
@@ -58,6 +58,10 @@ tokio-postgres-rustls = { version = "0.14", default-features = false }
 toml = "0.9"
 url = "2"
 walkdir = "2"
+
+# migrant_macros
+quote = "1"
+syn = { version = "2", default-features = false, features = ["parsing", "printing", "proc-macro"] }
 
 [dependencies]
 clap = { workspace = true }

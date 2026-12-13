@@ -87,7 +87,20 @@ as from `migrant_lib::config`. The server builders' `database_name`, `database_u
 `migrant_lib::Result<T, E = Error>` defaults its error type, so a glob import
 (`use migrant_lib::*`) does not break a two-argument `Result<T, E>` in the importing module.
 
-Coverage: `tests/migrant.rs` (init_non_interactive_creates_config,
+## LIBRAR-14
+
+With the `embed` feature, `migrant_lib::embed_migrations!("dir")` (from the `migrant_macros`
+proc-macro crate, released at the same version) reads `dir` relative to the calling crate's
+`CARGO_MANIFEST_DIR` at compile time and expands to a `Vec<Box<dyn Migratable>>` of
+`EmbeddedMigration`s. It finds migrations as `discover_migrations` does (every directory
+holding `.sql` files, at any depth, named `[0-9]{14}_[a-z0-9_-]+`, with an `up.sql` and an
+optional `down.sql`; other `.sql` files are ignored), orders them by tag, and embeds the SQL
+with `include_str!`, so directives and checksums match the same files read at runtime. A
+missing directory, a misnamed migration directory, a missing `up.sql`, or a tag used twice is a
+compile error naming the path.
+
+Coverage: LIBRAR-14: `migrant_lib/tests/embed.rs` and unit tests in
+`migrant_macros/src/lib.rs`. Others: `tests/migrant.rs` (init_non_interactive_creates_config,
 init_rejects_invalid_database_type, init --default-from-env); doc examples in
 `migrant_lib/src/config/init.rs`. LIBRAR-6 initializer: `migrant_lib/tests/consumer_api.rs`
 `initializer_writes_without_prompting`. LIBRAR-8: `migrant_lib/tests/consumer_api.rs`

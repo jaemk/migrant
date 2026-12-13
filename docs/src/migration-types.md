@@ -37,6 +37,27 @@ EmbeddedMigration::with_tag("create-places")
 # }
 ```
 
+With the `embed` feature, `embed_migrations!` embeds a whole directory of CLI
+migrations (`<timestamp>_<name>/up.sql` and an optional `down.sql`), read at
+compile time relative to your crate's `Cargo.toml` and ordered by tag:
+
+```rust
+let config = config
+    .use_cli_compatible_tags(true)
+    .use_migrations(&migrant_lib::embed_migrations!("migrations"))?;
+```
+
+A misnamed directory or a missing `up.sql` is a compile error. Editing an
+embedded file rebuilds your crate, but adding a migration directory does not,
+so add a build script:
+
+```rust
+// build.rs
+fn main() {
+    println!("cargo:rerun-if-changed=migrations");
+}
+```
+
 ## FnMigration
 
 Runs a Rust function or closure, `Fn(ConnConfig) -> Result<(), E>`, where `E`
