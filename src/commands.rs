@@ -466,13 +466,16 @@ mod tests {
 
     #[test]
     fn sqlite_shell_opens_database_path() {
+        // A tempdir path is absolute on every platform; `/tmp` is not on Windows.
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("some.db");
         let settings = Settings::configure_sqlite()
-            .database_path("/tmp/some.db")
+            .database_path(&db)
             .build()
             .unwrap();
         let spec = build_shell_command(&Config::with_settings(settings), false).unwrap();
         assert_eq!(spec.program, "sqlite3");
-        assert_eq!(spec.args, vec!["/tmp/some.db"]);
+        assert_eq!(spec.args, vec![db.to_str().unwrap()]);
         assert!(spec.envs.is_empty());
     }
 
