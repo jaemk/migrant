@@ -32,6 +32,13 @@ current directory, and a missing file is an error naming it. Paths inside the fi
 against its directory. `--config` with `init` is an error pointing at `init --location`.
 Coverage: `tests/migrant.rs` `config_flag_and_env_select_the_settings_file`.
 
+## CLIPRO-6
+
+`migrant self completions <shell>` prints a completion script for `bash`, `zsh`, `fish`,
+`elvish`, or `powershell` to stdout, or with `--path <path>` writes it to that file. Any other
+shell is a usage error. The hidden `self bash-completions [install [--path]]` keeps working.
+Coverage: `tests/migrant.rs` `self_completions_cover_each_shell`.
+
 ## CLIPRO-4
 
 `migrant connect-string` prints the database connection string (postgres/mysql), or the

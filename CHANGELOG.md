@@ -16,6 +16,8 @@
   `__migrant_migrations`
 - `apply --lock-timeout SECS` and `redo --lock-timeout SECS` fail instead of waiting longer
   than SECS for another run's advisory lock
+- `self completions <bash|zsh|fish|elvish|powershell> [--path PATH]` prints or writes shell
+  completions. `self bash-completions` is hidden but still works
 
 ### Changed
 - `apply` creates a missing `__migrant_migrations` table, so a fresh database needs no `setup`

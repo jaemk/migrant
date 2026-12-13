@@ -344,6 +344,23 @@ fn run_self(self_matches: &clap::ArgMatches) -> Result<()> {
         return Ok(());
     }
 
+    if let Some(compl_matches) = self_matches.subcommand_matches("completions") {
+        let shell = *compl_matches
+            .get_one::<clap_complete::Shell>("shell")
+            .expect("required arg");
+        match compl_matches.get_one::<PathBuf>("path") {
+            Some(path) => {
+                let mut file = fs::File::create(path)?;
+                clap_complete::generate(shell, &mut cli::build_cli(), "migrant", &mut file);
+                eprintln!("** Wrote {} completions to {}", shell, path.display());
+            }
+            None => {
+                clap_complete::generate(shell, &mut cli::build_cli(), "migrant", &mut io::stdout());
+            }
+        }
+        return Ok(());
+    }
+
     if let Some(compl_matches) = self_matches.subcommand_matches("bash-completions") {
         let mut out: Box<dyn io::Write> = {
             if let Some(install_matches) = compl_matches.subcommand_matches("install") {
