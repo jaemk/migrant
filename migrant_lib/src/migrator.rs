@@ -159,12 +159,57 @@ struct StrictChecks {
     allow_checksum_mismatch: bool,
 }
 
+/// The available migrations of a run, with each one's tag, kind, and checksum
+/// computed once up front. `tag()`, `is_repeatable()`, and `checksum()` may
+/// allocate or read files, so selection and the consistency checks, which
+/// consult them for every migration on every step, read them from here.
+struct Available<'a> {
+    migrations: &'a [Box<dyn Migratable>],
+    tags: Vec<String>,
+    repeatable: Vec<bool>,
+    checksums: Vec<Option<String>>,
+    /// Tag -> position in definition order
+    index: HashMap<String, usize>,
+}
+
+impl<'a> Available<'a> {
+    fn new(migrations: &'a [Box<dyn Migratable>]) -> Self {
+        let tags: Vec<String> = migrations.iter().map(|m| m.tag()).collect();
+        let index = tags
+            .iter()
+            .enumerate()
+            .map(|(i, tag)| (tag.clone(), i))
+            .collect();
+        Self {
+            migrations,
+            repeatable: migrations.iter().map(|m| m.is_repeatable()).collect(),
+            checksums: migrations.iter().map(|m| m.checksum()).collect(),
+            tags,
+            index,
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.migrations.len()
+    }
+
+    fn get(&self, i: usize) -> &'a dyn Migratable {
+        self.migrations[i].as_ref()
+    }
+
+    fn position(&self, tag: &str) -> Option<usize> {
+        self.index.get(tag).copied()
+    }
+}
+
 /// The recorded bookkeeping state that migration selection and the `Up`-run
 /// consistency checks are decided against, grouped so it passes as a unit.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct AppliedState<'a> {
     /// Applied tags, in recorded application order
     tags: &'a [String],
+    /// The applied tags, for membership tests
+    set: HashSet<&'a str>,
     /// Checksum recorded per applied tag (`None` where the column is NULL)
     checksums: &'a HashMap<String, Option<String>>,
     /// Applied tags whose row is marked repeatable. Recognizes a recorded
@@ -172,19 +217,40 @@ struct AppliedState<'a> {
     repeatable: &'a HashSet<String>,
 }
 
-impl AppliedState<'_> {
-    fn contains(&self, tag: &str) -> bool {
-        self.tags.iter().any(|t| t == tag)
-    }
-
-    /// Whether a repeatable migration needs to re-run: it has no row yet, or
-    /// its current checksum differs from the recorded one.
-    fn is_stale(&self, migration: &dyn Migratable) -> bool {
-        match self.checksums.get(&migration.tag()) {
-            None => true,
-            Some(recorded) => recorded.as_deref() != migration.checksum().as_deref(),
+impl<'a> AppliedState<'a> {
+    fn new(
+        tags: &'a [String],
+        checksums: &'a HashMap<String, Option<String>>,
+        repeatable: &'a HashSet<String>,
+    ) -> Self {
+        Self {
+            tags,
+            set: tags.iter().map(String::as_str).collect(),
+            checksums,
+            repeatable,
         }
     }
+
+    fn contains(&self, tag: &str) -> bool {
+        self.set.contains(tag)
+    }
+
+    /// Whether the repeatable migration at `i` needs to re-run: it has no row
+    /// yet, or its current checksum differs from the recorded one.
+    fn is_stale(&self, available: &Available<'_>, i: usize) -> bool {
+        match self.checksums.get(&available.tags[i]) {
+            None => true,
+            Some(recorded) => recorded.as_deref() != available.checksums[i].as_deref(),
+        }
+    }
+}
+
+/// The bookkeeping row a step writes for the migration it ran
+#[derive(Debug, Clone, Copy)]
+struct Record<'a> {
+    tag: &'a str,
+    checksum: Option<&'a str>,
+    repeatable: bool,
 }
 
 /// Tags excluded from selection for the remainder of a run: those that failed
@@ -443,6 +509,13 @@ impl Migrator {
         // `Config::reload` themselves before applying.
         config.refresh_applied()?;
 
+        // The available set and the applied state are read once per run. The
+        // run's own bookkeeping writes keep the applied state current (see
+        // `record_tag`), and the advisory lock keeps other migrators out, so
+        // nothing needs re-reading between steps.
+        let migrations = Self::available_migrations(&config)?;
+        let available = Available::new(&migrations);
+
         // Tags that failed under `ForceMode::SkipFailures`, excluded from
         // migration selection for the remainder of this run.
         let mut skipped = HashSet::new();
@@ -456,7 +529,13 @@ impl Migrator {
         let mut attempts = 0;
         loop {
             self.check_lock_still_held(&config, lock_generation)?;
-            match self.apply_next(&config, &mut skipped, &ran_repeatable, lock_generation)? {
+            match self.apply_next(
+                &mut config,
+                &available,
+                &mut skipped,
+                &ran_repeatable,
+                lock_generation,
+            )? {
                 Step::Applied { tag, repeatable } => {
                     if repeatable {
                         ran_repeatable.insert(tag.clone());
@@ -471,7 +550,6 @@ impl Migrator {
             if limit.is_some_and(|limit| attempts >= limit) {
                 return Ok(report);
             }
-            config.refresh_applied()?;
         }
     }
 
@@ -524,8 +602,8 @@ impl Migrator {
     /// every repeatable migration as stale.
     fn next_available<'a>(
         direction: Direction,
-        available: &'a [Box<dyn Migratable>],
-        state: AppliedState<'_>,
+        available: &Available<'a>,
+        state: &AppliedState<'_>,
         exclusions: RunExclusions<'_>,
         checks: StrictChecks,
         rerun_repeatable: bool,
@@ -533,26 +611,27 @@ impl Migrator {
         Ok(match direction {
             Direction::Up => {
                 Self::check_applied_consistency(available, state, exclusions.skipped, checks)?;
-                let pending = available.iter().find(|m| {
-                    !m.is_repeatable()
-                        && !state.contains(&m.tag())
-                        && !exclusions.skipped.contains(&m.tag())
+                let pending = (0..available.len()).find(|&i| {
+                    let tag = &available.tags[i];
+                    !available.repeatable[i]
+                        && !state.contains(tag)
+                        && !exclusions.skipped.contains(tag)
                 });
-                if let Some(pending) = pending {
-                    return Ok(Some(pending.as_ref()));
+                if let Some(i) = pending {
+                    return Ok(Some(available.get(i)));
                 }
                 // Every pending versioned migration has been applied, so the
                 // repeatable migrations whose SQL changed (or that have never
                 // run) go next. `rerun_repeatable` takes them all.
-                available
-                    .iter()
-                    .find(|m| {
-                        m.is_repeatable()
-                            && !exclusions.skipped.contains(&m.tag())
-                            && !exclusions.ran_repeatable.contains(&m.tag())
-                            && (rerun_repeatable || state.is_stale(m.as_ref()))
+                (0..available.len())
+                    .find(|&i| {
+                        let tag = &available.tags[i];
+                        available.repeatable[i]
+                            && !exclusions.skipped.contains(tag)
+                            && !exclusions.ran_repeatable.contains(tag)
+                            && (rerun_repeatable || state.is_stale(available, i))
                     })
-                    .map(AsRef::as_ref)
+                    .map(|i| available.get(i))
             }
             Direction::Down => {
                 // Recorded application order is authoritative, so the most
@@ -565,15 +644,15 @@ impl Migrator {
                     if exclusions.skipped.contains(tag) {
                         continue;
                     }
-                    match available.iter().find(|m| &m.tag() == tag) {
+                    match available.position(tag) {
                         // Repeatable migrations are forward-only: a `Down` run
                         // neither reverts them nor removes their bookkeeping
                         // row. The available set is authoritative on kind for a
                         // tag it still defines, so a migration converted back to
                         // versioned is reverted normally despite what its row
                         // recorded.
-                        Some(m) if m.is_repeatable() => continue,
-                        Some(m) => return Ok(Some(m.as_ref())),
+                        Some(i) if available.repeatable[i] => continue,
+                        Some(i) => return Ok(Some(available.get(i))),
                         // Absent from the available set, so only the recorded
                         // row says what kind it was: a repeatable one is not
                         // part of the versioned sequence and is skipped rather
@@ -596,8 +675,8 @@ impl Migrator {
     /// as neither applied nor blocking, so a `skip-failures` run is not
     /// self-defeating.
     fn check_applied_consistency(
-        available: &[Box<dyn Migratable>],
-        state: AppliedState<'_>,
+        available: &Available<'_>,
+        state: &AppliedState<'_>,
         skipped: &HashSet<String>,
         checks: StrictChecks,
     ) -> Result<()> {
@@ -612,7 +691,7 @@ impl Migrator {
                 if state.repeatable.contains(tag) {
                     continue;
                 }
-                if !available.iter().any(|m| &m.tag() == tag) {
+                if available.position(tag).is_none() {
                     bail!(
                         MigrationNotFound,
                         "Applied migration `{}` is not among the available migrations. \
@@ -626,18 +705,17 @@ impl Migrator {
             // Walk definition order tracking the first un-applied (and un-skipped)
             // migration. An applied migration appearing after it was applied out
             // of order.
-            let mut first_unapplied: Option<String> = None;
-            for m in available {
-                let tag = m.tag();
-                if skipped.contains(&tag) {
+            let mut first_unapplied: Option<&str> = None;
+            for (tag, &repeatable) in available.tags.iter().zip(&available.repeatable) {
+                if skipped.contains(tag) {
                     continue;
                 }
                 // Repeatable migrations run after the versioned sequence and
                 // re-run repeatedly, so they take no part in its ordering.
-                if m.is_repeatable() {
+                if repeatable {
                     continue;
                 }
-                if state.contains(&tag) {
+                if state.contains(tag) {
                     if let Some(ref earlier) = first_unapplied {
                         bail!(
                             MigrationOrdering,
@@ -661,9 +739,8 @@ impl Migrator {
             // recorded and current checksums are present -- a null on either
             // side (programmatic migration, or a legacy/backfilled row) is not a
             // mismatch.
-            for m in available {
-                let tag = m.tag();
-                if skipped.contains(&tag) {
+            for (i, tag) in available.tags.iter().enumerate() {
+                if skipped.contains(tag) {
                     continue;
                 }
                 // For a repeatable migration a changed checksum is the signal to
@@ -671,12 +748,12 @@ impl Migrator {
                 // are authoritative on kind: a migration converted back to
                 // versioned is drift-checked again even though its recorded row
                 // still says repeatable.
-                if m.is_repeatable() {
+                if available.repeatable[i] {
                     continue;
                 }
-                if let Some(Some(recorded)) = state.checksums.get(&tag) {
-                    if let Some(current) = m.checksum() {
-                        if *recorded != current {
+                if let Some(Some(recorded)) = state.checksums.get(tag) {
+                    if let Some(current) = &available.checksums[i] {
+                        if recorded != current {
                             bail!(
                                 ChecksumMismatch,
                                 "Migration `{}` has changed since it was applied: recorded \
@@ -698,20 +775,21 @@ impl Migrator {
     /// Try applying the next available migration in the specified `Direction`
     fn apply_next(
         &self,
-        config: &Config,
+        config: &mut Config,
+        available: &Available<'_>,
         skipped: &mut HashSet<String>,
         ran_repeatable: &HashSet<String>,
         lock_generation: Option<u64>,
     ) -> Result<Step> {
-        let migrations = Self::available_migrations(config)?;
+        let state = AppliedState::new(
+            &config.applied,
+            &config.recorded_checksums,
+            &config.recorded_repeatable,
+        );
         let next = match Self::next_available(
             self.direction,
-            &migrations,
-            AppliedState {
-                tags: &config.applied,
-                checksums: &config.recorded_checksums,
-                repeatable: &config.recorded_repeatable,
-            },
+            available,
+            &state,
             RunExclusions {
                 skipped,
                 ran_repeatable,
@@ -728,10 +806,14 @@ impl Migrator {
         };
 
         let tag = next.tag();
-        let repeatable = next.is_repeatable();
+        let index = available
+            .position(&tag)
+            .expect("the selected migration is available");
+        let repeatable = available.repeatable[index];
+        let checksum = available.checksums[index].clone();
         // A repeatable migration that already has a bookkeeping row is being
         // re-run rather than applied for the first time.
-        let verb = if repeatable && config.applied.contains(&tag) {
+        let verb = if repeatable && config.recorded_checksums.contains_key(&tag) {
             "Re-applying"
         } else {
             "Applying"
@@ -743,9 +825,14 @@ impl Migrator {
             next.description(self.direction)
         ));
 
+        let record = Record {
+            tag: &tag,
+            checksum: checksum.as_deref(),
+            repeatable,
+        };
         if self.fake {
             self.println("  ✓ (fake)");
-            self.record_tag(config, next)?;
+            self.record_tag(config, &record)?;
             return Ok(Step::Applied { tag, repeatable });
         }
 
@@ -757,7 +844,7 @@ impl Migrator {
             config.begin_transaction()?;
         }
 
-        match self.apply_and_record(config, next) {
+        match self.apply_and_record(config, next, &record) {
             Ok(()) => {
                 if transactional {
                     config.commit_transaction()?;
@@ -792,7 +879,7 @@ impl Migrator {
                         self.check_lock_still_held(config, lock_generation)?;
                         // The transaction (if any) was rolled back, so this
                         // bookkeeping row stands alone.
-                        self.record_tag(config, next)?;
+                        self.record_tag(config, &record)?;
                         Ok(Step::Applied { tag, repeatable })
                     }
                     ForceMode::SkipFailures => {
@@ -815,37 +902,48 @@ impl Migrator {
     /// are atomic.
     fn apply_and_record(
         &self,
-        config: &Config,
+        config: &mut Config,
         next: &dyn Migratable,
+        record: &Record<'_>,
     ) -> std::result::Result<(), BoxError> {
         match self.direction {
             Direction::Up => next.apply_up(config),
             Direction::Down => next.apply_down(config),
         }?;
-        self.record_tag(config, next)?;
+        self.record_tag(config, record)?;
         Ok(())
     }
 
     /// Record the migration as applied (`Up`) or un-applied (`Down`) in the
-    /// `__migrant_migrations` table. An `Up` record carries the migration's
-    /// checksum (`None` for programmatic migrations, stored as NULL) and
-    /// whether it is repeatable.
+    /// `__migrant_migrations` table, and in `config`'s applied state so later
+    /// steps of the run see it without re-reading the table. An `Up` record
+    /// carries the migration's checksum (`None` for programmatic migrations,
+    /// stored as NULL) and whether it is repeatable.
     ///
     /// A repeatable migration that already has a row is updated in place rather
     /// than inserted again, so it keeps one row (and its recorded application
     /// order) across re-runs.
-    fn record_tag(&self, config: &Config, next: &dyn Migratable) -> Result<()> {
-        let tag = next.tag();
-        let checksum = next.checksum();
+    fn record_tag(&self, config: &mut Config, record: &Record<'_>) -> Result<()> {
+        let Record {
+            tag,
+            checksum,
+            repeatable,
+        } = *record;
         match self.direction {
-            Direction::Up if next.is_repeatable() && config.applied.contains(&tag) => {
-                config.update_migration_tag(&tag, checksum.as_deref())
+            Direction::Up if repeatable && config.recorded_checksums.contains_key(tag) => {
+                config.update_migration_tag(tag, checksum)?;
+                config.note_applied(tag, checksum, repeatable);
             }
             Direction::Up => {
-                config.insert_migration_tag(&tag, checksum.as_deref(), next.is_repeatable())
+                config.insert_migration_tag(tag, checksum, repeatable)?;
+                config.note_applied(tag, checksum, repeatable);
             }
-            Direction::Down => config.delete_migration_tag(&tag),
+            Direction::Down => {
+                config.delete_migration_tag(tag)?;
+                config.note_reverted(tag);
+            }
         }
+        Ok(())
     }
 
     fn print(&self, s: &str) {
@@ -949,12 +1047,8 @@ mod tests {
         let ran = no_skips();
         Migrator::next_available(
             direction,
-            available,
-            AppliedState {
-                tags: applied,
-                checksums: &checksums,
-                repeatable: &repeatable,
-            },
+            &Available::new(available),
+            &AppliedState::new(applied, &checksums, &repeatable),
             no_exclusions(skipped, &ran),
             all_checks(),
             false,
@@ -974,12 +1068,8 @@ mod tests {
         let ran = no_skips();
         Migrator::next_available(
             direction,
-            available,
-            AppliedState {
-                tags: applied,
-                checksums: &checksums,
-                repeatable: &repeatable,
-            },
+            &Available::new(available),
+            &AppliedState::new(applied, &checksums, &repeatable),
             no_exclusions(&skipped, &ran),
             checks,
             false,
@@ -1018,12 +1108,8 @@ mod tests {
         let skipped = no_skips();
         Migrator::next_available(
             direction,
-            available,
-            AppliedState {
-                tags: applied,
-                checksums,
-                repeatable: &repeatable,
-            },
+            &Available::new(available),
+            &AppliedState::new(applied, checksums, &repeatable),
             no_exclusions(&skipped, ran_repeatable),
             all_checks(),
             rerun_repeatable,
@@ -1400,12 +1486,8 @@ mod tests {
     ) -> Result<()> {
         let repeatable = no_repeatable();
         Migrator::check_applied_consistency(
-            available,
-            AppliedState {
-                tags: applied,
-                checksums: recorded,
-                repeatable: &repeatable,
-            },
+            &Available::new(available),
+            &AppliedState::new(applied, recorded, &repeatable),
             &no_skips(),
             StrictChecks {
                 allow_checksum_mismatch,
@@ -1738,12 +1820,8 @@ mod tests {
         recorded_repeatable: &HashSet<String>,
     ) -> Result<()> {
         Migrator::check_applied_consistency(
-            available,
-            AppliedState {
-                tags: applied,
-                checksums,
-                repeatable: recorded_repeatable,
-            },
+            &Available::new(available),
+            &AppliedState::new(applied, checksums, recorded_repeatable),
             &no_skips(),
             all_checks(),
         )
@@ -1831,12 +1909,8 @@ mod tests {
         let ran = no_skips();
         let next = Migrator::next_available(
             Direction::Down,
-            &avail,
-            AppliedState {
-                tags: &applied,
-                checksums: &checksums,
-                repeatable: &still_marked_repeatable,
-            },
+            &Available::new(&avail),
+            &AppliedState::new(&applied, &checksums, &still_marked_repeatable),
             no_exclusions(&skipped, &ran),
             all_checks(),
             false,
@@ -1864,12 +1938,8 @@ mod tests {
         let ran = no_skips();
         let next = Migrator::next_available(
             Direction::Down,
-            &avail,
-            AppliedState {
-                tags: &applied,
-                checksums: &checksums,
-                repeatable: &recorded_repeatable,
-            },
+            &Available::new(&avail),
+            &AppliedState::new(&applied, &checksums, &recorded_repeatable),
             no_exclusions(&skipped, &ran),
             all_checks(),
             false,

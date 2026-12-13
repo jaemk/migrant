@@ -194,7 +194,8 @@ pub fn migration_statuses(config: &Config) -> Result<Vec<MigrationStatus>> {
         .into_iter()
         .map(|m| {
             let tag = m.tag();
-            let applied = config.applied.contains(&tag);
+            // Every applied tag has an entry (`None` for a NULL checksum).
+            let applied = config.recorded_checksums.contains_key(&tag);
             let repeatable = m.is_repeatable();
             // A repeatable migration is due whenever its recorded checksum no
             // longer matches its current one (or it has never run); a versioned
