@@ -60,11 +60,9 @@ changes to a settings file.
 
 Or load from a file: `Config::from_settings_file("Migrant.toml")`.
 
-Relative paths resolve against the settings file's directory when there is one.
-With `Config::with_settings` (no file on disk) there is nothing to resolve
-against: a relative `migration_location` falls back to the current directory,
-and a relative sqlite `database_path` is an error, so give an absolute path (or
-`:memory:`).
+Relative paths (`migration_location`, a sqlite `database_path`) resolve against
+the settings file's directory when there is one, and against the current
+directory with `Config::with_settings` (no file on disk).
 
 ## Inspecting status
 

@@ -298,6 +298,41 @@ fn postgres_end_to_end() {
     assert_repeatable_reruns_in_place(&settings);
     drop_pg_roles_table(&conn_str);
     drop_pg_migration_table(&conn_str);
+    // another schema's migrations table phase, also against the same database
+    assert_pg_other_schema_table_is_ignored(&conn_str, &settings);
+    drop_pg_migration_table(&conn_str);
+}
+
+/// A `__migrant_migrations` table in another schema (one not on the session's
+/// `search_path`) is not this database's migrations table: `setup` creates one
+/// in the current schema and a run applies against it.
+#[cfg(feature = "postgres")]
+fn assert_pg_other_schema_table_is_ignored(conn_str: &str, settings: &Settings) {
+    let mut client = postgres::Client::connect(conn_str, postgres::NoTls).unwrap();
+    client
+        .batch_execute(
+            "drop schema if exists migrant_other cascade;
+             create schema migrant_other;
+             create table migrant_other.__migrant_migrations (tag text unique not null);",
+        )
+        .unwrap();
+
+    let config = Config::with_settings(settings.clone());
+    assert!(
+        config.setup().unwrap(),
+        "setup must create the table in the current schema"
+    );
+    let config = config
+        .use_migrations(&[EmbeddedMigration::with_tag("other-schema")
+            .up("select 1;")
+            .boxed()])
+        .unwrap();
+    let report = Migrator::with_config(&config).apply().unwrap();
+    assert_eq!(report.tags(), ["other-schema"]);
+
+    client
+        .batch_execute("drop schema migrant_other cascade;")
+        .unwrap();
 }
 
 /// With `synchronized(false)` a run must not take the migration advisory lock:

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::errors::*;
-use crate::macros::{bail, err};
+use crate::macros::err;
 use crate::SQLITE_MEMORY_PATH;
 
 use super::settings::{DbSettings, ServerSettings, Settings, SqliteSettings};
@@ -33,14 +33,12 @@ impl SqliteSettingsBuilder {
     ///
     /// The special path `:memory:` selects an in-memory database.
     ///
-    /// When this builder is used directly with `build()` (or passed to
-    /// `Config::with_settings`), the path must be absolute. When it is instead passed to
-    /// `Config::init_in(...).with_sqlite_options(...)`, a relative path is also accepted --
-    /// it is written into the generated settings file and resolved relative to that
-    /// settings file's directory when the config is later loaded.
+    /// This can be an absolute or relative path, resolved like
+    /// [`migration_location`](SqliteSettingsBuilder::migration_location): relative
+    /// to the settings file's directory if a settings file exists, or the current
+    /// directory otherwise.
     ///
-    /// The path is validated (must be valid UTF-8, and absolute when used with
-    /// `build()`) when `build()` is called.
+    /// A non-UTF-8 path surfaces as an error when `build()` is called.
     pub fn database_path<T: AsRef<Path>>(mut self, p: T) -> Self {
         self.database_path = Some(p.as_ref().to_path_buf());
         self
@@ -73,13 +71,6 @@ impl SqliteSettingsBuilder {
             .as_deref()
             .ok_or_else(|| err!(Config, "Missing `database_path` parameter"))?;
         let database_path = path_to_string(database_path)?;
-        if database_path != SQLITE_MEMORY_PATH && !Path::new(&database_path).is_absolute() {
-            bail!(
-                Config,
-                "Explicit settings database path must be absolute: {:?}",
-                database_path
-            )
-        }
         let migration_location = self
             .migration_location
             .as_deref()
@@ -311,16 +302,23 @@ mod tests {
     }
 
     #[test]
-    fn sqlite_relative_database_path_is_rejected_at_build_time() {
-        // The setter itself is infallible; the absolute-path requirement is
-        // enforced when `build()` runs.
-        let builder = SqliteSettingsBuilder::empty().database_path("relative/path/my.db");
-        let err = builder.build().unwrap_err();
-        assert!(err.is_config(), "expected a Config error, got {:?}", err);
-        assert!(
-            err.to_string().contains("must be absolute"),
-            "error should explain the absolute-path requirement: {}",
-            err
+    fn sqlite_relative_database_path_resolves_against_the_current_dir() {
+        // Without a settings file, a relative database path resolves against
+        // the current directory, the same as a relative `migration_location`.
+        let settings = SqliteSettingsBuilder::empty()
+            .database_path("relative/path/my.db")
+            .migration_location("relative/migrations")
+            .build()
+            .unwrap();
+        let config = crate::Config::with_settings(settings);
+        let cwd = std::env::current_dir().unwrap();
+        assert_eq!(
+            config.database_path().unwrap(),
+            cwd.join("relative/path/my.db")
+        );
+        assert_eq!(
+            config.migration_location().unwrap(),
+            cwd.join("relative/migrations")
         );
     }
 

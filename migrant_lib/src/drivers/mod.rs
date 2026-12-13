@@ -63,8 +63,11 @@ pub(crate) mod sql {
     pub static UPDATE_MIGRATION_MYSQL: &str = "update __migrant_migrations set checksum = ?, applied_at = current_timestamp, is_repeatable = true where tag = ?";
 
     pub static SQLITE_MIGRATION_TABLE_EXISTS: &str = "select exists(select 1 from sqlite_master where type = 'table' and name = '__migrant_migrations');";
+    // Resolved through the session's `search_path`, the same way every other
+    // statement names the table, so a table of the same name in another schema
+    // is not mistaken for this one.
     pub static PG_MIGRATION_TABLE_EXISTS: &str =
-        "select exists(select 1 from pg_tables where tablename = '__migrant_migrations');";
+        "select to_regclass('__migrant_migrations') is not null;";
     pub static MYSQL_MIGRATION_TABLE_EXISTS: &str = "select exists(select 1 from information_schema.tables where table_name='__migrant_migrations' and table_schema = database()) as tag;";
 
     // Column listings used to detect a table created by an older version
