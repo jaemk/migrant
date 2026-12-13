@@ -1,0 +1,216 @@
+/*!
+Parse a `database_url` connection URL into settings
+*/
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use percent_encoding::percent_decode_str;
+
+use crate::errors::*;
+use crate::macros::{bail, err};
+use crate::DbKind;
+
+use super::settings::{DbSettings, ServerSettings, SqliteSettings};
+
+/// Parse a connection URL. The scheme selects the backend: `sqlite:`,
+/// `postgres:` (or `postgresql:`), or `mysql:`.
+///
+/// Error messages never include the URL, which may carry a password.
+pub(crate) fn parse(raw: &str) -> Result<DbSettings> {
+    let Some((scheme, _)) = raw.split_once(':') else {
+        bail!(Config, "Invalid `database_url`: missing a scheme")
+    };
+    match scheme {
+        "sqlite" => Ok(DbSettings::Sqlite(sqlite(raw)?)),
+        "postgres" | "postgresql" => Ok(DbSettings::Postgres(server(raw, DbKind::Postgres)?)),
+        "mysql" => Ok(DbSettings::MySql(server(raw, DbKind::MySql)?)),
+        other => bail!(
+            Config,
+            "Unsupported `database_url` scheme `{}`: expected sqlite, postgres, or mysql",
+            other
+        ),
+    }
+}
+
+/// Parse a URL that must be for the given backend
+pub(crate) fn parse_server(raw: &str, kind: DbKind) -> Result<ServerSettings> {
+    match parse(raw)? {
+        DbSettings::Postgres(s) if kind == DbKind::Postgres => Ok(s),
+        DbSettings::MySql(s) if kind == DbKind::MySql => Ok(s),
+        other => bail!(
+            Config,
+            "`database_url` is for {}, not {}",
+            other.db_kind(),
+            kind
+        ),
+    }
+}
+
+fn decode(s: &str) -> Result<String> {
+    percent_decode_str(s)
+        .decode_utf8()
+        .map(|s| s.into_owned())
+        .map_err(|_| err!(Config, "Invalid `database_url`: not UTF-8 once decoded"))
+}
+
+/// `sqlite:path`, `sqlite://path`, `sqlite:///abs/path`, or `sqlite::memory:`
+fn sqlite(raw: &str) -> Result<SqliteSettings> {
+    let rest = &raw["sqlite:".len()..];
+    let rest = rest.strip_prefix("//").unwrap_or(rest);
+    if rest.contains('?') {
+        bail!(Config, "A sqlite `database_url` does not take parameters")
+    }
+    let database_path = decode(rest)?;
+    if database_path.is_empty() {
+        bail!(Config, "The `database_url` is missing a database path")
+    }
+    Ok(SqliteSettings {
+        database_path,
+        migration_location: None,
+    })
+}
+
+/// `<scheme>://user[:password]@host[:port]/database[?params]`
+fn server(raw: &str, kind: DbKind) -> Result<ServerSettings> {
+    let url = url::Url::parse(raw).map_err(|e| err!(Config, "Invalid `database_url`: {}", e))?;
+    let database_user = decode(url.username())?;
+    if database_user.is_empty() {
+        bail!(Config, "The `database_url` is missing a user")
+    }
+    let database_password = url.password().map(decode).transpose()?.unwrap_or_default();
+    let database_name = decode(url.path().trim_start_matches('/'))?;
+    if database_name.is_empty() || database_name.contains('/') {
+        bail!(Config, "The `database_url` is missing a database name")
+    }
+    let database_host = url
+        .host_str()
+        .filter(|h| !h.is_empty())
+        .map(decode)
+        .transpose()?;
+
+    let mut params: BTreeMap<String, String> = url.query_pairs().into_owned().collect();
+    // libpq's root certificate parameter maps onto `ssl_cert_file`.
+    let ssl_cert_file = match kind {
+        DbKind::Postgres => params.remove("sslrootcert").map(PathBuf::from),
+        _ => None,
+    };
+
+    Ok(ServerSettings {
+        database_name,
+        database_user,
+        database_password,
+        database_host,
+        database_port: url.port().map(|p| p.to_string()),
+        database_params: (!params.is_empty()).then_some(params),
+        ssl_cert_file,
+        migration_location: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::SQLITE_MEMORY_PATH;
+
+    fn sqlite_path(raw: &str) -> String {
+        match parse(raw).unwrap() {
+            DbSettings::Sqlite(s) => s.database_path,
+            other => panic!("expected sqlite settings, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn sqlite_forms() {
+        assert_eq!(sqlite_path("sqlite::memory:"), SQLITE_MEMORY_PATH);
+        assert_eq!(sqlite_path("sqlite://:memory:"), SQLITE_MEMORY_PATH);
+        assert_eq!(sqlite_path("sqlite:///abs/app.db"), "/abs/app.db");
+        assert_eq!(sqlite_path("sqlite://rel/app.db"), "rel/app.db");
+        assert_eq!(sqlite_path("sqlite:app.db"), "app.db");
+        assert_eq!(sqlite_path("sqlite:my%20app.db"), "my app.db");
+        assert!(parse("sqlite:").unwrap_err().is_config());
+        assert!(parse("sqlite:app.db?mode=rwc").unwrap_err().is_config());
+    }
+
+    #[test]
+    fn postgres_url_decodes_every_component() {
+        let settings = parse(
+            "postgresql://us%40er:p%3Ass@db.example.com:6543/my%20db\
+             ?sslmode=verify-full&sslrootcert=%2Fcerts%2Fca.pem&application_name=app",
+        )
+        .unwrap();
+        let DbSettings::Postgres(s) = settings else {
+            panic!("expected postgres settings, got {:?}", settings)
+        };
+        assert_eq!(s.database_user, "us@er");
+        assert_eq!(s.database_password, "p:ss");
+        assert_eq!(s.database_host.as_deref(), Some("db.example.com"));
+        assert_eq!(s.database_port.as_deref(), Some("6543"));
+        assert_eq!(s.database_name, "my db");
+        assert_eq!(s.ssl_cert_file, Some(PathBuf::from("/certs/ca.pem")));
+        let params = s.database_params.unwrap();
+        assert_eq!(
+            params.get("sslmode").map(String::as_str),
+            Some("verify-full")
+        );
+        assert_eq!(
+            params.get("application_name").map(String::as_str),
+            Some("app")
+        );
+        assert!(!params.contains_key("sslrootcert"));
+    }
+
+    #[test]
+    fn postgres_url_round_trips_through_the_connect_string() {
+        let DbSettings::Postgres(s) = parse("postgres://me:p%40ss@localhost/app").unwrap() else {
+            panic!("expected postgres settings")
+        };
+        assert_eq!(s.database_password, "p@ss");
+        assert_eq!(s.database_port, None);
+        assert_eq!(
+            s.connect_string("postgres", "5432").unwrap(),
+            "postgres://me:p%40ss@localhost:5432/app"
+        );
+    }
+
+    #[test]
+    fn mysql_url_keeps_every_param() {
+        let DbSettings::MySql(s) = parse("mysql://me@localhost:3307/app?sslrootcert=x").unwrap()
+        else {
+            panic!("expected mysql settings")
+        };
+        assert_eq!(s.database_password, "");
+        assert_eq!(s.database_port.as_deref(), Some("3307"));
+        assert_eq!(s.ssl_cert_file, None);
+        assert_eq!(
+            s.database_params
+                .unwrap()
+                .get("sslrootcert")
+                .map(String::as_str),
+            Some("x")
+        );
+    }
+
+    #[test]
+    fn invalid_urls_are_config_errors_without_the_password() {
+        for raw in [
+            "app.db",
+            "redis://me:secret@localhost/0",
+            "postgres://localhost/app",
+            "postgres://me:secret@localhost",
+            "postgres://me:secret@localhost/",
+            "mysql://me:secret@localhost/a/b",
+        ] {
+            let err = parse(raw).unwrap_err();
+            assert!(err.is_config(), "{raw}: {err:?}");
+            assert!(!err.to_string().contains("secret"), "{raw}: {err}");
+        }
+    }
+
+    #[test]
+    fn parse_server_requires_the_matching_backend() {
+        assert!(parse_server("postgres://me@localhost/app", DbKind::Postgres).is_ok());
+        let err = parse_server("mysql://me@localhost/app", DbKind::Postgres).unwrap_err();
+        assert!(err.is_config());
+        assert!(err.to_string().contains("mysql"), "{err}");
+    }
+}

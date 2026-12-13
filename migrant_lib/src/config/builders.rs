@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 
 use crate::errors::*;
 use crate::macros::err;
-use crate::SQLITE_MEMORY_PATH;
+use crate::{DbKind, SQLITE_MEMORY_PATH};
 
+use super::database_url;
 use super::settings::{DbSettings, ServerSettings, Settings, SqliteSettings};
 
 fn path_to_string(p: &Path) -> Result<String> {
@@ -86,6 +87,7 @@ impl SqliteSettingsBuilder {
 /// Fields shared by the server-database (postgres, mysql) builders
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ServerSettingsBuilder {
+    pub(crate) database_url: Option<String>,
     pub(crate) database_name: Option<String>,
     pub(crate) database_user: Option<String>,
     pub(crate) database_password: Option<String>,
@@ -97,24 +99,40 @@ pub(crate) struct ServerSettingsBuilder {
 }
 
 impl ServerSettingsBuilder {
-    fn build(&self) -> Result<ServerSettings> {
+    fn build(&self, kind: DbKind) -> Result<ServerSettings> {
+        let url = self
+            .database_url
+            .as_deref()
+            .map(|url| database_url::parse_server(url, kind))
+            .transpose()?;
+        // A value set on the builder overrides the URL's.
+        let pick = |set: &Option<String>, from_url: Option<String>| set.clone().or(from_url);
+        let required = |value: Option<String>, name: &str| {
+            value.ok_or_else(|| err!(Config, "Missing `{}` parameter", name))
+        };
+        let (name, user, password, host, port, params, cert) = match url {
+            Some(u) => (
+                Some(u.database_name),
+                Some(u.database_user),
+                Some(u.database_password),
+                u.database_host,
+                u.database_port,
+                u.database_params,
+                u.ssl_cert_file,
+            ),
+            None => Default::default(),
+        };
         Ok(ServerSettings {
-            database_name: self
-                .database_name
-                .clone()
-                .ok_or_else(|| err!(Config, "Missing `database_name` parameter"))?,
-            database_user: self
-                .database_user
-                .clone()
-                .ok_or_else(|| err!(Config, "Missing `database_user` parameter"))?,
-            database_password: self
-                .database_password
-                .clone()
-                .ok_or_else(|| err!(Config, "Missing `database_password` parameter"))?,
-            database_host: self.database_host.clone(),
-            database_port: self.database_port.clone(),
-            database_params: self.database_params.clone(),
-            ssl_cert_file: self.ssl_cert_file.clone(),
+            database_name: required(pick(&self.database_name, name), "database_name")?,
+            database_user: required(pick(&self.database_user, user), "database_user")?,
+            database_password: required(
+                pick(&self.database_password, password),
+                "database_password",
+            )?,
+            database_host: pick(&self.database_host, host),
+            database_port: pick(&self.database_port, port),
+            database_params: self.database_params.clone().or(params),
+            ssl_cert_file: self.ssl_cert_file.clone().or(cert),
             migration_location: self
                 .migration_location
                 .as_deref()
@@ -135,6 +153,18 @@ impl ServerSettingsBuilder {
 
 macro_rules! server_builder_methods {
     () => {
+        /// Set the connection from a URL, as [`Settings::from_url`] parses it.
+        ///
+        /// The required name, user, and password then come from the URL (a
+        /// URL without a password means an empty one). A value set with
+        /// another builder method overrides the URL's, whatever the call
+        /// order. A URL for a different database, or one that does not
+        /// parse, surfaces as `Error::Config` when `build()` is called.
+        pub fn database_url(mut self, url: impl Into<String>) -> Self {
+            self.inner.database_url = Some(url.into());
+            self
+        }
+
         /// **Required** -- Set the database name.
         pub fn database_name(mut self, name: impl Into<String>) -> Self {
             self.inner.database_name = Some(name.into());
@@ -207,7 +237,9 @@ impl PostgresSettingsBuilder {
 
     /// Build a `Settings` object
     pub fn build(&self) -> Result<Settings> {
-        Ok(Settings::new(DbSettings::Postgres(self.inner.build()?)))
+        Ok(Settings::new(DbSettings::Postgres(
+            self.inner.build(DbKind::Postgres)?,
+        )))
     }
 }
 
@@ -227,7 +259,9 @@ impl MySqlSettingsBuilder {
 
     /// Build a `Settings` object
     pub fn build(&self) -> Result<Settings> {
-        Ok(Settings::new(DbSettings::MySql(self.inner.build()?)))
+        Ok(Settings::new(DbSettings::MySql(
+            self.inner.build(DbKind::MySql)?,
+        )))
     }
 }
 
@@ -362,6 +396,42 @@ mod tests {
         use std::ffi::OsStr;
         use std::os::unix::ffi::OsStrExt;
         PathBuf::from(OsStr::from_bytes(&[0x2f, 0x66, 0x6f, 0x80, 0x6f]))
+    }
+
+    #[test]
+    fn database_url_fills_fields_and_setters_override_it() {
+        let settings = PostgresSettingsBuilder::empty()
+            .database_password("override")
+            .database_url("postgres://me:secret@db:6543/app?sslmode=require")
+            .migration_location("/abs/migrations")
+            .build()
+            .unwrap();
+        let DbSettings::Postgres(s) = settings.inner else {
+            panic!("expected postgres settings, got {:?}", settings.inner)
+        };
+        assert_eq!(s.database_name, "app");
+        assert_eq!(s.database_user, "me");
+        assert_eq!(s.database_password, "override");
+        assert_eq!(s.database_host.as_deref(), Some("db"));
+        assert_eq!(s.database_port.as_deref(), Some("6543"));
+        assert_eq!(
+            s.database_params
+                .unwrap()
+                .get("sslmode")
+                .map(String::as_str),
+            Some("require")
+        );
+        assert_eq!(s.migration_location.as_deref(), Some("/abs/migrations"));
+    }
+
+    #[test]
+    fn database_url_for_another_backend_fails_at_build() {
+        let err = MySqlSettingsBuilder::empty()
+            .database_url("postgres://me:secret@db/app")
+            .build()
+            .unwrap_err();
+        assert!(err.is_config(), "{err:?}");
+        assert!(!err.to_string().contains("secret"), "{err}");
     }
 
     #[test]

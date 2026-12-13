@@ -17,6 +17,7 @@ use crate::migratable::{validate_migrations, Migratable};
 use crate::{tags, DbKind, SQLITE_MEMORY_PATH};
 
 mod builders;
+mod database_url;
 mod init;
 mod settings;
 

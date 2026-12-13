@@ -5,6 +5,8 @@
 - `apply --all` runs every remaining migration in the chosen direction, so `apply --down --all`
   reverts every applied migration. It conflicts with `--step`
 - `postgres-rustls` feature: postgres TLS through rustls instead of the platform library
+- `Migrant.toml` accepts `database_url` (e.g. `database_url = "env:DATABASE_URL"`) in place of
+  `database_type` and the connection keys
 
 ### Changed
 - `apply` creates a missing `__migrant_migrations` table, so a fresh database needs no `setup`

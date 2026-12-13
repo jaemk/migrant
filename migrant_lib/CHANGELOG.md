@@ -17,6 +17,10 @@
 - `discover_migrations(dir)` returns the `FileMigration`s under a directory in apply order.
   `FileMigration::tag()` (no `Migratable` import needed), `up_path()`, and `down_path()`
 - `SettingsFileInitializer::database_type()` and `path()`
+- `Settings::from_url` builds settings from a `postgres://`, `mysql://`, or `sqlite:` URL.
+  `PostgresSettingsBuilder::database_url` and `MySqlSettingsBuilder::database_url` fill the
+  connection fields from a URL. A settings file can set `database_url` instead of
+  `database_type` and the connection keys
 - `postgres-native-tls` and `postgres-rustls` features select the postgres TLS backend.
   rustls uses aws-lc-rs (or the process default `CryptoProvider`) and the system roots
 - `Report::entries()` lists every attempted migration as a `ReportEntry` with its

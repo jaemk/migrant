@@ -44,6 +44,25 @@ sslmode = "require"
 MySQL uses the same server keys with `database_type = "mysql"`. `database_port`
 accepts a TOML integer or a string.
 
+### database_url
+
+`database_url` replaces `database_type` and the connection keys. The scheme
+selects the database:
+
+```toml
+database_url = "env:DATABASE_URL"
+migration_location = "migrations"
+```
+
+- `postgres://user:password@host:port/database?sslmode=require` (or
+  `postgresql://`). A `sslrootcert` parameter sets `ssl_cert_file`.
+- `mysql://user:password@host:port/database`
+- `sqlite:db/app.db`, `sqlite:///absolute/app.db`, or `sqlite::memory:`
+
+The user, password, and database name are percent-decoded; other query
+parameters become `database_params`. Only `migration_location`,
+`ssl_cert_file`, and a matching `database_type` may be set alongside it.
+
 ## Environment variables
 
 Any value written as `env:VAR_NAME` is resolved from the environment when the
