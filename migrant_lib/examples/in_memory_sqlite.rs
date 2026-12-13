@@ -41,7 +41,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let config = config.reload()?;
     Migrator::with_config(&config)
-        .all(true)
+        .all()
         .show_output(false)
         .apply()?;
 

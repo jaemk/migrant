@@ -16,6 +16,7 @@
   SQL changed since it was applied). `list` annotates a drifted migration
 
 ### Changed
+- `Migrator::all()` takes no argument (was `all(bool)`; use `step(1)` for `all(false)`)
 - `MigrationStatus::stale()` is renamed `MigrationStatus::pending()`
 - `Error::MigrationNotFound { tag, direction }`, `Error::MigrationOrdering { tag, pending }`,
   `Error::ChecksumMismatch { tag, recorded, current }`, and `Error::Tag { tag, reason }` are

@@ -101,11 +101,13 @@ impl App {
     }
 
     fn apply(&mut self, direction: Direction, all: bool) {
-        let res = Migrator::with_config(&self.config)
-            .direction(direction)
-            .all(all)
-            .show_output(false)
-            .apply();
+        let migrator = Migrator::with_config(&self.config).direction(direction);
+        let migrator = if all {
+            migrator.all()
+        } else {
+            migrator.step(1)
+        };
+        let res = migrator.show_output(false).apply();
         let message = match res {
             Ok(report) if report.is_empty() => match direction {
                 Direction::Up => "No un-applied migrations".to_string(),

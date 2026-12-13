@@ -26,8 +26,13 @@ a single step unless `--step N` is also given; `--fake` marks migrations applied
 without executing their SQL. `--force[=<mode>]` continues past failed migrations: bare
 `--force` (or `--force=accept-failures`) records a failed migration as applied so it is not
 retried; `--force=skip-failures` leaves it unrecorded, skips it for the rest of the run, and
-retries it on the next run. `apply` no longer has an `--all` flag: applying all pending
-migrations is the default behavior.
+retries it on the next run.
+
+## CLIMIG-8
+
+`migrant apply --all` runs every remaining migration in the chosen direction, so
+`apply --down --all` reverts every applied versioned migration. Going up it matches the
+default. `--all` conflicts with `--step` and has no short form.
 
 ## CLIMIG-5
 

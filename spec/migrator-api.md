@@ -66,12 +66,13 @@ value:
 
 ```rust
 Migrator::with_config(&config)
-    .direction(Direction::Up)
-    .all(true)
+    .direction(Direction::Down)
+    .all()
     .apply()?;
 ```
 
-`with_config(&Config)` and `apply(&self)` are unchanged.
+`with_config(&Config)` and `apply(&self)` are unchanged. `all()` takes no argument and runs
+every remaining migration; `step(n)` runs at most `n`. The last of the two set wins.
 
 ## MIGRATOR-7
 

@@ -44,7 +44,7 @@ toggles it, for example when an outer mechanism already serializes migrations:
 ```rust
 Migrator::with_config(&config)
     .synchronized(false) // opt out of the advisory lock
-    .all(true)
+    .all()
     .apply()?;
 ```
 

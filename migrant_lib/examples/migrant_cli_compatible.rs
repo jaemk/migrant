@@ -62,7 +62,7 @@ fn run() -> Result<(), migrant_lib::Error> {
     println!("Applying all migrations...");
     migrant_lib::Migrator::with_config(&config)
         .direction(migrant_lib::Direction::Up)
-        .all(true)
+        .all()
         .apply()?;
     let config = config.reload()?;
     migrant_lib::cli::list(&config)?;
@@ -70,7 +70,7 @@ fn run() -> Result<(), migrant_lib::Error> {
     println!("Unapplying all migrations...");
     migrant_lib::Migrator::with_config(&config)
         .direction(migrant_lib::Direction::Down)
-        .all(true)
+        .all()
         .apply()?;
     let config = config.reload()?;
     migrant_lib::cli::list(&config)?;

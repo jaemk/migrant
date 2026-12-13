@@ -1,6 +1,10 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+- `apply --all` runs every remaining migration in the chosen direction, so `apply --down --all`
+  reverts every applied migration. It conflicts with `--step`
+
 ### Changed
 - `status --format json` rows carry `pending` (the next `apply` runs it) instead of `stale`,
   plus `drifted`, `applied_at` (unix seconds), `checksum`, and `recorded_checksum`. The summary
