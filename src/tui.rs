@@ -37,7 +37,7 @@ struct App {
 impl App {
     fn new(config: &Config) -> super::Result<Self> {
         let config = config.reload()?;
-        let statuses = migrant_lib::migration_statuses(&config)?;
+        let statuses = config.migration_statuses()?;
         let mut list_state = ListState::default();
         if !statuses.is_empty() {
             list_state.select(Some(0));
@@ -131,7 +131,7 @@ impl App {
         match self.config.reload() {
             Ok(config) => {
                 self.config = config;
-                match migrant_lib::migration_statuses(&self.config) {
+                match self.config.migration_statuses() {
                     Ok(statuses) => {
                         self.statuses = statuses;
                         self.message = message.to_string();

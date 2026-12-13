@@ -156,7 +156,7 @@ impl MigrationStatus {
 
     /// Whether the migration is repeatable: it re-runs whenever its up-SQL
     /// checksum changes, instead of applying exactly once. See
-    /// [`Migratable::is_repeatable`](crate::Migratable::is_repeatable).
+    /// [`Migratable::is_repeatable`].
     pub fn repeatable(&self) -> bool {
         self.repeatable
     }
@@ -202,12 +202,51 @@ impl MigrationStatus {
     }
 }
 
-/// Return the status of all migrations being managed: either those explicitly
-/// defined on the config, or file-migrations under `migration_location`.
-///
-/// Applied state is read from the database on each call, so no
-/// `Config::reload` is needed after a `Migrator` run.
-pub fn migration_statuses(config: &Config) -> Result<Vec<MigrationStatus>> {
+impl Config {
+    /// Return the status of all migrations being managed: either those
+    /// explicitly defined on the config, or file-migrations under
+    /// `migration_location`.
+    ///
+    /// Applied state is read from the database on each call, so no
+    /// `Config::reload` is needed after a `Migrator` run.
+    pub fn migration_statuses(&self) -> Result<Vec<MigrationStatus>> {
+        migration_statuses(self)
+    }
+
+    /// Preview the managed migrations that would run on the next `Up` run, in
+    /// the order they would be applied: pending versioned migrations first
+    /// (definition order for explicit migrations, timestamp order for file
+    /// migrations), then the pending repeatable migrations.
+    ///
+    /// This does not apply anything. Applied state is read from the database
+    /// on each call, as with [`migration_statuses`](Config::migration_statuses).
+    pub fn pending_migrations(&self) -> Result<Vec<String>> {
+        pending_migrations(self)
+    }
+
+    /// Create a new migration with the given tag under `migration_location`,
+    /// returning the paths that were created.
+    ///
+    /// Generated tags follow the format `{DT-STAMP}_{TAG}`. Intended for
+    /// "migrant CLI compatibility mode", where migrations (`FileMigration`s)
+    /// are all files with names following the expected timestamp format.
+    pub fn create_migration(&self, tag: &str) -> Result<NewMigration> {
+        create_migration(self, tag)
+    }
+
+    /// Create a new repeatable migration with the given tag, returning the
+    /// paths that were created.
+    ///
+    /// Only an `up.sql` is created, seeded with the `-- migrant:repeatable`
+    /// directive: a repeatable migration re-runs whenever that file's checksum
+    /// changes and is forward-only, so it has no down direction. See
+    /// [`Migratable::is_repeatable`].
+    pub fn create_repeatable_migration(&self, tag: &str) -> Result<NewMigration> {
+        create_repeatable_migration(self, tag)
+    }
+}
+
+fn migration_statuses(config: &Config) -> Result<Vec<MigrationStatus>> {
     let mut config = config.clone();
     config.refresh_applied()?;
     let available: Vec<Box<dyn Migratable>> = match config.migrations {
@@ -258,14 +297,7 @@ pub fn migration_statuses(config: &Config) -> Result<Vec<MigrationStatus>> {
         .collect())
 }
 
-/// Preview the managed migrations that would run on the next `Up` run, in the
-/// order they would be applied: pending versioned migrations first (definition
-/// order for explicit migrations, timestamp order for file migrations), then
-/// the pending repeatable migrations.
-///
-/// This does not apply anything. Applied state is read from the database on
-/// each call, as with [`migration_statuses`].
-pub fn pending_migrations(config: &Config) -> Result<Vec<String>> {
+fn pending_migrations(config: &Config) -> Result<Vec<String>> {
     let statuses = migration_statuses(config)?;
     let (repeatable, versioned): (Vec<_>, Vec<_>) = statuses
         .into_iter()
@@ -278,8 +310,8 @@ pub fn pending_migrations(config: &Config) -> Result<Vec<String>> {
         .collect())
 }
 
-/// The migration directory and files created by [`create_migration`] or
-/// [`create_repeatable_migration`].
+/// The migration directory and files created by
+/// [`Config::create_migration`] or [`Config::create_repeatable_migration`].
 #[derive(Debug, Clone)]
 pub struct NewMigration {
     dir: PathBuf,
@@ -305,15 +337,7 @@ impl NewMigration {
     }
 }
 
-/// Create a new migration with the given tag, returning the paths that were
-/// created.
-///
-/// Generated tags will follow the format `{DT-STAMP}_{TAG}`
-///
-/// Intended only for use when running in "migrant CLI compatibility mode"
-/// where migrations (`FileMigration`s) are all files with names following
-/// the expected timestamp formatted name.
-pub fn create_migration(config: &Config, tag: &str) -> Result<NewMigration> {
+fn create_migration(config: &Config, tag: &str) -> Result<NewMigration> {
     let (mig_dir, up) = create_migration_dir(config, tag)?;
     let down = mig_dir.join("down.sql");
     fs::File::create(&down)?;
@@ -324,14 +348,7 @@ pub fn create_migration(config: &Config, tag: &str) -> Result<NewMigration> {
     })
 }
 
-/// Create a new repeatable migration with the given tag, returning the paths
-/// that were created.
-///
-/// Only an `up.sql` is created, seeded with the `-- migrant:repeatable`
-/// directive: a repeatable migration re-runs whenever that file's checksum
-/// changes and is forward-only, so it must not have a down direction. See
-/// [`Migratable::is_repeatable`](crate::Migratable::is_repeatable).
-pub fn create_repeatable_migration(config: &Config, tag: &str) -> Result<NewMigration> {
+fn create_repeatable_migration(config: &Config, tag: &str) -> Result<NewMigration> {
     let (mig_dir, up) = create_migration_dir(config, tag)?;
     fs::write(
         &up,

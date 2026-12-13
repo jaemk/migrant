@@ -109,7 +109,7 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             // load applied migrations from the database
             let config = config.reload()?;
 
-            let statuses = migrant_lib::migration_statuses(&config)?;
+            let statuses = config.migration_statuses()?;
             let report = status::StatusReport::from_statuses(&statuses);
             match matches.get_one::<String>("format").map(String::as_str) {
                 Some("json") => println!("{}", report.render_json()?),
@@ -122,9 +122,9 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
 
             let tag = matches.get_one::<String>("tag").expect("required arg");
             let new_migration = if matches.get_flag("repeatable") {
-                migrant_lib::create_repeatable_migration(&config, tag)?
+                config.create_repeatable_migration(tag)?
             } else {
-                migrant_lib::create_migration(&config, tag)?
+                config.create_migration(tag)?
             };
             println!("Created: {}", new_migration.up_path().display());
             if let Some(down) = new_migration.down_path() {
@@ -261,7 +261,8 @@ fn warn_redo_skips_repeatable(config: &migrant_lib::Config, rerun_repeatable: bo
     if rerun_repeatable {
         return Ok(());
     }
-    let applied_repeatable = migrant_lib::migration_statuses(config)?
+    let applied_repeatable = config
+        .migration_statuses()?
         .into_iter()
         .filter(|s| s.repeatable() && s.applied())
         .map(|s| s.tag().to_string())

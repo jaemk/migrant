@@ -48,9 +48,12 @@ running `setup` belong to the `migrant init` command.
 
 ## LIBRAR-7
 
-`migrant_lib::create_migration(...)` (renamed from `migrant_lib::new`) generates a new up/down
-migration file pair and returns a `NewMigration`, with `dir()`, `up_path()`, and `down_path()`
-accessors, instead of `()`.
+`Config::create_migration(tag)` and `Config::create_repeatable_migration(tag)` (replacing the
+0.x free function `migrant_lib::new`) generate a new migration file pair (or a single up file for
+a repeatable migration) and return a `NewMigration`, with `dir()`, `up_path()`, and `down_path()`
+accessors, instead of `()`. Status queries are also `Config` methods:
+`Config::migration_statuses()` and `Config::pending_migrations()`. None of these are free
+functions.
 
 ## LIBRAR-8
 

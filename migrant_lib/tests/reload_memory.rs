@@ -37,7 +37,8 @@ fn configure(path: &std::path::Path) -> Config {
 }
 
 fn applied_tags(config: &Config) -> Vec<String> {
-    migrant_lib::migration_statuses(config)
+    config
+        .migration_statuses()
         .unwrap()
         .into_iter()
         .filter(|m| m.applied())
