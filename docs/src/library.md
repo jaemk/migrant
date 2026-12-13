@@ -169,7 +169,8 @@ if let Some(e) = err
 `Error`, `Config`, `Migrator`, and `Report` are `Send + Sync`, so a `Config` can
 be moved to or shared with another thread.
 
-`synchronized` controls the advisory lock; see
+`synchronized` controls the advisory lock, and `lock_timeout(duration)` fails a
+run with `Error::LockTimeout` instead of waiting longer for it; see
 [Concurrency and locking](concurrency.md). Transaction wrapping is per migration;
 see [Migration types](migration-types.md) and [Transactions](transactions.md).
 

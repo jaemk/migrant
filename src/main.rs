@@ -186,7 +186,7 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
 
             // Up defaults to applying every pending migration; down defaults to
             // reverting only the latest applied one. `--step N` bounds either.
-            let mut migrator = Migrator::with_config(&config)
+            let mut migrator = lock_timeout(Migrator::with_config(&config), matches)
                 .direction(direction)
                 .force(force)
                 .fake(fake)
@@ -228,6 +228,7 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             warn_redo_skips_repeatable(&config, rerun_repeatable)?;
             // Without `--all`, redo reverts and re-applies one migration.
             let steps = |migrator: Migrator| {
+                let migrator = lock_timeout(migrator, matches);
                 if all {
                     migrator.all()
                 } else {
@@ -322,6 +323,14 @@ fn warn_redo_skips_repeatable(config: &migrant_lib::Config, rerun_repeatable: bo
 
 /// Map the optional-valued `--force[=<mode>]` flag to a `ForceMode`.
 /// Bare `--force` carries the default-missing-value `accept-failures`.
+/// Apply `--lock-timeout SECS` when given
+fn lock_timeout(migrator: Migrator, matches: &clap::ArgMatches) -> Migrator {
+    match matches.get_one::<u64>("lock-timeout") {
+        Some(&secs) => migrator.lock_timeout(std::time::Duration::from_secs(secs)),
+        None => migrator,
+    }
+}
+
 fn force_mode(matches: &clap::ArgMatches) -> Result<ForceMode> {
     Ok(match matches.get_one::<String>("force") {
         None => ForceMode::Off,

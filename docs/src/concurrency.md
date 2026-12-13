@@ -51,4 +51,16 @@ Migrator::with_config(&config)
 The `migrant` CLI exposes the same toggle as `--no-sync` on `apply` and `redo`,
 for callers that serialize migrations externally; see [The CLI](cli.md).
 
+A run waits as long as another run holds the lock. `lock_timeout` bounds the
+wait; once it passes the run fails with `Error::LockTimeout` before applying
+anything:
+
+```rust
+Migrator::with_config(&config)
+    .lock_timeout(std::time::Duration::from_secs(30))
+    .apply()?;
+```
+
+The CLI equivalent is `--lock-timeout SECS`.
+
 See [Using migrant_lib](library.md) for the rest of the `Migrator` API.

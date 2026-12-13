@@ -291,6 +291,9 @@ fn postgres_end_to_end() {
     // synchronized(false) phase, also against the same database
     assert_unsynchronized_run_skips_lock(&conn_str, &settings);
     drop_pg_migration_table(&conn_str);
+    // lock-timeout phase, also against the same database
+    assert_pg_lock_timeout(&conn_str, &settings);
+    drop_pg_migration_table(&conn_str);
     // checksum-drift phase, also against the same database
     assert_checksum_drift_detected(&settings);
     drop_pg_migration_table(&conn_str);
@@ -479,6 +482,80 @@ fn assert_unsynchronized_run_skips_lock(conn_str: &str, settings: &Settings) {
     client
         .execute("select pg_advisory_unlock_all()", &[])
         .unwrap();
+}
+
+fn lock_probe_config(settings: &Settings) -> Config {
+    Config::with_settings(settings.clone())
+        .use_migrations(&[EmbeddedMigration::with_tag("lock-probe")
+            .up("select 1;")
+            .down("select 1;")
+            .boxed()])
+        .unwrap()
+}
+
+/// With the advisory lock held elsewhere, a run with a `lock_timeout` fails
+/// with `LockTimeout` once it passes, having applied nothing. Backend-agnostic:
+/// the caller holds the lock around this call.
+fn assert_held_lock_times_out(settings: &Settings) {
+    let config = lock_probe_config(settings);
+    let timeout = std::time::Duration::from_millis(300);
+    let started = std::time::Instant::now();
+    let err = Migrator::with_config(&config)
+        .lock_timeout(timeout)
+        .apply()
+        .unwrap_err();
+    let waited = started.elapsed();
+    assert!(err.is_lock_timeout(), "{err:?}");
+    assert!(waited >= timeout, "gave up after {waited:?}");
+    assert!(
+        waited < std::time::Duration::from_secs(10),
+        "waited {waited:?}"
+    );
+    assert!(config
+        .migration_statuses()
+        .unwrap()
+        .iter()
+        .all(|m| !m.applied()));
+}
+
+/// Once the lock is free, a run with a `lock_timeout` takes it and applies.
+fn assert_free_lock_applies_within_timeout(settings: &Settings) {
+    let config = lock_probe_config(settings);
+    let report = Migrator::with_config(&config)
+        .lock_timeout(std::time::Duration::from_secs(5))
+        .apply()
+        .unwrap();
+    assert_eq!(report.tags(), ["lock-probe"]);
+}
+
+#[cfg(feature = "postgres")]
+fn assert_pg_lock_timeout(conn_str: &str, settings: &Settings) {
+    // Must match `ADVISORY_LOCK_KEY` in `src/drivers/pg.rs`.
+    const ADVISORY_LOCK_KEY: i64 = 30_796_665_483_397_364;
+    let mut client = postgres::Client::connect(conn_str, postgres::NoTls).unwrap();
+    let got: bool = client
+        .query_one("select pg_try_advisory_lock($1)", &[&ADVISORY_LOCK_KEY])
+        .unwrap()
+        .get(0);
+    assert!(got, "test precondition: advisory lock must be acquirable");
+    assert_held_lock_times_out(settings);
+    client
+        .execute("select pg_advisory_unlock_all()", &[])
+        .unwrap();
+    assert_free_lock_applies_within_timeout(settings);
+}
+
+#[cfg(feature = "mysql")]
+fn assert_mysql_lock_timeout(conn_str: &str, settings: &Settings) {
+    use mysql::prelude::Queryable;
+    let mut client = mysql::Conn::new(mysql::Opts::from_url(conn_str).unwrap()).unwrap();
+    let got: Option<i64> = client
+        .query_first("select get_lock('__migrant_migrations', 0)")
+        .unwrap();
+    assert_eq!(got, Some(1), "test precondition: lock must be acquirable");
+    assert_held_lock_times_out(settings);
+    client.query_drop("select release_all_locks()").unwrap();
+    assert_free_lock_applies_within_timeout(settings);
 }
 
 /// After applying two embedded migrations, the `__migrant_migrations` table on
@@ -697,6 +774,9 @@ fn mysql_end_to_end() {
     drop_mysql_migration_table(&conn_str);
     // schema (checksum/applied_at) + recorded-order phase, same database
     assert_mysql_schema_records_checksum_and_order(&conn_str, &settings);
+    drop_mysql_migration_table(&conn_str);
+    // lock-timeout phase, also against the same database
+    assert_mysql_lock_timeout(&conn_str, &settings);
     drop_mysql_migration_table(&conn_str);
     // checksum-drift phase, also against the same database
     assert_checksum_drift_detected(&settings);

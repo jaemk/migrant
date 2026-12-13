@@ -8,6 +8,7 @@ for the life of the config (and all of its clones).
 */
 use std::borrow::Cow;
 use std::fmt;
+use std::time::{Duration, Instant};
 
 use crate::config::Config;
 use crate::errors::*;
@@ -352,10 +353,27 @@ impl DbConnection {
 
     /// Acquire the session-level advisory lock that serializes migration runs.
     ///
-    /// Blocks until the lock is available. Sqlite has no advisory lock (and no
-    /// cross-process migration concurrency to guard against), so it is a no-op.
-    pub(crate) fn acquire_lock(&mut self) -> Result<()> {
-        dispatch!(self, c => c.acquire_lock())
+    /// Blocks until the lock is available, or with a `timeout` polls for it and
+    /// returns [`Error::LockTimeout`] once `timeout` passes. Sqlite has no
+    /// advisory lock (and no cross-process migration concurrency to guard
+    /// against), so it is a no-op.
+    pub(crate) fn acquire_lock(&mut self, timeout: Option<Duration>) -> Result<()> {
+        let Some(timeout) = timeout else {
+            return dispatch!(self, c => c.acquire_lock());
+        };
+        let deadline = Instant::now() + timeout;
+        let mut interval = Duration::from_millis(50);
+        loop {
+            if dispatch!(self, c => c.try_lock())? {
+                return Ok(());
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return Err(Error::LockTimeout { timeout });
+            }
+            std::thread::sleep(interval.min(deadline - now));
+            interval = (interval * 2).min(Duration::from_secs(1));
+        }
     }
 
     /// Release the session-level advisory lock. No-op for sqlite.

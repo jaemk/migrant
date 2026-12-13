@@ -1675,6 +1675,41 @@ fn apply_dry_run_prints_the_plan_without_applying() {
         .stdout(predicates::str::is_match(r"Would revert: \d{14}_planned").expect("valid regex"));
 }
 
+// CLIMIG: `apply --lock-timeout SECS` takes whole seconds and conflicts with
+// `--no-sync`.
+#[test]
+fn apply_lock_timeout_parses_and_conflicts_with_no_sync() {
+    let dir = sqlite_project();
+    new_migration(
+        dir.path(),
+        "locked",
+        "create table locked (x integer);",
+        "drop table locked;",
+    );
+    migrant()
+        .current_dir(dir.path())
+        .args(["apply", "--lock-timeout", "abc"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("--lock-timeout"));
+    migrant()
+        .current_dir(dir.path())
+        .args(["apply", "--lock-timeout", "5", "--no-sync"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("cannot be used with"));
+    migrant()
+        .current_dir(dir.path())
+        .args(["apply", "--lock-timeout", "5"])
+        .assert()
+        .success();
+    migrant()
+        .current_dir(dir.path())
+        .args(["redo", "--lock-timeout", "5"])
+        .assert()
+        .success();
+}
+
 // CLIMIG: `status --check` exits 2 while a migration is pending, 0 once
 // everything is applied.
 #[test]

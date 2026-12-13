@@ -1818,6 +1818,16 @@ fn setup_upgrades_a_legacy_custom_migrations_table() {
 }
 
 #[test]
+fn lock_timeout_has_no_effect_on_sqlite() {
+    let config = abc_with_table("schema_history");
+    let report = Migrator::with_config(&config)
+        .lock_timeout(std::time::Duration::ZERO)
+        .apply()
+        .unwrap();
+    assert_eq!(report.tags(), ["a", "b", "c"]);
+}
+
+#[test]
 fn an_invalid_migrations_table_is_a_config_error() {
     let err = Settings::configure_sqlite()
         .memory()

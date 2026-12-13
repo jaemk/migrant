@@ -171,6 +171,15 @@ impl PgConn {
         Ok(())
     }
 
+    /// Take the advisory lock if it is free, returning whether it was taken
+    pub(crate) fn try_lock(&mut self) -> Result<bool> {
+        self.client
+            .query_one("select pg_try_advisory_lock($1)", &[&ADVISORY_LOCK_KEY])
+            .driver()?
+            .try_get(0)
+            .driver()
+    }
+
     pub(crate) fn release_lock(&mut self) -> Result<()> {
         self.client
             .execute("select pg_advisory_unlock($1)", &[&ADVISORY_LOCK_KEY])

@@ -53,7 +53,19 @@ subcommands that disables the cross-process advisory lock by calling
 serialized by an external mechanism. On `redo` it applies to both the `down`
 and `up` runs.
 
-Coverage: `migrant_lib/src/drivers/pg.rs`, `mysql.rs` (`advisory_lock`, gated on
+## LOCK-8
+
+`Migrator::lock_timeout(Duration)` bounds the wait for the advisory lock. The run polls for
+it (Postgres `pg_try_advisory_lock`, MySQL `GET_LOCK` with a zero timeout) and, once the
+timeout passes without taking it, fails with `Error::LockTimeout { timeout }` before reading
+applied state or applying anything. Without it the run waits as LOCK-2 describes. It has no
+effect on sqlite or with `synchronized(false)`. The CLI's `--lock-timeout SECS` on `apply`
+and `redo` sets it and conflicts with `--no-sync`.
+
+Coverage: LOCK-8: the lock-timeout phases of `migrant_lib/tests/server_dbs.rs` (a lock held
+by another session times out, a free one is taken), `lock_timeout_has_no_effect_on_sqlite`
+in `tests/sqlite.rs`, and `apply_lock_timeout_parses_and_conflicts_with_no_sync` in
+`tests/migrant.rs`. Others: `migrant_lib/src/drivers/pg.rs`, `mysql.rs` (`advisory_lock`, gated on
 the test connection strings and run via `test.sh`); both drivers' `advisory_lock`
 tests cover exclusivity and lock survival across an in-transaction error;
 end-to-end apply/unapply, the `force`-past-failure phase, and the

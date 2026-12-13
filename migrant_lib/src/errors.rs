@@ -84,6 +84,15 @@ pub enum Error {
         current: String,
     },
 
+    /// Another migration run held the advisory lock for longer than
+    /// [`lock_timeout`](crate::Migrator::lock_timeout)
+    #[error("LockTimeout: the migration lock was not acquired within {timeout:?}")]
+    #[non_exhaustive]
+    LockTimeout {
+        /// The timeout that passed
+        timeout: std::time::Duration,
+    },
+
     /// Failure while running an external command (editor, database shell)
     #[error("ShellCommandError: {0}")]
     ShellCommand(String),
@@ -205,6 +214,11 @@ impl Error {
         matches!(self, Error::ChecksumMismatch { .. })
     }
 
+    /// `true` for [`Error::LockTimeout`]
+    pub fn is_lock_timeout(&self) -> bool {
+        matches!(self, Error::LockTimeout { .. })
+    }
+
     /// `true` for [`Error::ShellCommand`]
     pub fn is_shell_command(&self) -> bool {
         matches!(self, Error::ShellCommand(_))
@@ -302,6 +316,14 @@ mod tests {
         assert!(failed.is_migration_failed());
         assert!(!failed.is_migration());
         assert_eq!(failed.to_string(), "MigrationFailed: `t` (Down): boom");
+        let timeout = Error::LockTimeout {
+            timeout: std::time::Duration::from_secs(5),
+        };
+        assert!(timeout.is_lock_timeout());
+        assert_eq!(
+            timeout.to_string(),
+            "LockTimeout: the migration lock was not acquired within 5s"
+        );
     }
 
     #[test]

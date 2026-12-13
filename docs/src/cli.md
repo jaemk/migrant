@@ -59,7 +59,7 @@ its own directory.
   is annotated `(changed since applied)`. `--check` exits with status 2 when
   anything is pending or changed since applied, for CI and deploy gates.
 
-`migrant apply [--down] [--step <N> | --all] [--to <TAG>] [--dry-run] [--force[=<mode>]] [--fake] [--no-sync] [--rerun-repeatable] [--allow-unknown-tags] [--allow-out-of-order] [--allow-checksum-mismatch]`
+`migrant apply [--down] [--step <N> | --all] [--to <TAG>] [--dry-run] [--force[=<mode>]] [--fake] [--no-sync | --lock-timeout <SECS>] [--rerun-repeatable] [--allow-unknown-tags] [--allow-out-of-order] [--allow-checksum-mismatch]`
 : Apply every pending migration. `--down` reverts instead of applying, and
   defaults to a single migration. `--step N` limits either direction to N, and
   `--all` runs every remaining one (`--down --all` reverts everything).
@@ -74,16 +74,19 @@ its own directory.
   and retries it on the next run. `--fake` records the migration as (un)applied
   without running its SQL. `--no-sync` disables the cross-process advisory lock
   that is otherwise on by default for PostgreSQL/MySQL; use it when migrations
-  are already serialized by an external mechanism. `--rerun-repeatable` re-runs
+  are already serialized by an external mechanism. `--lock-timeout SECS` fails
+  the run, applying nothing, when another run holds that lock for longer than
+  SECS seconds; without it the run waits. `--rerun-repeatable` re-runs
   every repeatable migration even if its SQL is unchanged. The three `--allow-*` flags
   each bypass one otherwise-fatal consistency check: an applied tag missing from
   the migration set, a migration applied out of order, and an already-applied
   migration whose SQL has changed since it was recorded.
 
-`migrant redo [--all] [--force[=<mode>]] [--no-sync] [--rerun-repeatable] [--allow-unknown-tags] [--allow-out-of-order] [--allow-checksum-mismatch]`
+`migrant redo [--all] [--force[=<mode>]] [--no-sync | --lock-timeout <SECS>] [--rerun-repeatable] [--allow-unknown-tags] [--allow-out-of-order] [--allow-checksum-mismatch]`
 : Shortcut for the latest `down` then `up`. Useful while iterating on a migration
   you are still writing. `--all` redoes every applied migration. `--no-sync`
-  disables the advisory lock for both the down and up runs. Repeatable
+  disables the advisory lock for both the down and up runs, and `--lock-timeout`
+  bounds the wait for it in each. Repeatable
   migrations are forward-only, so the down phase skips them and targets the most
   recent versioned migration instead; the up phase then re-runs a repeatable
   migration only if its SQL changed, or unconditionally with
