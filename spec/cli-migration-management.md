@@ -34,6 +34,13 @@ retries it on the next run.
 `apply --down --all` reverts every applied versioned migration. Going up it matches the
 default. `--all` conflicts with `--step` and has no short form.
 
+## CLIMIG-9
+
+`migrant apply --to TAG` runs `Migrator::target` (MIGRATOR-11). TAG is a full tag, or the name
+after the timestamp when exactly one migration has it; a name shared by several migrations is
+an error listing them. `--to` conflicts with `--all` and combines with `--step` and `--down`.
+Coverage: `tests/migrant.rs` `apply_to_stops_at_the_named_migration`.
+
 ## CLIMIG-5
 
 `migrant redo` unapplies then reapplies the latest migration (`--down` then up); `--all`

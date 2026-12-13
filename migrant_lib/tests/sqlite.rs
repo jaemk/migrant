@@ -1785,6 +1785,76 @@ fn default_run_applies_every_pending_up_and_reverts_one_down() {
 }
 
 #[test]
+fn target_stops_an_up_run_after_the_tag_and_a_down_run_at_it() {
+    let config = abc_config();
+
+    let report = Migrator::with_config(&config).target("b").apply().unwrap();
+    assert_eq!(report.tags(), ["a", "b"]);
+    let report = Migrator::with_config(&config).target("b").apply().unwrap();
+    assert!(report.is_empty(), "the target is already applied");
+
+    Migrator::with_config(&config).apply().unwrap();
+    let report = Migrator::with_config(&config)
+        .direction(Direction::Down)
+        .target("a")
+        .apply()
+        .unwrap();
+    assert_eq!(
+        report.tags(),
+        ["c", "b"],
+        "reverts everything after the target"
+    );
+    assert_eq!(config.pending_migrations().unwrap(), ["b", "c"]);
+
+    Migrator::with_config(&config).apply().unwrap();
+    let report = Migrator::with_config(&config)
+        .direction(Direction::Down)
+        .target("a")
+        .step(1)
+        .apply()
+        .unwrap();
+    assert_eq!(report.tags(), ["c"], "`step` still bounds the run");
+}
+
+#[test]
+fn target_must_be_an_available_versioned_migration() {
+    let config = abc_config();
+    let err = Migrator::with_config(&config)
+        .target("missing")
+        .apply()
+        .unwrap_err();
+    assert!(err.is_tag(), "{err:?}");
+    assert_eq!(err.tag(), Some("missing"));
+
+    let err = Migrator::with_config(&config)
+        .direction(Direction::Down)
+        .target("a")
+        .apply()
+        .unwrap_err();
+    assert!(err.is_tag(), "a down target must be applied: {err:?}");
+
+    let settings = Settings::configure_sqlite().memory().build().unwrap();
+    let config = repeatable_config(&settings, "select 1;");
+    let err = Migrator::with_config(&config)
+        .target("seed-roles")
+        .apply()
+        .unwrap_err();
+    assert!(err.is_tag(), "a repeatable target: {err:?}");
+}
+
+#[test]
+fn target_skips_repeatable_migrations() {
+    let settings = Settings::configure_sqlite().memory().build().unwrap();
+    let config = repeatable_config(&settings, "insert into roles (name) values ('admin');");
+    let report = Migrator::with_config(&config)
+        .target("create-roles")
+        .apply()
+        .unwrap();
+    assert_eq!(report.tags(), ["create-roles"]);
+    assert_eq!(config.pending_migrations().unwrap(), ["seed-roles"]);
+}
+
+#[test]
 fn step_bounds_a_run_in_either_direction() {
     let config = abc_config();
 

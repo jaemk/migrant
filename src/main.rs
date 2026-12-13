@@ -167,6 +167,9 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             if matches.get_flag("all") {
                 migrator = migrator.all();
             }
+            if let Some(to) = matches.get_one::<String>("to") {
+                migrator = migrator.target(commands::resolve_tag(&config, to)?);
+            }
             migrator.apply()?;
 
             let config = config.reload()?;

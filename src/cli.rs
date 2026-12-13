@@ -199,6 +199,17 @@ pub fn build_cli() -> Command {
                              going up); with `--down`, revert every applied migration",
                         ),
                 )
+                .arg(
+                    Arg::new("to")
+                        .long("to")
+                        .value_name("TAG")
+                        .conflicts_with("all")
+                        .help(
+                            "Stop at migration TAG (a full tag, or its name without the \
+                             timestamp). Going up, apply through TAG and skip repeatable \
+                             migrations; with `--down`, revert everything applied after TAG",
+                        ),
+                )
                 .arg(force_arg())
                 .arg(
                     Arg::new("fake")
