@@ -5,6 +5,8 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::time::{Duration, Instant};
 
+use log::{info, warn};
+
 use crate::config::Config;
 use crate::connection::ConnConfig;
 use crate::errors::*;
@@ -398,6 +400,41 @@ pub struct Migrator {
     allow_out_of_order: bool,
     allow_checksum_mismatch: bool,
     rerun_repeatable: bool,
+    observer: Option<Observer>,
+}
+
+/// A step of a migration run, passed to [`Migrator::on_progress`]
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub enum Progress<'a> {
+    /// A migration is about to run
+    #[non_exhaustive]
+    Started {
+        /// The migration's tag
+        tag: &'a str,
+        /// The run's direction
+        direction: Direction,
+        /// [`Migratable::description`] for the direction
+        description: &'a str,
+        /// `true` when re-running a repeatable migration that already has a
+        /// row
+        rerun: bool,
+    },
+    /// A migration finished. The same entry is in the run's
+    /// [`Report::entries`]. Not sent for a failure that aborts the run, which
+    /// `apply` returns as an error instead.
+    Finished(&'a ReportEntry),
+}
+
+type ObserverFn = dyn Fn(&Progress<'_>) + Send + Sync;
+
+#[derive(Clone)]
+struct Observer(std::sync::Arc<ObserverFn>);
+
+impl fmt::Debug for Observer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Observer")
+    }
 }
 
 impl Migrator {
@@ -415,7 +452,38 @@ impl Migrator {
             allow_out_of_order: false,
             allow_checksum_mismatch: false,
             rerun_repeatable: false,
+            observer: None,
         }
+    }
+
+    /// Call `f` as each migration starts and finishes, for progress output.
+    ///
+    /// Independent of [`show_output`](Self::show_output). Every run also logs
+    /// each migration through the `log` crate (`info` when it runs, `warn`
+    /// when a `force` mode continues past a failure).
+    ///
+    /// ```rust,no_run
+    /// # fn run(config: &migrant_lib::Config) -> migrant_lib::Result<()> {
+    /// use migrant_lib::{Migrator, Progress};
+    ///
+    /// Migrator::with_config(config)
+    ///     .on_progress(|progress| match progress {
+    ///         Progress::Started { tag, .. } => eprintln!("running {tag}"),
+    ///         Progress::Finished(entry) => {
+    ///             eprintln!("{} {:?} in {:?}", entry.tag(), entry.outcome(), entry.duration())
+    ///         }
+    ///         _ => {}
+    ///     })
+    ///     .apply()?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn on_progress<F>(mut self, f: F) -> Self
+    where
+        F: Fn(&Progress<'_>) + Send + Sync + 'static,
+    {
+        self.observer = Some(Observer(std::sync::Arc::new(f)));
+        self
     }
 
     /// Set `direction`. Default is `Up`.
@@ -932,27 +1000,29 @@ impl Migrator {
         let checksum = available.checksums[index].clone();
         // A repeatable migration that already has a bookkeeping row is being
         // re-run rather than applied for the first time.
-        let verb = if repeatable && config.recorded_checksums.contains_key(&tag) {
-            "Re-applying"
-        } else {
-            "Applying"
-        };
-        self.print(&format!(
-            "{}[{}]: {}",
-            verb,
-            self.direction,
-            next.description(self.direction)
-        ));
+        let rerun = repeatable && config.recorded_checksums.contains_key(&tag);
+        let verb = if rerun { "Re-applying" } else { "Applying" };
+        let description = next.description(self.direction);
+        info!("{}[{}]: {}", verb, self.direction, description);
+        self.emit(&Progress::Started {
+            tag: &tag,
+            direction: self.direction,
+            description: &description,
+            rerun,
+        });
+        self.print(&format!("{}[{}]: {}", verb, self.direction, description));
 
         let started = Instant::now();
         let entry = |tag: String, outcome, error| {
-            Step::Ran(ReportEntry {
+            let entry = ReportEntry {
                 tag,
                 outcome,
                 repeatable,
                 duration: started.elapsed(),
                 error,
-            })
+            };
+            self.finished(&entry);
+            Step::Ran(entry)
         };
         let record = Record {
             tag: &tag,
@@ -1074,6 +1144,27 @@ impl Migrator {
             }
         }
         Ok(())
+    }
+
+    fn emit(&self, progress: &Progress<'_>) {
+        if let Some(Observer(f)) = &self.observer {
+            f(progress);
+        }
+    }
+
+    /// Log a finished migration and pass it to the observer
+    fn finished(&self, entry: &ReportEntry) {
+        match (entry.outcome, entry.error.as_deref()) {
+            (outcome, Some(error)) if outcome.is_failure() => warn!(
+                "{} [{}] failed and continued as {:?} after {:?}: {}",
+                entry.tag, self.direction, outcome, entry.duration, error
+            ),
+            (outcome, _) => info!(
+                "{} [{}] {:?} in {:?}",
+                entry.tag, self.direction, outcome, entry.duration
+            ),
+        }
+        self.emit(&Progress::Finished(entry));
     }
 
     fn print(&self, s: &str) {

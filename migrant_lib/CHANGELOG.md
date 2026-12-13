@@ -22,6 +22,9 @@
 - `Report::entries()` lists every attempted migration as a `ReportEntry` with its
   `MigrationOutcome` (`Applied`, `Faked`, `FailedRecorded`, `FailedSkipped`), duration, and
   the failure a `force` mode continued past. `Report::skipped_tags()` and `Report::duration()`
+- `Migrator::on_progress` calls back with `Progress::Started` and `Progress::Finished` for each
+  migration. Every run logs each migration through `log` (`info`, and `warn` for a failure a
+  `force` mode continued past)
 - `tokio` feature: `Migrator::apply_async` and `Config::setup_async` run on tokio's blocking
   thread pool. The blocking methods document that the postgres driver panics on a runtime thread
 

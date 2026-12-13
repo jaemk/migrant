@@ -193,7 +193,9 @@ pub use crate::connection::ConnConfig;
 pub use crate::errors::{Error, Result};
 pub use crate::migratable::{BoxError, Migratable};
 pub use crate::migration::{noop, EmbeddedMigration, FileMigration, FnMigration, MigrationFn};
-pub use crate::migrator::{Direction, ForceMode, MigrationOutcome, Migrator, Report, ReportEntry};
+pub use crate::migrator::{
+    Direction, ForceMode, MigrationOutcome, Migrator, Progress, Report, ReportEntry,
+};
 pub use crate::ops::{
     create_migration, create_repeatable_migration, discover_migrations, migration_statuses,
     pending_migrations, search_for_settings_file, MigrationStatus, NewMigration,
