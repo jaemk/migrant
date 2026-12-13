@@ -3,10 +3,10 @@ The `Migratable` trait
 */
 use std::fmt;
 
+use crate::connection::ConnConfig;
 use crate::errors::*;
 use crate::macros::bail;
 use crate::migrator::Direction;
-use crate::Config;
 
 mod private {
     /// Sealing marker: only types in this crate that satisfy the blanket impl
@@ -39,21 +39,50 @@ pub type BoxError = Box<dyn std::error::Error + Send + Sync + 'static>;
 
 /// A type that can be used to define database migrations.
 ///
-/// Migrations are `Send + Sync`, so a [`Config`] holding them can move to or be
-/// shared with other threads.
+/// Migrations are `Send + Sync`, so a [`Config`](crate::Config) holding them can
+/// move to or be shared with other threads.
+///
+/// ```rust,no_run
+/// use migrant_lib::{BoxError, ConnConfig, Migratable};
+///
+/// /// A migration whose SQL is rendered from a template at run time
+/// #[derive(Clone)]
+/// struct Grant {
+///     tag: String,
+///     role: String,
+/// }
+///
+/// impl Migratable for Grant {
+///     fn apply_up(&self, conn: ConnConfig) -> Result<(), BoxError> {
+///         conn.execute(&format!("grant select on users to {};", self.role))?;
+///         Ok(())
+///     }
+///     fn tag(&self) -> &str {
+///         &self.tag
+///     }
+/// }
+/// ```
 pub trait Migratable: MigratableClone + Send + Sync {
-    /// Define functionality that runs for `up` migrations
-    fn apply_up(&self, _: &Config) -> std::result::Result<(), BoxError> {
+    /// Define functionality that runs for `up` migrations.
+    ///
+    /// `conn` runs on the migrator's connection, inside the migration's
+    /// transaction when [`use_transaction`](Migratable::use_transaction) is `true`.
+    fn apply_up(&self, conn: ConnConfig<'_>) -> std::result::Result<(), BoxError> {
+        let _ = conn;
         Ok(())
     }
 
-    /// Define functionality that runs for `down` migrations
-    fn apply_down(&self, _: &Config) -> std::result::Result<(), BoxError> {
+    /// Define functionality that runs for `down` migrations.
+    ///
+    /// `conn` runs on the migrator's connection, inside the migration's
+    /// transaction when [`use_transaction`](Migratable::use_transaction) is `true`.
+    fn apply_down(&self, conn: ConnConfig<'_>) -> std::result::Result<(), BoxError> {
+        let _ = conn;
         Ok(())
     }
 
     /// A unique identifying tag
-    fn tag(&self) -> String;
+    fn tag(&self) -> &str;
 
     /// The lowercase hex sha256 of this migration's raw up-direction SQL bytes,
     /// recorded in the `checksum` column of `__migrant_migrations` when the
@@ -67,7 +96,7 @@ pub trait Migratable: MigratableClone + Send + Sync {
 
     /// Optional migration description. Defaults to `Migratable::tag`
     fn description(&self, _: Direction) -> String {
-        self.tag()
+        self.tag().to_owned()
     }
 
     /// Whether the migrator should wrap this migration's application in the
@@ -75,12 +104,14 @@ pub trait Migratable: MigratableClone + Send + Sync {
     /// in `__migrant_migrations`), in a single database transaction so the two
     /// commit or roll back together.
     ///
-    /// Defaults to `true` for both directions. Override to return `false` for a
-    /// direction the migrator cannot meaningfully wrap in one transaction on its
-    /// own connection -- for example arbitrary-code migrations (`FnMigration`
-    /// returns `false`), or statements a backend refuses to run inside a
-    /// transaction block (e.g. Postgres `CREATE INDEX CONCURRENTLY` or
-    /// `ALTER TYPE ... ADD VALUE`). See `no_transaction` and the
+    /// Defaults to `true` for both directions, which covers work done through the
+    /// [`ConnConfig`] passed to `apply_up`/`apply_down`. Override to return
+    /// `false` for a direction the migrator cannot meaningfully wrap in one
+    /// transaction on its own connection -- for example a migration that opens
+    /// its own connection (an [`FnMigration`](crate::FnMigration) returns `false`
+    /// unless built with `in_transaction()`), or statements a backend refuses to
+    /// run inside a transaction block (e.g. Postgres `CREATE INDEX CONCURRENTLY`
+    /// or `ALTER TYPE ... ADD VALUE`). See `no_transaction` and the
     /// `-- migrant:no-transaction` file directive on
     /// [`EmbeddedMigration`](crate::EmbeddedMigration) and
     /// [`FileMigration`](crate::FileMigration).
@@ -214,15 +245,15 @@ mod tests {
         #[derive(Clone)]
         struct AlwaysRepeatable;
         impl Migratable for AlwaysRepeatable {
-            fn tag(&self) -> String {
-                "custom".to_string()
+            fn tag(&self) -> &str {
+                "custom"
             }
             fn is_repeatable(&self) -> bool {
                 true
             }
         }
 
-        let programmatic = vec![FnMigration::with_tag("f").up(noop).down(noop).boxed()];
+        let programmatic = vec![FnMigration::with_tag("f").up(noop).boxed()];
         validate_migrations(&programmatic).expect("a non-repeatable FnMigration is fine");
 
         let custom: Vec<Box<dyn Migratable>> = vec![Box::new(AlwaysRepeatable)];

@@ -207,6 +207,16 @@ pub mod cli {
 #[cfg(feature = "sqlite")]
 pub use rusqlite;
 
+/// Re-export of the `postgres` crate used by this library, so downstream code
+/// interacting with [`ConnConfig::with_postgres_client`] can use matching types
+#[cfg(feature = "postgres")]
+pub use postgres;
+
+/// Re-export of the `mysql` crate used by this library, so downstream code
+/// interacting with [`ConnConfig::with_mysql_conn`] can use matching types
+#[cfg(feature = "mysql")]
+pub use mysql;
+
 /// Settings file name: `Migrant.toml`
 pub(crate) const CONFIG_FILE: &str = "Migrant.toml";
 /// Special sqlite database path selecting an in-memory database

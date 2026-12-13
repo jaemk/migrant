@@ -145,6 +145,24 @@ impl Config {
         res
     }
 
+    /// Run a closure with the live database connection, establishing it first if
+    /// necessary, passing the closure's own error type through.
+    ///
+    /// Unlike [`with_conn`](Config::with_conn), an error does not trigger the
+    /// in-place rollback: this hands the connection to migration code, whose
+    /// failure the migrator rolls back itself.
+    #[cfg(any(feature = "postgres", feature = "mysql"))]
+    pub(crate) fn with_raw_conn<T, E: From<Error>>(
+        &self,
+        f: impl FnOnce(&mut DbConnection) -> std::result::Result<T, E>,
+    ) -> std::result::Result<T, E> {
+        let mut guard = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
+        if guard.is_none() {
+            *guard = Some(DbConnection::connect(self)?);
+        }
+        f(guard.as_mut().expect("connection just established"))
+    }
+
     /// Generation of the current connection. Changes whenever an established
     /// connection had to be dropped (see `conn_generation`).
     pub(crate) fn connection_generation(&self) -> u64 {
@@ -293,7 +311,7 @@ impl Config {
         for mig in migrations {
             let tag = mig.tag();
             if self.cli_compatible {
-                if !tags::is_valid_full_tag(&tag) {
+                if !tags::is_valid_full_tag(tag) {
                     bail!(
                         TagError,
                         "When `cli_compatible=true` tags must be timestamped, \
@@ -301,7 +319,7 @@ impl Config {
                         tag
                     )
                 }
-            } else if !tags::is_valid_opt_stamped_tag(&tag) {
+            } else if !tags::is_valid_opt_stamped_tag(tag) {
                 bail!(
                     TagError,
                     "When `cli_compatible=false` (default) tags may only contain, \
@@ -310,7 +328,7 @@ impl Config {
                     tag
                 )
             }
-            if !seen.insert(tag.clone()) {
+            if !seen.insert(tag) {
                 bail!(TagError, "Tags must be unique. Found duplicate: {}", tag)
             }
         }
@@ -549,11 +567,11 @@ impl Config {
     /// as "nothing to match against".
     fn available_tags(&self) -> Option<Vec<String>> {
         match self.migrations {
-            Some(ref migrations) => Some(migrations.iter().map(|m| m.tag()).collect()),
+            Some(ref migrations) => Some(migrations.iter().map(|m| m.tag().to_owned()).collect()),
             None => {
                 let location = self.migration_location().ok()?;
                 let found = crate::ops::search_for_migrations(&location).ok()?;
-                Some(found.iter().map(Migratable::tag).collect())
+                Some(found.into_iter().map(|m| m.tag).collect())
             }
         }
     }

@@ -1,6 +1,22 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+- `ConnConfig::execute(sql)` runs SQL on the migrator's connection, inside the migration's
+  transaction when it is wrapped. `with_sqlite_connection`, `with_postgres_client`, and
+  `with_mysql_conn` lend the driver connection to a closure returning `Result<T, BoxError>`,
+  and `ConnConfig::config()` returns the `Config`
+- `FnMigration::in_transaction()` wraps a function migration and its bookkeeping row in one
+  transaction
+- `migrant_lib::postgres` and `migrant_lib::mysql` re-export the driver crates
+
+### Changed
+- `Migratable::apply_up`/`apply_down` take a `ConnConfig` instead of `&Config`, so a custom
+  migration can run SQL in the migrator's transaction
+- `Migratable::tag()` returns `&str`
+- `FnMigration` is no longer generic over its functions; an up-only migration needs no type
+  annotation
+
 ### Fixed
 - Postgres: `Config::setup` creates the migrations table when a `__migrant_migrations` table
   exists only in another schema. The existence check resolves the table through the session's

@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use crate::config::Config;
+use crate::connection::ConnConfig;
 use crate::errors::*;
 use crate::macros::bail;
 use crate::migratable::{validate_migrations, BoxError, Migratable};
@@ -174,7 +175,7 @@ struct Available<'a> {
 
 impl<'a> Available<'a> {
     fn new(migrations: &'a [Box<dyn Migratable>]) -> Self {
-        let tags: Vec<String> = migrations.iter().map(|m| m.tag()).collect();
+        let tags: Vec<String> = migrations.iter().map(|m| m.tag().to_owned()).collect();
         let index = tags
             .iter()
             .enumerate()
@@ -805,7 +806,7 @@ impl Migrator {
             None => return Ok(Step::Complete),
         };
 
-        let tag = next.tag();
+        let tag = next.tag().to_owned();
         let index = available
             .position(&tag)
             .expect("the selected migration is available");
@@ -906,9 +907,10 @@ impl Migrator {
         next: &dyn Migratable,
         record: &Record<'_>,
     ) -> std::result::Result<(), BoxError> {
+        let conn = ConnConfig::new(config);
         match self.direction {
-            Direction::Up => next.apply_up(config),
-            Direction::Down => next.apply_down(config),
+            Direction::Up => next.apply_up(conn),
+            Direction::Down => next.apply_down(conn),
         }?;
         self.record_tag(config, record)?;
         Ok(())

@@ -785,20 +785,18 @@ fn custom_migratable_applies_and_records_null_checksum() {
         tag: String,
     }
     impl Migratable for Custom {
-        fn apply_up(&self, config: &Config) -> Result<(), BoxError> {
-            let handle = config.sqlite_connection()?;
-            let conn = handle.lock().unwrap();
-            conn.execute_batch("create table custom_made (x integer);")?;
+        fn apply_up(&self, conn: ConnConfig) -> Result<(), BoxError> {
+            conn.with_sqlite_connection(|conn| {
+                conn.execute_batch("create table custom_made (x integer);")?;
+                Ok(())
+            })
+        }
+        fn apply_down(&self, conn: ConnConfig) -> Result<(), BoxError> {
+            conn.execute("drop table custom_made;")?;
             Ok(())
         }
-        fn apply_down(&self, config: &Config) -> Result<(), BoxError> {
-            let handle = config.sqlite_connection()?;
-            let conn = handle.lock().unwrap();
-            conn.execute_batch("drop table custom_made;")?;
-            Ok(())
-        }
-        fn tag(&self) -> String {
-            self.tag.clone()
+        fn tag(&self) -> &str {
+            &self.tag
         }
     }
 
@@ -1830,6 +1828,87 @@ fn statuses_read_applied_state_live_without_reload() {
     );
 }
 
+/// A function migration built with `in_transaction()` runs its `ConnConfig`
+/// work in the migrator's transaction: when it fails, the SQL it already ran
+/// rolls back with the bookkeeping row.
+#[test]
+fn an_in_transaction_fn_migration_rolls_back_its_work() {
+    fn create_then_fail(conn: ConnConfig) -> Result<(), BoxError> {
+        conn.execute("create table half_done (x integer);")?;
+        conn.with_sqlite_connection(|c| Ok(c.execute_batch("insert into half_done values (1);")?))?;
+        Err("boom".into())
+    }
+
+    let settings = Settings::configure_sqlite().memory().build().unwrap();
+    let config = Config::with_settings(settings)
+        .use_migrations(&[FnMigration::with_tag("half")
+            .up(create_then_fail)
+            .in_transaction()
+            .boxed()])
+        .unwrap();
+    config.setup().unwrap();
+    let err = Migrator::with_config(&config).apply().unwrap_err();
+    assert!(err.is_migration_failed(), "{err:?}");
+    assert!(
+        !table_exists(&config, "half_done"),
+        "the function's own SQL must roll back"
+    );
+    assert!(recorded_rows(&config).is_empty());
+
+    // Without `in_transaction()` the function's work is not wrapped, so the
+    // table it created survives the failure.
+    let settings = Settings::configure_sqlite().memory().build().unwrap();
+    let config = Config::with_settings(settings)
+        .use_migrations(&[FnMigration::with_tag("half").up(create_then_fail).boxed()])
+        .unwrap();
+    config.setup().unwrap();
+    Migrator::with_config(&config).apply().unwrap_err();
+    assert!(table_exists(&config, "half_done"));
+    assert!(recorded_rows(&config).is_empty());
+}
+
+/// A custom `Migratable` runs SQL on the migrator's connection through
+/// `ConnConfig::execute`, inside the migrator's transaction by default.
+#[test]
+fn a_custom_migratable_executes_sql_in_the_migrators_transaction() {
+    #[derive(Clone)]
+    struct Templated {
+        table: String,
+        fail: bool,
+    }
+    impl Migratable for Templated {
+        fn apply_up(&self, conn: ConnConfig) -> Result<(), BoxError> {
+            conn.execute(&format!("create table {} (x integer);", self.table))?;
+            if self.fail {
+                return Err("boom".into());
+            }
+            Ok(())
+        }
+        fn tag(&self) -> &str {
+            &self.table
+        }
+    }
+
+    let settings = Settings::configure_sqlite().memory().build().unwrap();
+    let config = Config::with_settings(settings)
+        .use_migrations(&[
+            Box::new(Templated {
+                table: "made".to_string(),
+                fail: false,
+            }) as Box<dyn Migratable>,
+            Box::new(Templated {
+                table: "unmade".to_string(),
+                fail: true,
+            }),
+        ])
+        .unwrap();
+    config.setup().unwrap();
+    Migrator::with_config(&config).apply().unwrap_err();
+    assert!(table_exists(&config, "made"));
+    assert!(!table_exists(&config, "unmade"));
+    assert_eq!(applied_tags(&config), ["made"]);
+}
+
 /// A run reads each migration's tag and checksum a bounded number of times,
 /// not once per migration per step, so its cost grows linearly with the
 /// number of migrations (it was cubic: 800 migrations took seconds).
@@ -1845,9 +1924,9 @@ fn a_run_reads_each_migration_a_bounded_number_of_times() {
         checksums: Arc<AtomicUsize>,
     }
     impl Migratable for Counted {
-        fn tag(&self) -> String {
+        fn tag(&self) -> &str {
             self.tags.fetch_add(1, Ordering::Relaxed);
-            self.tag.clone()
+            &self.tag
         }
         fn checksum(&self) -> Option<String> {
             self.checksums.fetch_add(1, Ordering::Relaxed);
