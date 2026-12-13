@@ -312,24 +312,21 @@ impl Config {
             let tag = mig.tag();
             if self.cli_compatible {
                 if !tags::is_valid_full_tag(tag) {
-                    bail!(
-                        TagError,
-                        "When `cli_compatible=true` tags must be timestamped, \
-                         following: `[0-9]{{14}}_[a-z0-9_-]+`. Found tag: `{}`",
-                        tag
-                    )
+                    return Err(Error::tag_error(
+                        tag,
+                        "with `cli_compatible=true` tags must be timestamped, \
+                         following `[0-9]{14}_[a-z0-9_-]+`",
+                    ));
                 }
             } else if !tags::is_valid_opt_stamped_tag(tag) {
-                bail!(
-                    TagError,
-                    "When `cli_compatible=false` (default) tags may only contain, \
-                     `[a-z0-9-]` or, when prefixed with a timestamp, \
-                     `[0-9]{{14}}_[a-z0-9_-]+`. Found tag: `{}`",
-                    tag
-                )
+                return Err(Error::tag_error(
+                    tag,
+                    "tags may only contain `[a-z0-9-]` or, when prefixed with a \
+                     timestamp, follow `[0-9]{14}_[a-z0-9_-]+`",
+                ));
             }
             if !seen.insert(tag) {
-                bail!(TagError, "Tags must be unique. Found duplicate: {}", tag)
+                return Err(Error::tag_error(tag, "tags must be unique"));
             }
         }
         // A repeatable migration needs a checksum and must not define a down
@@ -389,21 +386,18 @@ impl Config {
     fn check_saved_tag(&self, tag: &str) -> Result<()> {
         if self.cli_compatible {
             if !tags::is_valid_full_tag(tag) {
-                bail!(
-                    Migration,
-                    "Found a non-conforming tag in the database: `{}`. \
-                     Generated/CLI-compatible tags must follow `[0-9]{{14}}_[a-z0-9_-]+`",
-                    tag
-                )
+                return Err(Error::tag_error(
+                    tag,
+                    "recorded in the database, but CLI-compatible tags must follow \
+                     `[0-9]{14}_[a-z0-9_-]+`",
+                ));
             }
         } else if !tags::is_valid_opt_stamped_tag(tag) {
-            bail!(
-                Migration,
-                "Found a non-conforming tag in the database: `{}`. \
-                 Managed/embedded tags may contain `[a-z0-9-]+` or follow \
-                 `[0-9]{{14}}_[a-z0-9_-]+`",
-                tag
-            )
+            return Err(Error::tag_error(
+                tag,
+                "recorded in the database, but tags may only contain `[a-z0-9-]` or \
+                 follow `[0-9]{14}_[a-z0-9_-]+`",
+            ));
         }
         Ok(())
     }
@@ -725,13 +719,7 @@ impl Config {
         match self.settings_path.as_ref() {
             Some(settings_path) => Ok(settings_path
                 .parent()
-                .ok_or_else(|| {
-                    err!(
-                        PathError,
-                        "Unable to determine parent path: {:?}",
-                        settings_path
-                    )
-                })?
+                .ok_or_else(|| err!(Path, "Unable to determine parent path: {:?}", settings_path))?
                 .to_owned()),
             None => Ok(env::current_dir()?),
         }
@@ -746,7 +734,7 @@ impl Config {
         let path = self.database_path()?;
         path.to_str()
             .map(str::to_owned)
-            .ok_or_else(|| err!(PathError, "Invalid utf8 path: {:?}", path))
+            .ok_or_else(|| err!(Path, "Invalid utf8 path: {:?}", path))
     }
 
     /// Return the absolute path to the database file. This is intended for
@@ -787,7 +775,7 @@ fn create_file_if_missing(path: &Path) -> Result<bool> {
     }
     let db_dir = path
         .parent()
-        .ok_or_else(|| err!(PathError, "Unable to determine parent path: {:?}", path))?;
+        .ok_or_else(|| err!(Path, "Unable to determine parent path: {:?}", path))?;
     fs::create_dir_all(db_dir).map_err(|e| {
         err!(
             Config,

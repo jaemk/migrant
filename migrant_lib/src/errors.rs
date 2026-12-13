@@ -28,6 +28,7 @@ pub enum Error {
     /// or custom [`Migratable`](crate::Migratable) returned.
     /// [`Error::driver_error`] looks through it.
     #[error("MigrationFailed: `{tag}` ({direction}): {source}")]
+    #[non_exhaustive]
     MigrationFailed {
         /// Tag of the failed migration
         tag: String,
@@ -38,19 +39,50 @@ pub enum Error {
         source: crate::BoxError,
     },
 
-    /// A referenced migration could not be found
-    #[error("MigrationNotFound: {0}")]
-    MigrationNotFound(String),
+    /// A migration recorded as applied is not among the available migrations.
+    ///
+    /// An `Up` run raises it unless
+    /// [`allow_unknown_tags`](crate::Migrator::allow_unknown_tags) is set; a
+    /// `Down` run raises it when the migration to revert is unknown.
+    #[error("MigrationNotFound: applied migration `{tag}` is not among the available migrations")]
+    #[non_exhaustive]
+    MigrationNotFound {
+        /// Tag recorded as applied
+        tag: String,
+        /// Direction of the run that found it
+        direction: crate::Direction,
+    },
 
-    /// An applied migration was recorded out of order relative to the
-    /// definition order of the available migrations
-    #[error("MigrationOrdering: {0}")]
-    MigrationOrdering(String),
+    /// A migration was applied while an earlier one in definition order was
+    /// not (see [`allow_out_of_order`](crate::Migrator::allow_out_of_order))
+    #[error(
+        "MigrationOrdering: `{tag}` was applied out of order: it comes after `{pending}` \
+         in definition order, which has not been applied"
+    )]
+    #[non_exhaustive]
+    MigrationOrdering {
+        /// Tag of the migration applied out of order
+        tag: String,
+        /// The earlier migration that has not been applied
+        pending: String,
+    },
 
-    /// An already-applied migration's current checksum no longer matches the
-    /// checksum recorded when it was applied
-    #[error("ChecksumMismatch: {0}")]
-    ChecksumMismatch(String),
+    /// An applied migration's current checksum differs from the one recorded
+    /// when it was applied (see
+    /// [`allow_checksum_mismatch`](crate::Migrator::allow_checksum_mismatch))
+    #[error(
+        "ChecksumMismatch: `{tag}` has changed since it was applied: recorded checksum \
+         `{recorded}` does not match its current checksum `{current}`"
+    )]
+    #[non_exhaustive]
+    ChecksumMismatch {
+        /// Tag of the changed migration
+        tag: String,
+        /// Checksum recorded when it was applied
+        recorded: String,
+        /// Checksum of its current up-SQL
+        current: String,
+    },
 
     /// Failure while running an external command (editor, database shell)
     #[error("ShellCommandError: {0}")]
@@ -58,11 +90,17 @@ pub enum Error {
 
     /// A path could not be interpreted or constructed
     #[error("PathError: {0}")]
-    PathError(String),
+    Path(String),
 
-    /// A migration tag does not conform to naming requirements
-    #[error("TagError: {0}")]
-    TagError(String),
+    /// A migration tag does not conform to naming requirements, or is not unique
+    #[error("TagError: invalid tag `{tag}`: {reason}")]
+    #[non_exhaustive]
+    Tag {
+        /// The offending tag (or migration directory name)
+        tag: String,
+        /// What is wrong with it
+        reason: String,
+    },
 
     /// An unknown database type was specified
     #[error("InvalidDbKind: {0}")]
@@ -154,17 +192,17 @@ impl Error {
 
     /// `true` for [`Error::MigrationNotFound`]
     pub fn is_migration_not_found(&self) -> bool {
-        matches!(self, Error::MigrationNotFound(_))
+        matches!(self, Error::MigrationNotFound { .. })
     }
 
     /// `true` for [`Error::MigrationOrdering`]
     pub fn is_migration_ordering(&self) -> bool {
-        matches!(self, Error::MigrationOrdering(_))
+        matches!(self, Error::MigrationOrdering { .. })
     }
 
     /// `true` for [`Error::ChecksumMismatch`]
     pub fn is_checksum_mismatch(&self) -> bool {
-        matches!(self, Error::ChecksumMismatch(_))
+        matches!(self, Error::ChecksumMismatch { .. })
     }
 
     /// `true` for [`Error::ShellCommand`]
@@ -172,9 +210,41 @@ impl Error {
         matches!(self, Error::ShellCommand(_))
     }
 
-    /// `true` for [`Error::TagError`]
-    pub fn is_tag_error(&self) -> bool {
-        matches!(self, Error::TagError(_))
+    /// `true` for [`Error::Path`]
+    pub fn is_path(&self) -> bool {
+        matches!(self, Error::Path(_))
+    }
+
+    /// `true` for [`Error::Tag`]
+    pub fn is_tag(&self) -> bool {
+        matches!(self, Error::Tag { .. })
+    }
+
+    /// `true` for [`Error::Io`]
+    pub fn is_io(&self) -> bool {
+        matches!(self, Error::Io(_))
+    }
+
+    /// The tag of the migration this error is about, for
+    /// [`Error::MigrationFailed`], [`Error::MigrationNotFound`],
+    /// [`Error::MigrationOrdering`], [`Error::ChecksumMismatch`], and
+    /// [`Error::Tag`]
+    pub fn tag(&self) -> Option<&str> {
+        match self {
+            Error::MigrationFailed { tag, .. }
+            | Error::MigrationNotFound { tag, .. }
+            | Error::MigrationOrdering { tag, .. }
+            | Error::ChecksumMismatch { tag, .. }
+            | Error::Tag { tag, .. } => Some(tag),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn tag_error(tag: impl Into<String>, reason: impl Into<String>) -> Self {
+        Error::Tag {
+            tag: tag.into(),
+            reason: reason.into(),
+        }
     }
 
     /// `true` for [`Error::InvalidDbKind`]
@@ -194,11 +264,36 @@ mod tests {
 
     #[test]
     fn predicates_match_their_variant() {
-        assert!(Error::TagError("dup".to_string()).is_tag_error());
-        assert!(Error::MigrationNotFound("x".to_string()).is_migration_not_found());
-        assert!(Error::MigrationOrdering("y".to_string()).is_migration_ordering());
-        assert!(Error::ChecksumMismatch("z".to_string()).is_checksum_mismatch());
+        let tag = Error::tag_error("dup", "duplicate");
+        assert!(tag.is_tag());
+        assert_eq!(tag.tag(), Some("dup"));
+        assert_eq!(tag.to_string(), "TagError: invalid tag `dup`: duplicate");
+        let not_found = Error::MigrationNotFound {
+            tag: "x".to_string(),
+            direction: crate::Direction::Up,
+        };
+        assert!(not_found.is_migration_not_found());
+        assert_eq!(not_found.tag(), Some("x"));
+        let ordering = Error::MigrationOrdering {
+            tag: "b".to_string(),
+            pending: "a".to_string(),
+        };
+        assert!(ordering.is_migration_ordering());
+        assert_eq!(
+            ordering.to_string(),
+            "MigrationOrdering: `b` was applied out of order: it comes after `a` in \
+             definition order, which has not been applied"
+        );
+        let mismatch = Error::ChecksumMismatch {
+            tag: "z".to_string(),
+            recorded: "r".to_string(),
+            current: "c".to_string(),
+        };
+        assert!(mismatch.is_checksum_mismatch());
+        assert_eq!(mismatch.tag(), Some("z"));
+        assert!(Error::Path("p".to_string()).is_path());
         assert!(Error::FeatureRequired("sqlite").is_feature_required());
+        assert_eq!(Error::Config("c".to_string()).tag(), None);
         let failed = Error::MigrationFailed {
             tag: "t".to_string(),
             direction: crate::Direction::Down,
@@ -228,6 +323,6 @@ mod tests {
         let err = Error::Migration("boom".to_string());
         assert!(err.is_migration());
         assert!(!err.is_config());
-        assert!(!err.is_tag_error());
+        assert!(!err.is_tag());
     }
 }

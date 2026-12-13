@@ -588,7 +588,7 @@ fn ambiguous_legacy_tag_is_not_rewritten() {
         .assert()
         .failure()
         .stderr(contains(
-            "Applied migration `20260505000000_s3` is not among the available migrations",
+            "applied migration `20260505000000_s3` is not among the available migrations",
         ));
 }
 
@@ -721,7 +721,8 @@ fn apply_unknown_tag_rejected_then_allowed() {
         .assert()
         .failure()
         .stderr(contains("MigrationNotFound"))
-        .stderr(contains("is not among the available migrations"));
+        .stderr(contains("is not among the available migrations"))
+        .stderr(contains("hint: pass `--allow-unknown-tags`"));
 
     // Opting out lets the run proceed (nothing left to apply).
     migrant()
@@ -778,7 +779,8 @@ fn apply_out_of_order_rejected_then_allowed() {
         .assert()
         .failure()
         .stderr(contains("MigrationOrdering"))
-        .stderr(contains("out of order"));
+        .stderr(contains("out of order"))
+        .stderr(contains("hint: pass `--allow-out-of-order`"));
 
     // Opting out lets the run proceed past the intervening migration.
     // (`a-bad` still fails, so `--force` records it and the run completes.)
@@ -832,7 +834,8 @@ fn apply_checksum_drift_rejected_then_allowed() {
         .assert()
         .failure()
         .stderr(contains("ChecksumMismatch"))
-        .stderr(contains("has changed since it was applied"));
+        .stderr(contains("has changed since it was applied"))
+        .stderr(contains("--allow-checksum-mismatch"));
 
     // Opting out lets the run proceed (the migration is already applied, so
     // there is nothing left to do).
@@ -1350,7 +1353,7 @@ fn new_rejects_invalid_tag() {
         .args(["new", "Bad_Tag!"])
         .assert()
         .failure()
-        .stderr(contains("Invalid tag"));
+        .stderr(contains("TagError: invalid tag `Bad_Tag!`"));
 }
 
 // CLIMIG-4: `--fake` records the migration without running its SQL.

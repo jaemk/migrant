@@ -140,6 +140,19 @@ migration's transaction. `with_sqlite_connection`, `with_postgres_client`, and
   { ... }
   ```
 
+- `MigrationNotFound`, `MigrationOrdering`, `ChecksumMismatch`, and `Tag`
+  are struct variants carrying the tag and other values (`Error::tag()`
+  returns the tag). Match them with `..`:
+
+  ```rust,ignore
+  match err {
+      Error::ChecksumMismatch { tag, recorded, current, .. } => { ... }
+      _ => { ... }
+  }
+  ```
+
+- `Error::TagError` is `Error::Tag` (`is_tag()`), and `Error::PathError` is
+  `Error::Path`.
 - A bad settings file is `Error::Config` (was `Error::TomlDe`).
   `Error::ChronoParse` is removed.
 - `Error`, `DbKind`, and `ForceMode` are `#[non_exhaustive]`; prefer the

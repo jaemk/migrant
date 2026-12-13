@@ -1,6 +1,11 @@
 # Changelog
 
 ## [Unreleased]
+### Changed
+- A failed unknown-tag, ordering, or checksum check prints a `hint:` line naming the CLI flag
+  that opts out, instead of the library method name in the error message
+- An invalid tag is reported as ``TagError: invalid tag `<tag>`: <reason>``
+
 ### Fixed
 - Postgres: `setup` creates the migrations table when a `__migrant_migrations` table exists only
   in another schema
