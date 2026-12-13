@@ -16,13 +16,20 @@ whose bookkeeping the run changed, in order (applied for `Up`, reverted for
 `Down`); `Report::is_empty()`/`len()` report the count. A run with nothing to
 apply returns an empty `Report`, not an error.
 
+`Report::entries()` lists every migration the run attempted, in order, as a `ReportEntry` with
+`tag()`, `repeatable()`, `duration()` (running it and writing its row), `error()` (the failure
+a `force` mode continued past), and `outcome()`: a `#[non_exhaustive]` `MigrationOutcome` of
+`Applied`, `Faked`, `FailedRecorded` (`AcceptFailures`), or `FailedSkipped` (`SkipFailures`).
+`Report::skipped_tags()` lists the `FailedSkipped` tags, which are not in `tags()`.
+`Report::duration()` is the run's wall time, including waiting for the advisory lock.
+
 ## MIGRATOR-2
 
 `direction(Direction::Up|Down)` sets the migration direction. By default an `Up` run
 applies every pending migration and a `Down` run reverts only the most recently applied
-one, matching `migrant apply`. `all(true)` runs every remaining migration in either
-direction, `all(false)` exactly one, and `step(n)` at most `n`, stopping early when none
-remain; the last of `all`/`step` set wins. A migration skipped under
+one, matching `migrant apply`. `all()` runs every remaining migration in either
+direction and `step(n)` at most `n`, stopping early when none remain; the last of
+`all`/`step` set wins. A migration skipped under
 `ForceMode::SkipFailures` counts toward the limit. Applied order is
 tracked in the bookkeeping table (by an `id` recorded per migration) and is authoritative
 for a `Direction::Down` run: it targets the most-recently-applied migration by this
@@ -112,6 +119,9 @@ With the `tokio` feature, `Migrator::apply_async(self)` and `Config::setup_async
 (where the blocking postgres driver panics). A panic inside resumes on the awaiting task.
 
 Coverage: `migrant_lib/tests/sqlite.rs`, `server_dbs.rs`, `reload_memory.rs`,
-`tests/migrant.rs`; unit tests in `migrant_lib/src/migrator.rs`. MIGRATOR-9:
+`tests/migrant.rs`; unit tests in `migrant_lib/src/migrator.rs`. MIGRATOR-1 entries:
+`migrant_lib/tests/sqlite.rs` `force_accept_failures_records_failed_migration`,
+`force_skip_failures_leaves_failed_migration_unrecorded`,
+`fake_records_a_repeatable_rerun_without_running_its_sql`. MIGRATOR-9:
 `migrant_lib/tests/async_apply.rs` (sqlite, a panicking migration, and postgres from a
 current-thread runtime).

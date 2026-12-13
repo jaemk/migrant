@@ -4,7 +4,7 @@
 
 use migrant_lib::{
     BoxError, Config, ConnConfig, Direction, EmbeddedMigration, FileMigration, FnMigration,
-    ForceMode, Migratable, Migrator, Settings,
+    ForceMode, Migratable, MigrationOutcome, Migrator, Settings,
 };
 
 fn seed_users(conn: ConnConfig) -> Result<(), BoxError> {
@@ -132,12 +132,32 @@ fn force_accept_failures_records_failed_migration() {
     let config = failing_then_good_config();
     config.setup().unwrap();
 
-    Migrator::with_config(&config)
+    let report = Migrator::with_config(&config)
         .all()
         .force(ForceMode::AcceptFailures)
         .show_output(false)
         .apply()
         .unwrap();
+    assert_eq!(report.tags(), ["bad", "later"]);
+    assert!(report.skipped_tags().is_empty());
+    let outcomes = report
+        .entries()
+        .iter()
+        .map(|e| (e.tag(), e.outcome(), e.error().is_some()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        outcomes,
+        [
+            ("bad", MigrationOutcome::FailedRecorded, true),
+            ("later", MigrationOutcome::Applied, false),
+        ]
+    );
+    assert!(report.entries()[0]
+        .error()
+        .unwrap()
+        .contains("does_not_exist"));
+    let total = report.entries().iter().map(|e| e.duration()).sum();
+    assert!(report.duration() >= total, "the run covers its migrations");
 
     let config = config.reload().unwrap();
     assert!(
@@ -156,12 +176,28 @@ fn force_skip_failures_leaves_failed_migration_unrecorded() {
     let config = failing_then_good_config();
     config.setup().unwrap();
 
-    Migrator::with_config(&config)
+    let report = Migrator::with_config(&config)
         .all()
         .force(ForceMode::SkipFailures)
         .show_output(false)
         .apply()
         .unwrap();
+    assert_eq!(report.tags(), ["later"]);
+    assert_eq!(report.skipped_tags(), ["bad"]);
+    let outcomes = report
+        .entries()
+        .iter()
+        .map(|e| (e.tag(), e.outcome()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        outcomes,
+        [
+            ("bad", MigrationOutcome::FailedSkipped),
+            ("later", MigrationOutcome::Applied),
+        ]
+    );
+    assert!(!report.entries()[0].outcome().is_recorded());
+    assert!(report.entries()[0].outcome().is_failure());
 
     let config = config.reload().unwrap();
     assert!(
@@ -1379,6 +1415,8 @@ fn fake_records_a_repeatable_rerun_without_running_its_sql() {
         .apply()
         .unwrap();
     assert_eq!(report.repeatable_tags(), ["seed-roles"]);
+    assert_eq!(report.entries()[0].outcome(), MigrationOutcome::Faked);
+    assert!(report.entries()[0].repeatable());
     assert_eq!(
         role_names(&changed),
         ["admin"],

@@ -19,6 +19,9 @@
 - `SettingsFileInitializer::database_type()` and `path()`
 - `postgres-native-tls` and `postgres-rustls` features select the postgres TLS backend.
   rustls uses aws-lc-rs (or the process default `CryptoProvider`) and the system roots
+- `Report::entries()` lists every attempted migration as a `ReportEntry` with its
+  `MigrationOutcome` (`Applied`, `Faked`, `FailedRecorded`, `FailedSkipped`), duration, and
+  the failure a `force` mode continued past. `Report::skipped_tags()` and `Report::duration()`
 - `tokio` feature: `Migrator::apply_async` and `Config::setup_async` run on tokio's blocking
   thread pool. The blocking methods document that the postgres driver panics on a runtime thread
 

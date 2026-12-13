@@ -3,6 +3,7 @@ Migration application
 */
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::time::{Duration, Instant};
 
 use crate::config::Config;
 use crate::connection::ConnConfig;
@@ -82,20 +83,113 @@ impl std::str::FromStr for ForceMode {
 /// a tag it recorded despite the migration failing; a `skip-failures` run does
 /// not include a skipped tag. An empty report means the database was already up
 /// to date (or fully reverted) and nothing ran.
+///
+/// [`entries`](Report::entries) has every migration the run attempted,
+/// including skipped failures, with its outcome and duration.
 #[derive(Debug, Clone)]
 pub struct Report {
     direction: Direction,
+    entries: Vec<ReportEntry>,
     tags: Vec<String>,
     repeatable_tags: Vec<String>,
+    skipped_tags: Vec<String>,
+    duration: Duration,
+}
+
+/// What happened to a migration a run attempted
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum MigrationOutcome {
+    /// Ran and recorded (applied `Up`, reverted `Down`)
+    Applied,
+    /// Recorded without running, under [`Migrator::fake`]
+    Faked,
+    /// Failed, and recorded anyway under [`ForceMode::AcceptFailures`]
+    FailedRecorded,
+    /// Failed and left unrecorded under [`ForceMode::SkipFailures`]; the next
+    /// run retries it
+    FailedSkipped,
+}
+
+impl MigrationOutcome {
+    /// `true` if the run changed the migration's bookkeeping row
+    pub fn is_recorded(self) -> bool {
+        !matches!(self, MigrationOutcome::FailedSkipped)
+    }
+
+    /// `true` if the migration failed (and a `force` mode continued past it)
+    pub fn is_failure(self) -> bool {
+        matches!(
+            self,
+            MigrationOutcome::FailedRecorded | MigrationOutcome::FailedSkipped
+        )
+    }
+}
+
+/// A migration a run attempted, from [`Report::entries`]
+#[derive(Debug, Clone)]
+pub struct ReportEntry {
+    tag: String,
+    outcome: MigrationOutcome,
+    repeatable: bool,
+    duration: Duration,
+    error: Option<String>,
+}
+
+impl ReportEntry {
+    /// The migration's tag
+    pub fn tag(&self) -> &str {
+        &self.tag
+    }
+
+    /// What happened to it
+    pub fn outcome(&self) -> MigrationOutcome {
+        self.outcome
+    }
+
+    /// `true` for a repeatable migration
+    pub fn repeatable(&self) -> bool {
+        self.repeatable
+    }
+
+    /// Time spent running the migration and writing its bookkeeping row
+    pub fn duration(&self) -> Duration {
+        self.duration
+    }
+
+    /// The failure a `force` mode continued past, if any
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
 }
 
 impl Report {
     fn new(direction: Direction) -> Self {
         Self {
             direction,
+            entries: Vec::new(),
             tags: Vec::new(),
             repeatable_tags: Vec::new(),
+            skipped_tags: Vec::new(),
+            duration: Duration::ZERO,
         }
+    }
+
+    /// Every migration the run attempted, in order, including failures a
+    /// `force` mode continued past.
+    pub fn entries(&self) -> &[ReportEntry] {
+        &self.entries
+    }
+
+    /// The tags that failed and were left unrecorded under
+    /// [`ForceMode::SkipFailures`], in order. Not part of [`Report::tags`].
+    pub fn skipped_tags(&self) -> &[String] {
+        &self.skipped_tags
+    }
+
+    /// Wall time of the whole run, including waiting for the migration lock
+    pub fn duration(&self) -> Duration {
+        self.duration
     }
 
     /// The direction this run applied migrations in.
@@ -119,21 +213,28 @@ impl Report {
         &self.repeatable_tags
     }
 
-    /// Record a tag this run changed the bookkeeping of.
-    fn record(&mut self, tag: String, repeatable: bool) {
-        if repeatable {
-            self.repeatable_tags.push(tag.clone());
+    /// Add a migration this run attempted.
+    fn push(&mut self, entry: ReportEntry) {
+        if !entry.outcome.is_recorded() {
+            self.skipped_tags.push(entry.tag.clone());
+        } else {
+            if entry.repeatable {
+                self.repeatable_tags.push(entry.tag.clone());
+            }
+            self.tags.push(entry.tag.clone());
         }
-        self.tags.push(tag);
+        self.entries.push(entry);
     }
 
-    /// `true` if nothing ran (the database was already up to date, or fully
-    /// reverted for a `Down` run).
+    /// `true` if no bookkeeping changed (the database was already up to date,
+    /// or fully reverted for a `Down` run). A run whose only attempts were
+    /// skipped failures is empty; see [`Report::skipped_tags`].
     pub fn is_empty(&self) -> bool {
         self.tags.is_empty()
     }
 
-    /// The number of migrations applied (`Up`) or reverted (`Down`).
+    /// The number of migrations applied (`Up`) or reverted (`Down`), the
+    /// length of [`Report::tags`].
     pub fn len(&self) -> usize {
         self.tags.len()
     }
@@ -141,11 +242,8 @@ impl Report {
 
 /// Outcome of attempting the next migration in a run.
 enum Step {
-    /// A migration's bookkeeping was changed (applied/reverted, faked, or
-    /// force-recorded); carries its tag and whether it is repeatable.
-    Applied { tag: String, repeatable: bool },
-    /// A migration failed and was skipped under `ForceMode::SkipFailures`.
-    Skipped,
+    /// A migration was attempted
+    Ran(ReportEntry),
     /// No further migration is available in this direction.
     Complete,
 }
@@ -507,6 +605,7 @@ impl Migrator {
 
     /// Apply migrations until none remain or the step limit is reached
     fn run(&self) -> Result<Report> {
+        let started = Instant::now();
         let limit = self.step_limit();
         if limit == Some(0) {
             return Ok(Report::new(self.direction));
@@ -566,21 +665,21 @@ impl Migrator {
                 &ran_repeatable,
                 lock_generation,
             )? {
-                Step::Applied { tag, repeatable } => {
-                    if repeatable {
-                        ran_repeatable.insert(tag.clone());
+                Step::Ran(entry) => {
+                    if entry.repeatable && entry.outcome.is_recorded() {
+                        ran_repeatable.insert(entry.tag.clone());
                     }
-                    report.record(tag, repeatable);
+                    report.push(entry);
                 }
-                // The migration failed and was left unrecorded.
-                Step::Skipped => {}
-                Step::Complete => return Ok(report),
+                Step::Complete => break,
             }
             attempts += 1;
             if limit.is_some_and(|limit| attempts >= limit) {
-                return Ok(report);
+                break;
             }
         }
+        report.duration = started.elapsed();
+        Ok(report)
     }
 
     /// Bail out of a synchronized run if the connection the advisory lock was
@@ -845,6 +944,16 @@ impl Migrator {
             next.description(self.direction)
         ));
 
+        let started = Instant::now();
+        let entry = |tag: String, outcome, error| {
+            Step::Ran(ReportEntry {
+                tag,
+                outcome,
+                repeatable,
+                duration: started.elapsed(),
+                error,
+            })
+        };
         let record = Record {
             tag: &tag,
             checksum: checksum.as_deref(),
@@ -853,7 +962,7 @@ impl Migrator {
         if self.fake {
             self.println("  ✓ (fake)");
             self.record_tag(config, &record)?;
-            return Ok(Step::Applied { tag, repeatable });
+            return Ok(entry(tag, MigrationOutcome::Faked, None));
         }
 
         // Wrap the migration's SQL and its bookkeeping row in one transaction so
@@ -870,7 +979,7 @@ impl Migrator {
                     config.commit_transaction()?;
                 }
                 self.println("  ✓");
-                Ok(Step::Applied { tag, repeatable })
+                Ok(entry(tag, MigrationOutcome::Applied, None))
             }
             Err(source) => {
                 if transactional {
@@ -900,7 +1009,7 @@ impl Migrator {
                         // The transaction (if any) was rolled back, so this
                         // bookkeeping row stands alone.
                         self.record_tag(config, &record)?;
-                        Ok(Step::Applied { tag, repeatable })
+                        Ok(entry(tag, MigrationOutcome::FailedRecorded, Some(msg)))
                     }
                     ForceMode::SkipFailures => {
                         self.println(&format!(
@@ -909,8 +1018,8 @@ impl Migrator {
                              next run)\n ** {}",
                             msg
                         ));
-                        skipped.insert(tag);
-                        Ok(Step::Skipped)
+                        skipped.insert(tag.clone());
+                        Ok(entry(tag, MigrationOutcome::FailedSkipped, Some(msg)))
                     }
                 }
             }
@@ -1981,12 +2090,28 @@ mod tests {
     // REPEAT-8
     #[test]
     fn report_separates_repeatable_tags_from_the_full_tag_list() {
+        let entry = |tag: &str, outcome, repeatable| ReportEntry {
+            tag: tag.to_string(),
+            outcome,
+            repeatable,
+            duration: Duration::ZERO,
+            error: None,
+        };
         let mut report = Report::new(Direction::Up);
-        report.record("a".to_string(), false);
-        report.record("seed".to_string(), true);
-        assert_eq!(report.tags(), ["a", "seed"]);
-        assert_eq!(report.repeatable_tags(), ["seed"]);
-        assert_eq!(report.len(), 2);
+        report.push(entry("a", MigrationOutcome::Applied, false));
+        report.push(entry("seed", MigrationOutcome::Applied, true));
+        report.push(entry("bad", MigrationOutcome::FailedSkipped, false));
+        report.push(entry("forced", MigrationOutcome::FailedRecorded, true));
+        assert_eq!(report.tags(), ["a", "seed", "forced"]);
+        assert_eq!(report.repeatable_tags(), ["seed", "forced"]);
+        assert_eq!(report.skipped_tags(), ["bad"]);
+        assert_eq!(report.entries().len(), 4);
+        assert_eq!(report.len(), 3);
         assert!(!report.is_empty());
+
+        let mut skipped_only = Report::new(Direction::Up);
+        skipped_only.push(entry("bad", MigrationOutcome::FailedSkipped, false));
+        assert!(skipped_only.is_empty(), "no bookkeeping changed");
+        assert_eq!(skipped_only.entries().len(), 1);
     }
 }
