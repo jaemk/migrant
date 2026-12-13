@@ -1,6 +1,7 @@
 # Migrator API
 
-Migrator builder: direction, all, step, target, force, fake, show_output, synchronized, apply.
+Migrator builder: direction, all, step, target, force, fake, show_output, synchronized,
+lock_timeout, on_progress, apply, plan.
 
 ## MIGRATOR-1
 

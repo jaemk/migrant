@@ -2,6 +2,7 @@
 The database context passed to migrations
 */
 use crate::errors::*;
+#[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
 use crate::migratable::BoxError;
 use crate::{Config, DbKind};
 

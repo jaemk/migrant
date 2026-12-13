@@ -21,6 +21,8 @@ jobs:
         run: cargo fmt --all --check
       - name: clippy (lib)
         run: cargo clippy -p migrant_lib --all-targets --features all,tokio,embed -- -D warnings
+      - name: clippy (lib, no features)
+        run: cargo clippy -p migrant_lib --all-targets -- -D warnings
       - name: clippy (macros)
         run: cargo clippy -p migrant_macros --all-targets -- -D warnings
       - name: clippy (lib, postgres without tls)

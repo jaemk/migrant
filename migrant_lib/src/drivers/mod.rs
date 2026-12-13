@@ -115,6 +115,10 @@ pub(crate) const DEFAULT_TABLE: &str = "__migrant_migrations";
 /// A [`sql`] statement with the bookkeeping table renamed to `table`, which
 /// settings validation limits to `[a-z0-9_]` identifiers (optionally
 /// `schema.table` on postgres), so it is safe to splice in.
+#[cfg_attr(
+    not(any(feature = "sqlite", feature = "postgres", feature = "mysql")),
+    allow(dead_code)
+)]
 pub(crate) fn render<'a>(statement: &'a str, table: &str) -> Cow<'a, str> {
     if table == DEFAULT_TABLE {
         Cow::Borrowed(statement)
@@ -124,10 +128,18 @@ pub(crate) fn render<'a>(statement: &'a str, table: &str) -> Cow<'a, str> {
 }
 
 /// Every column of the current `__migrant_migrations` schema
+#[cfg_attr(
+    not(any(feature = "sqlite", feature = "postgres", feature = "mysql")),
+    allow(dead_code)
+)]
 pub(crate) const TABLE_COLUMNS: [&str; 5] =
     ["id", "tag", "checksum", "applied_at", "is_repeatable"];
 
 /// Columns of [`TABLE_COLUMNS`] missing from an existing table's `columns`
+#[cfg_attr(
+    not(any(feature = "sqlite", feature = "postgres", feature = "mysql")),
+    allow(dead_code)
+)]
 pub(crate) fn missing_columns(columns: &[String]) -> Vec<&'static str> {
     TABLE_COLUMNS
         .iter()
@@ -138,6 +150,10 @@ pub(crate) fn missing_columns(columns: &[String]) -> Vec<&'static str> {
 
 /// What `setup_migration_table` did
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(feature = "sqlite", feature = "postgres", feature = "mysql")),
+    allow(dead_code)
+)]
 pub(crate) enum TableSetup {
     /// The table was missing and has been created
     Created,
@@ -165,7 +181,7 @@ pub(crate) struct AppliedRecord {
 
 /// Assert every record carries an `applied_at` within a minute of now, then
 /// drop it so tests can compare records by value.
-#[cfg(test)]
+#[cfg(all(test, any(feature = "sqlite", feature = "postgres", feature = "mysql")))]
 pub(crate) fn untimed(records: Vec<AppliedRecord>) -> Vec<AppliedRecord> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

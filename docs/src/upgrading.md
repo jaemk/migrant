@@ -19,10 +19,14 @@ rewrites tags that versions before 1.0.0-rc.3 recorded truncated at the first
 `_`. `apply`, `status`, and the library's `Migrator` fail on an un-upgraded
 table. Existing rows get a null checksum, so they are not drift-checked.
 
+A new database needs no setup: an `apply` (or a library `Up` run) creates the
+missing table.
+
 ## CLI
 
-- `apply` applies every pending migration. `--all` is gone; use `--step N` to
-  limit a run. `apply --down` still reverts one migration by default.
+- `apply` applies every pending migration. `--step N` limits a run, and
+  `--all` runs every remaining one in either direction. `apply --down` still
+  reverts one migration by default; `apply --down --all` reverts everything.
 - A run now errors on an applied tag that is not in the migration set, an
   out-of-order pending migration, or an applied migration whose SQL changed
   since it ran. Opt out per run with `--allow-unknown-tags`,
