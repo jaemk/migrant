@@ -125,6 +125,14 @@ With the `tokio` feature, `Migrator::apply_async(self)` and `Config::setup_async
 `apply`/`setup` on tokio's blocking thread pool, so they can be awaited from a runtime thread
 (where the blocking postgres driver panics). A panic inside resumes on the awaiting task.
 
+## MIGRATOR-10
+
+A database without a `__migrant_migrations` table has nothing applied: status queries and
+`Config::reload` read it that way without creating the table. An `Up` run creates the table
+(as `Config::setup` would) under the migration lock before reading applied state, so a fresh
+database needs no separate `setup`. A `Down` run there reverts nothing and leaves the database
+untouched.
+
 Coverage: `migrant_lib/tests/sqlite.rs`, `server_dbs.rs`, `reload_memory.rs`,
 `tests/migrant.rs`; unit tests in `migrant_lib/src/migrator.rs`. MIGRATOR-1 entries:
 `migrant_lib/tests/sqlite.rs` `force_accept_failures_records_failed_migration`,
@@ -132,4 +140,6 @@ Coverage: `migrant_lib/tests/sqlite.rs`, `server_dbs.rs`, `reload_memory.rs`,
 `fake_records_a_repeatable_rerun_without_running_its_sql`. MIGRATOR-4 progress and logs:
 `migrant_lib/tests/progress.rs`. MIGRATOR-9:
 `migrant_lib/tests/async_apply.rs` (sqlite, a panicking migration, and postgres from a
-current-thread runtime).
+current-thread runtime). MIGRATOR-10: `migrant_lib/tests/sqlite.rs`
+`an_up_run_creates_a_missing_migrations_table`,
+`a_down_run_without_a_migrations_table_reverts_nothing`; `server_dbs.rs` `apply_and_unapply`.

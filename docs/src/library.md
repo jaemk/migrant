@@ -35,12 +35,12 @@ let config = Config::with_settings(settings).use_migrations(&[
         .down("drop table users;")
         .boxed(),
 ])?;
-config.setup()?; // create the __migrant_migrations table
 
-// Apply every pending migration. The migrator re-reads applied state from the
-// database itself, so no manual reload is needed before applying. `apply`
-// returns a `Report` of the tags it applied; an empty report means nothing was
-// pending.
+// Apply every pending migration. The migrator creates the
+// `__migrant_migrations` table if it is missing and re-reads applied state
+// from the database itself, so neither `setup` nor `reload` is needed first.
+// `apply` returns a `Report` of the tags it applied; an empty report means
+// nothing was pending.
 let report = Migrator::with_config(&config).apply()?;
 println!("applied {} migration(s)", report.len());
 # Ok(())

@@ -208,7 +208,8 @@ impl Config {
     /// `migration_location`.
     ///
     /// Applied state is read from the database on each call, so no
-    /// `Config::reload` is needed after a `Migrator` run.
+    /// `Config::reload` is needed after a `Migrator` run. A database without
+    /// a `__migrant_migrations` table has nothing applied.
     pub fn migration_statuses(&self) -> Result<Vec<MigrationStatus>> {
         migration_statuses(self)
     }

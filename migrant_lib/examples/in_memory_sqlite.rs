@@ -25,10 +25,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let settings = Settings::configure_sqlite().memory().build()?;
-    let config = Config::with_settings(settings);
-    config.setup()?;
-
-    let config = config.use_migrations(&[
+    let config = Config::with_settings(settings).use_migrations(&[
         EmbeddedMigration::with_tag("create-users-table")
             .up("create table users (id integer primary key, name text);")
             .down("drop table users;")
@@ -39,7 +36,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .boxed(),
     ])?;
 
-    let config = config.reload()?;
+    // `apply` creates the migrations table and reads applied state itself, so
+    // no `setup` or `reload` is needed first.
     Migrator::with_config(&config)
         .all()
         .show_output(false)

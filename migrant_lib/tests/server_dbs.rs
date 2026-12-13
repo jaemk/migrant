@@ -27,8 +27,9 @@ fn parse_conn_str(conn_str: &str, default_port: u16) -> ConnParts {
 }
 
 fn apply_and_unapply(settings: &Settings) {
+    // No `setup`: the migrations table is dropped before this phase, so the
+    // first down run reverts nothing and the up run creates the table.
     let config = Config::with_settings(settings.clone());
-    config.setup().unwrap();
     let config = config
         .use_migrations(&[
             EmbeddedMigration::with_tag("create-users")

@@ -539,13 +539,11 @@ impl Config {
     /// The records are returned in recorded application order (`order by id`),
     /// which is authoritative -- no re-sorting is done. Each tag is still
     /// validated against the active naming rules. The checksum is `None` where
-    /// the column is NULL (programmatic migrations, or legacy rows).
+    /// the column is NULL (programmatic migrations, or legacy rows). A database
+    /// without a migrations table has nothing applied.
     pub(crate) fn load_applied_records(&self) -> Result<Vec<AppliedRecord>> {
         if !self.migration_table_exists()? {
-            bail!(
-                Migration,
-                "`__migrant_migrations` table is missing, maybe try re-setting-up? -> `setup`"
-            )
+            return Ok(Vec::new());
         }
 
         let records = self.with_conn(|conn| conn.applied_records())?;

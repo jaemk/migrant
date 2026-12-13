@@ -300,6 +300,43 @@ fn in_memory_database_end_to_end() {
 }
 
 #[test]
+fn an_up_run_creates_a_missing_migrations_table() {
+    let settings = Settings::configure_sqlite().memory().build().unwrap();
+    let config = migrations_config(&settings);
+    assert!(!table_exists(&config, "__migrant_migrations"));
+    assert_eq!(
+        config.pending_migrations().unwrap(),
+        ["create-users", "seed-users"],
+        "a database without the table has nothing applied"
+    );
+    assert!(
+        !table_exists(&config, "__migrant_migrations"),
+        "reading statuses does not create the table"
+    );
+
+    let report = Migrator::with_config(&config).apply().unwrap();
+    assert_eq!(report.tags(), ["create-users", "seed-users"]);
+    assert_eq!(applied_tags(&config), ["create-users", "seed-users"]);
+    assert_eq!(1, user_count(&config));
+}
+
+#[test]
+fn a_down_run_without_a_migrations_table_reverts_nothing() {
+    let settings = Settings::configure_sqlite().memory().build().unwrap();
+    let config = migrations_config(&settings);
+
+    let report = Migrator::with_config(&config)
+        .direction(Direction::Down)
+        .apply()
+        .unwrap();
+    assert!(report.is_empty());
+    assert!(
+        !table_exists(&config, "__migrant_migrations"),
+        "a down run does not create the table"
+    );
+}
+
+#[test]
 fn in_memory_database_shared_across_clones() {
     let settings = Settings::configure_sqlite().memory().build().unwrap();
     let config = migrations_config(&settings);
@@ -1887,10 +1924,6 @@ fn a_config_can_be_moved_into_a_thread_and_applied_there() {
 fn statuses_read_applied_state_live_without_reload() {
     let settings = Settings::configure_sqlite().memory().build().unwrap();
     let config = migrations_config(&settings);
-    assert!(
-        config.migration_statuses().is_err(),
-        "statuses need the migrations table"
-    );
     config.setup().unwrap();
     assert_eq!(
         config.pending_migrations().unwrap(),
