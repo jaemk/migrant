@@ -101,14 +101,14 @@ fn value_or(explicit: Option<&str>, with_env: bool, env_var: &str, fallback: &st
 /// Resolve an optional path option to its UTF-8 string form for template
 /// substitution.
 ///
-/// An explicitly-provided non-UTF-8 path is rejected with a `PathError`, mirroring
+/// An explicitly-provided non-UTF-8 path is rejected with a `Error::Path`, mirroring
 /// the `SqliteSettingsBuilder::build()` / `ServerSettingsBuilder::build()`
 /// validation so `init` and `build()` agree. A genuinely-absent option yields
 /// `None`, so the normal env/fallback default still applies.
 fn path_opt_str(opt: Option<&Path>) -> Result<Option<&str>> {
     opt.map(|p| {
         p.to_str()
-            .ok_or_else(|| err!(PathError, "Unicode path error: {:?}", p))
+            .ok_or_else(|| err!(Path, "Unicode path error: {:?}", p))
     })
     .transpose()
 }
@@ -381,11 +381,7 @@ impl SettingsFileInitializer {
             )?,
             DatabaseConfigOptions::Sqlite(ref opts) => {
                 let config_dir = config_path.parent().and_then(Path::to_str).ok_or_else(|| {
-                    err!(
-                        PathError,
-                        "Unable to determine config dir: {:?}",
-                        config_path
-                    )
+                    err!(Path, "Unable to determine config dir: {:?}", config_path)
                 })?;
                 SQLITE_CONFIG_TEMPLATE
                     .replace("__CONFIG_DIR__", config_dir)
@@ -420,7 +416,7 @@ impl SettingsFileInitializer {
             let editor = env::var("EDITOR").unwrap_or_else(|_| "vim".to_string());
             let file_path = config_path
                 .to_str()
-                .ok_or_else(|| err!(PathError, "Invalid utf8 path: {:?}", config_path))?;
+                .ok_or_else(|| err!(Path, "Invalid utf8 path: {:?}", config_path))?;
             let command = format!("{} {}", editor, file_path);
             println!(
                 " -- Your config file will be opened with the following command: `{}`",
@@ -456,7 +452,7 @@ mod tests {
     }
 
     /// A non-UTF-8 path explicitly provided to sqlite `init` is rejected with a
-    /// `PathError`, mirroring `SqliteSettingsBuilder::build()`, rather than
+    /// `Error::Path`, mirroring `SqliteSettingsBuilder::build()`, rather than
     /// silently falling back to a default. No settings file is written.
     #[cfg(unix)]
     #[test]
@@ -474,8 +470,8 @@ mod tests {
             .initialize()
             .unwrap_err();
         assert!(
-            matches!(err, Error::PathError(_)),
-            "non-utf8 database_path must be rejected with a PathError, got {err:?}"
+            matches!(err, Error::Path(_)),
+            "non-utf8 database_path must be rejected with Error::Path, got {err:?}"
         );
 
         // A non-UTF-8 migration_location is rejected too (with a valid db path).
@@ -489,8 +485,8 @@ mod tests {
             .initialize()
             .unwrap_err();
         assert!(
-            matches!(err, Error::PathError(_)),
-            "non-utf8 migration_location must be rejected with a PathError, got {err:?}"
+            matches!(err, Error::Path(_)),
+            "non-utf8 migration_location must be rejected with Error::Path, got {err:?}"
         );
 
         // The failed init did not leave a settings file behind.
@@ -523,8 +519,8 @@ mod tests {
             .initialize()
             .unwrap_err();
         assert!(
-            matches!(err, Error::PathError(_)),
-            "non-utf8 server migration_location must be rejected with a PathError, got {err:?}"
+            matches!(err, Error::Path(_)),
+            "non-utf8 server migration_location must be rejected with Error::Path, got {err:?}"
         );
         assert!(
             !dir.path().join(crate::CONFIG_FILE).exists(),

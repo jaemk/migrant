@@ -23,7 +23,29 @@ fn main() {
         .and_then(|dir| run(&dir, &matches));
     if let Err(e) = result {
         eprintln!("Error: {}", e);
+        if let Some(hint) = e.downcast_ref::<migrant_lib::Error>().and_then(hint) {
+            eprintln!("hint: {}", hint);
+        }
         std::process::exit(1);
+    }
+}
+
+/// The CLI flag that opts out of a failed strict check.
+fn hint(err: &migrant_lib::Error) -> Option<&'static str> {
+    use migrant_lib::Error;
+    match err {
+        Error::MigrationNotFound {
+            direction: Direction::Up,
+            ..
+        } => Some("pass `--allow-unknown-tags` to ignore applied migrations that no longer exist"),
+        Error::MigrationOrdering { .. } => {
+            Some("pass `--allow-out-of-order` to apply the earlier pending migrations anyway")
+        }
+        Error::ChecksumMismatch { .. } => Some(
+            "revert the change to the migration, or pass `--allow-checksum-mismatch` to apply \
+             despite it",
+        ),
+        _ => None,
     }
 }
 

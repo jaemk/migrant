@@ -22,21 +22,26 @@ pub(crate) struct PgConn {
 }
 
 fn tls_connector(cert: &Path) -> Result<postgres_native_tls::MakeTlsConnector> {
-    let cert =
-        std::fs::read(cert).map_err(|e| err!(Migration, "postgres cert file error {}", e))?;
+    let cert = std::fs::read(cert).map_err(|e| {
+        err!(
+            Config,
+            "Unable to read ssl_cert_file {}: {}",
+            cert.display(),
+            e
+        )
+    })?;
     let cert = native_tls::Certificate::from_pem(&cert)
-        .map_err(|e| err!(Migration, "postgres cert load error {}", e))?;
+        .map_err(|e| err!(Config, "Invalid ssl_cert_file (expected PEM): {}", e))?;
     let connector = native_tls::TlsConnector::builder()
         .add_root_certificate(cert)
         .build()
-        .map_err(|e| err!(Migration, "postgres tls-connection error {}", e))?;
+        .driver()?;
     Ok(postgres_native_tls::MakeTlsConnector::new(connector))
 }
 
 /// Build a TLS connector that trusts the system's root certificates.
 fn system_tls_connector() -> Result<postgres_native_tls::MakeTlsConnector> {
-    let connector = native_tls::TlsConnector::new()
-        .map_err(|e| err!(Migration, "postgres tls-connection error {}", e))?;
+    let connector = native_tls::TlsConnector::new().driver()?;
     Ok(postgres_native_tls::MakeTlsConnector::new(connector))
 }
 

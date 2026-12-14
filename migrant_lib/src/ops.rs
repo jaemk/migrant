@@ -67,29 +67,27 @@ pub(crate) fn search_for_migrations(mig_root: &Path) -> Result<Vec<FileMigration
         let full_name = dir
             .file_name()
             .and_then(OsStr::to_str)
-            .ok_or_else(|| err!(PathError, "Error extracting file-name from: {:?}", dir))?;
+            .ok_or_else(|| err!(Path, "Error extracting file-name from: {:?}", dir))?;
         if !tags::is_valid_full_tag(full_name) {
-            bail!(
-                TagError,
-                "Invalid migration directory name: {:?} ({}), must follow `[0-9]{{14}}_[a-z0-9_-]+`",
+            return Err(Error::tag_error(
                 full_name,
-                dir.display()
-            )
+                format!(
+                    "migration directory {} must be named `[0-9]{{14}}_[a-z0-9_-]+`",
+                    dir.display()
+                ),
+            ));
         }
-        let (stamp, tag) = full_name.split_once('_').ok_or_else(|| {
-            err!(
-                TagError,
-                "Invalid tag format: {:?}, must follow `<timestamp>_<tag>`",
-                full_name
-            )
-        })?;
+        let (stamp, _) = full_name
+            .split_once('_')
+            .ok_or_else(|| Error::tag_error(full_name, "must follow `<timestamp>_<tag>`"))?;
         if !stamp::is_valid(stamp) {
-            bail!(
-                TagError,
-                "Invalid timestamp {:?}, on tag: {:?}, must be a valid UTC date-time `YYYYMMDDhhmmss`",
-                stamp,
-                full_name
-            )
+            return Err(Error::tag_error(
+                full_name,
+                format!(
+                    "timestamp `{}` must be a valid UTC date-time `YYYYMMDDhhmmss`",
+                    stamp
+                ),
+            ));
         }
 
         let mut up = None;
@@ -102,7 +100,11 @@ pub(crate) fn search_for_migrations(mig_root: &Path) -> Result<Vec<FileMigration
             }
         }
         if up.is_none() {
-            bail!(MigrationNotFound, "Up migration not found for tag: {}", tag)
+            bail!(
+                Migration,
+                "Migration directory {} has no up.sql",
+                dir.display()
+            )
         }
         // A missing `down.sql` is allowed: the migration simply has no down
         // direction to run. Repeatable migrations must have none at all.
@@ -356,11 +358,7 @@ pub fn create_repeatable_migration(config: &Config, tag: &str) -> Result<NewMigr
 /// returning both paths.
 fn create_migration_dir(config: &Config, tag: &str) -> Result<(PathBuf, PathBuf)> {
     if !tags::is_valid_simple_tag(tag) {
-        bail!(
-            Migration,
-            "Invalid tag `{}`. Tags can contain [a-z0-9-]",
-            tag
-        );
+        return Err(Error::tag_error(tag, "tags may only contain `[a-z0-9-]`"));
     }
     let folder = format!("{stamp}_{tag}", stamp = stamp::now(), tag = tag);
 
@@ -575,10 +573,10 @@ pub fn edit(config: &Config, tag: &str, up_down: Direction) -> Result<()> {
     };
     let file = file
         .as_ref()
-        .ok_or_else(|| err!(MigrationNotFound, "{} migration missing", up_down))?;
+        .ok_or_else(|| err!(Migration, "`{}` has no {} migration file", mig.tag, up_down))?;
     let file_path = file
         .to_str()
-        .ok_or_else(|| err!(PathError, "Invalid utf8 path: {:?}", file))?;
+        .ok_or_else(|| err!(Path, "Invalid utf8 path: {:?}", file))?;
 
     let editor = env::var("EDITOR").unwrap_or_else(|_| "vim".to_string());
     println!("* Running: `{} {}`", editor, file_path);
@@ -687,7 +685,9 @@ mod tests {
             .build()
             .unwrap();
         let config = Config::with_settings(settings);
-        assert!(create_migration(&config, "Bad Tag!").is_err());
+        let err = create_migration(&config, "Bad Tag!").unwrap_err();
+        assert!(err.is_tag(), "expected Error::Tag, got: {err:?}");
+        assert_eq!(err.tag(), Some("Bad Tag!"));
     }
 
     #[test]
@@ -789,7 +789,8 @@ mod tests {
         fs::create_dir_all(&bad).unwrap();
         fs::write(bad.join("up.sql"), "select 1;").unwrap();
         let err = search_for_migrations(root).unwrap_err();
-        assert!(err.is_tag_error(), "expected tag error, got: {:?}", err);
+        assert!(err.is_tag(), "expected tag error, got: {:?}", err);
+        assert_eq!(err.tag(), Some("20191301000000_first"));
         assert!(err.to_string().contains("20191301000000"), "{}", err);
     }
 

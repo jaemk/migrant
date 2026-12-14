@@ -9,8 +9,22 @@
 - `FnMigration::in_transaction()` wraps a function migration and its bookkeeping row in one
   transaction
 - `migrant_lib::postgres` and `migrant_lib::mysql` re-export the driver crates
+- `Error::tag()` returns the migration tag an error is about; `Error::is_path()` and
+  `Error::is_io()`
 
 ### Changed
+- `Error::MigrationNotFound { tag, direction }`, `Error::MigrationOrdering { tag, pending }`,
+  `Error::ChecksumMismatch { tag, recorded, current }`, and `Error::Tag { tag, reason }` are
+  struct variants carrying the offending values instead of a message string. These and
+  `Error::MigrationFailed` are `#[non_exhaustive]`. Their messages no longer name the
+  `allow_*` opt-out methods
+- `Error::TagError` is renamed `Error::Tag` (`is_tag_error()` -> `is_tag()`), and
+  `Error::PathError` is renamed `Error::Path`
+- `create_migration`/`create_repeatable_migration` with an invalid tag, and a non-conforming tag
+  recorded in the database, return `Error::Tag` (was `Error::Migration`). An invalid `ForceMode`
+  string and an unreadable or invalid `ssl_cert_file` return `Error::Config` (was
+  `Error::Migration`); a TLS setup failure returns `Error::Driver`. A discovered migration
+  directory with no `up.sql` returns `Error::Migration` (was `Error::MigrationNotFound`)
 - `Migratable::apply_up`/`apply_down` take a `ConnConfig` instead of `&Config`, so a custom
   migration can run SQL in the migrator's transaction
 - `Migratable::tag()` returns `&str`

@@ -66,7 +66,7 @@ impl std::str::FromStr for ForceMode {
             "accept-failures" => ForceMode::AcceptFailures,
             "skip-failures" => ForceMode::SkipFailures,
             _ => bail!(
-                Migration,
+                Config,
                 "Invalid force mode: `{}`. Expected one of: off, accept-failures, skip-failures",
                 s
             ),
@@ -659,11 +659,12 @@ impl Migrator {
                         // part of the versioned sequence and is skipped rather
                         // than treated as a missing down target.
                         None if state.repeatable.contains(tag) => continue,
-                        None => bail!(
-                            MigrationNotFound,
-                            "Applied migration not found in available migrations: {}",
-                            tag
-                        ),
+                        None => {
+                            return Err(Error::MigrationNotFound {
+                                tag: tag.clone(),
+                                direction: Direction::Down,
+                            })
+                        }
                     }
                 }
                 None
@@ -693,12 +694,10 @@ impl Migrator {
                     continue;
                 }
                 if available.position(tag).is_none() {
-                    bail!(
-                        MigrationNotFound,
-                        "Applied migration `{}` is not among the available migrations. \
-                         Pass `allow_unknown_tags(true)` to ignore unknown applied tags.",
-                        tag
-                    )
+                    return Err(Error::MigrationNotFound {
+                        tag: tag.clone(),
+                        direction: Direction::Up,
+                    });
                 }
             }
         }
@@ -717,15 +716,11 @@ impl Migrator {
                     continue;
                 }
                 if state.contains(tag) {
-                    if let Some(ref earlier) = first_unapplied {
-                        bail!(
-                            MigrationOrdering,
-                            "Migration `{}` was applied out of order: it comes after `{}` \
-                             in definition order, which has not been applied. Pass \
-                             `allow_out_of_order(true)` to apply the intervening migrations.",
-                            tag,
-                            earlier
-                        )
+                    if let Some(earlier) = first_unapplied {
+                        return Err(Error::MigrationOrdering {
+                            tag: tag.clone(),
+                            pending: earlier.to_owned(),
+                        });
                     }
                 } else if first_unapplied.is_none() {
                     first_unapplied = Some(tag);
@@ -755,16 +750,11 @@ impl Migrator {
                 if let Some(Some(recorded)) = state.checksums.get(tag) {
                     if let Some(current) = &available.checksums[i] {
                         if recorded != current {
-                            bail!(
-                                ChecksumMismatch,
-                                "Migration `{}` has changed since it was applied: recorded \
-                                 checksum `{}` does not match its current checksum `{}`. Revert \
-                                 the change, or pass `allow_checksum_mismatch(true)` to apply \
-                                 despite the drift.",
-                                tag,
-                                recorded,
-                                current
-                            )
+                            return Err(Error::ChecksumMismatch {
+                                tag: tag.clone(),
+                                recorded: recorded.clone(),
+                                current: current.clone(),
+                            });
                         }
                     }
                 }
@@ -1148,6 +1138,16 @@ mod tests {
     }
 
     #[test]
+    fn force_mode_parses_and_rejects_unknown_modes_as_config_errors() {
+        assert_eq!(
+            "skip-failures".parse::<ForceMode>().unwrap(),
+            ForceMode::SkipFailures
+        );
+        let err = "sometimes".parse::<ForceMode>().unwrap_err();
+        assert!(err.is_config(), "expected Error::Config, got: {err:?}");
+    }
+
+    #[test]
     fn strictness_defaults_are_false() {
         let settings = crate::config::Settings::configure_sqlite()
             .memory()
@@ -1260,7 +1260,7 @@ mod tests {
         let avail = available(&["a", "b"]);
         let applied = tags(&["x", "y"]);
         match next_strict(Direction::Down, &avail, &applied, &no_skips()) {
-            Err(Error::MigrationNotFound(_)) => {}
+            Err(Error::MigrationNotFound { .. }) => {}
             Err(other) => panic!("expected MigrationNotFound, got: {:?}", other),
             Ok(_) => panic!("expected MigrationNotFound error, got Ok"),
         }
@@ -1273,7 +1273,7 @@ mod tests {
         let applied = tags(&["a", "x"]);
         match next_strict(Direction::Up, &avail, &applied, &no_skips()).map(|o| o.map(|m| m.tag()))
         {
-            Err(Error::MigrationNotFound(_)) => {}
+            Err(Error::MigrationNotFound { .. }) => {}
             other => panic!("expected MigrationNotFound, got: {:?}", other),
         }
     }
@@ -1305,15 +1305,9 @@ mod tests {
         let applied = tags(&["a", "c"]);
         match next_strict(Direction::Up, &avail, &applied, &no_skips()).map(|o| o.map(|m| m.tag()))
         {
-            Err(Error::MigrationOrdering(msg)) => {
-                assert!(
-                    msg.contains("c"),
-                    "message should name the out-of-order tag: {msg}"
-                );
-                assert!(
-                    msg.contains("b"),
-                    "message should name the earlier unapplied tag: {msg}"
-                );
+            Err(Error::MigrationOrdering { tag, pending, .. }) => {
+                assert_eq!(tag, "c", "the out-of-order tag");
+                assert_eq!(pending, "b", "the earlier unapplied tag");
             }
             other => panic!("expected MigrationOrdering, got: {:?}", other),
         }
@@ -1362,7 +1356,7 @@ mod tests {
         let avail = available(&["a", "b", "c"]);
         let applied = tags(&["x", "c"]);
         match next_strict(Direction::Up, &avail, &applied, &no_skips()) {
-            Err(Error::MigrationNotFound(_)) => {}
+            Err(Error::MigrationNotFound { .. }) => {}
             other => panic!(
                 "unknown-tag check must take precedence over ordering, got: {:?}",
                 other.map(|o| o.map(|m| m.tag()))
@@ -1386,7 +1380,7 @@ mod tests {
                 ..all_checks()
             },
         ) {
-            Err(Error::MigrationOrdering(_)) => {}
+            Err(Error::MigrationOrdering { .. }) => {}
             other => panic!(
                 "ordering check must remain active when only unknown tags are allowed, got: {:?}",
                 other.map(|o| o.map(|m| m.tag()))
@@ -1410,7 +1404,7 @@ mod tests {
                 ..all_checks()
             },
         ) {
-            Err(Error::MigrationNotFound(_)) => {}
+            Err(Error::MigrationNotFound { .. }) => {}
             other => panic!(
                 "unknown-tag check must remain active when only ordering is allowed, got: {:?}",
                 other.map(|o| o.map(|m| m.tag()))
@@ -1456,7 +1450,7 @@ mod tests {
         // Recorded order: `x` (unknown) then `b`; `b` was skipped this run.
         let applied = tags(&["x", "b"]);
         match next_strict(Direction::Down, &avail, &applied, &skips(&["b"])) {
-            Err(Error::MigrationNotFound(_)) => {}
+            Err(Error::MigrationNotFound { .. }) => {}
             other => panic!(
                 "expected MigrationNotFound for the unknown down target, got: {:?}",
                 other.map(|o| o.map(|m| m.tag()))
@@ -1505,11 +1499,15 @@ mod tests {
         // `a` was recorded with a different checksum than its current up-SQL.
         let recorded = recorded(&[("a", Some("stale-checksum"))]);
         match check_drift(&avail, &applied, &recorded, false) {
-            Err(Error::ChecksumMismatch(msg)) => {
-                assert!(
-                    msg.contains("a"),
-                    "message should name the drifted tag: {msg}"
-                );
+            Err(Error::ChecksumMismatch {
+                tag,
+                recorded,
+                current,
+                ..
+            }) => {
+                assert_eq!(tag, "a");
+                assert_eq!(recorded, "stale-checksum");
+                assert_eq!(current, crate::migration::sha256_hex(b"select 1;"));
             }
             other => panic!("expected ChecksumMismatch, got: {other:?}"),
         }
@@ -1875,7 +1873,7 @@ mod tests {
         // A removed *versioned* tag is still an error, so the exemption is not
         // blanket.
         match check_with_recorded_repeatable(&avail, &applied, &checksums, &no_repeatable()) {
-            Err(Error::MigrationNotFound(_)) => {}
+            Err(Error::MigrationNotFound { .. }) => {}
             other => panic!("expected MigrationNotFound for a removed versioned tag: {other:?}"),
         }
     }
@@ -1893,7 +1891,7 @@ mod tests {
         let still_marked_repeatable = skips(&["a"]);
         match check_with_recorded_repeatable(&avail, &applied, &recorded, &still_marked_repeatable)
         {
-            Err(Error::ChecksumMismatch(_)) => {}
+            Err(Error::ChecksumMismatch { .. }) => {}
             other => panic!("a now-versioned migration must be drift-checked: {other:?}"),
         }
     }

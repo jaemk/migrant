@@ -13,7 +13,7 @@ use super::settings::{DbSettings, ServerSettings, Settings, SqliteSettings};
 fn path_to_string(p: &Path) -> Result<String> {
     p.to_str()
         .map(str::to_owned)
-        .ok_or_else(|| err!(PathError, "Unicode path error: {:?}", p))
+        .ok_or_else(|| err!(Path, "Unicode path error: {:?}", p))
 }
 
 /// Sqlite settings builder
@@ -331,8 +331,8 @@ mod tests {
         let builder = SqliteSettingsBuilder::empty().database_path(&bad);
         let err = builder.build().unwrap_err();
         assert!(
-            matches!(err, Error::PathError(_)),
-            "expected a PathError for a non-utf8 path, got {:?}",
+            matches!(err, Error::Path(_)),
+            "expected Error::Path for a non-utf8 path, got {:?}",
             err
         );
     }
@@ -349,8 +349,8 @@ mod tests {
             .build()
             .unwrap_err();
         assert!(
-            matches!(err, Error::PathError(_)),
-            "expected a PathError for a non-utf8 migration location, got {:?}",
+            matches!(err, Error::Path(_)),
+            "expected Error::Path for a non-utf8 migration location, got {:?}",
             err
         );
     }

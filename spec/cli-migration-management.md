@@ -58,7 +58,9 @@ database has an applied tag not present in the defined migration set, instead of
 `--allow-out-of-order` permits a run to apply migrations out of their defined order, instead of
 erroring. `--allow-checksum-mismatch` permits a run when an already-applied migration's SQL has
 changed since it was recorded (see [checksum-drift-detection.md](checksum-drift-detection.md)),
-instead of erroring.
+instead of erroring. When an `Up` run fails one of these checks, the CLI prints a `hint:` line
+after the error naming the flag that opts out (for a checksum mismatch, also reverting the
+change).
 
 Coverage: `tests/migrant.rs` (kitchen_sink, new_rejects_invalid_tag,
 apply_fake_records_without_running, force_modes_through_the_cli, status_reports_text_and_json),
