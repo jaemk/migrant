@@ -7,6 +7,9 @@
 - `postgres-rustls` feature: postgres TLS through rustls instead of the platform library
 
 ### Changed
+- `apply` creates a missing `__migrant_migrations` table, so a fresh database needs no `setup`
+  first. `status`, `list`, `tui`, and `apply --down` read a database without the table as
+  nothing applied instead of erroring
 - `status --format json` rows carry `pending` (the next `apply` runs it) instead of `stale`,
   plus `drifted`, `applied_at` (unix seconds), `checksum`, and `recorded_checksum`. The summary
   `pending` count includes repeatable re-runs, and the `stale` count is replaced by `drifted`.

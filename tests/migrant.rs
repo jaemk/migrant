@@ -1553,6 +1553,39 @@ fn apply_default_applies_all_pending() {
         .stdout(predicates::str::is_match(r"\[✓\] \d{14}_three").expect("valid regex"));
 }
 
+// CLIMIG: on a database that was never set up, `list` shows everything pending
+// and `apply` creates the migrations table.
+#[test]
+fn apply_without_setup_creates_the_migrations_table() {
+    let dir = sqlite_project();
+    new_migration(
+        dir.path(),
+        "one",
+        "create table no_setup (x integer);",
+        "drop table no_setup;",
+    );
+
+    migrant()
+        .current_dir(dir.path())
+        .arg("list")
+        .assert()
+        .success()
+        .stdout(predicates::str::is_match(r"\[ \] \d{14}_one").expect("valid regex"));
+
+    migrant()
+        .current_dir(dir.path())
+        .arg("apply")
+        .assert()
+        .success();
+
+    migrant()
+        .current_dir(dir.path())
+        .arg("list")
+        .assert()
+        .success()
+        .stdout(predicates::str::is_match(r"\[✓\] \d{14}_one").expect("valid regex"));
+}
+
 // CLIMIG: `apply --step N` applies at most N migrations and stops early once
 // none remain, instead of erroring.
 #[test]

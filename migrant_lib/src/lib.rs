@@ -135,7 +135,6 @@ let settings = migrant_lib::Settings::configure_sqlite()
     .memory()
     .build()?;
 let config = migrant_lib::Config::with_settings(settings);
-config.setup()?;
 # Ok(())
 # }
 ```

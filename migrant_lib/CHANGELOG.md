@@ -29,6 +29,9 @@
   thread pool. The blocking methods document that the postgres driver panics on a runtime thread
 
 ### Changed
+- An `Up` run creates a missing `__migrant_migrations` table, so a fresh database needs no
+  `setup` call. A database without the table reads as nothing applied: `migration_statuses`,
+  `pending_migrations`, `reload`, and a `Down` run no longer error there
 - The `postgres` feature no longer includes TLS; enable `postgres-native-tls` for the previous
   behavior. `all` enables `postgres-native-tls`
 - Postgres `sslmode` follows libpq: `require` encrypts without verifying (or verifies the chain

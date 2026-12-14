@@ -627,6 +627,11 @@ impl Migrator {
     /// database is already up to date (or fully reverted) nothing runs and the
     /// report is empty ([`Report::is_empty`]) -- this is not an error.
     ///
+    /// An `Up` run on a database without a `__migrant_migrations` table
+    /// creates it first, as [`Config::setup`] would, so a fresh database needs
+    /// no separate `setup` call. A `Down` run there reverts nothing and
+    /// returns an empty report.
+    ///
     /// This blocks the calling thread. The postgres driver runs its own tokio
     /// runtime, so calling `apply` from async code on a tokio runtime thread
     /// panics with "Cannot start a runtime from within a runtime"; use
@@ -697,6 +702,15 @@ impl Migrator {
         // -- and the advisory lock with it -- is gone, so a synchronized run
         // must abort rather than continue unserialized.
         let lock_generation = lock.as_ref().map(|_| config.connection_generation());
+
+        // A database that was never set up has no migrations table. An `Up`
+        // run creates it, as `setup` would; a `Down` run reads it as nothing
+        // applied. This runs under the lock so concurrent migrators don't race
+        // to create it.
+        if self.direction == Direction::Up && !config.migration_table_exists()? {
+            info!("Creating the `__migrant_migrations` table");
+            config.setup()?;
+        }
 
         // Re-read applied state from the database on the (locked) connection.
         // This intentionally does not use `Config::reload`, which re-reads the
