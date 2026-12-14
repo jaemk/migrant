@@ -1,0 +1,81 @@
+//! `Config::setup_async` and `Migrator::apply_async` from a tokio runtime.
+#![cfg(all(feature = "tokio", feature = "sqlite"))]
+
+use migrant_lib::{Config, Direction, EmbeddedMigration, Migrator, Settings};
+
+fn migrations() -> Vec<Box<dyn migrant_lib::Migratable>> {
+    vec![EmbeddedMigration::with_tag("async-create-widgets")
+        .up("create table async_widgets (id integer primary key);")
+        .down("drop table async_widgets;")
+        .boxed()]
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn sqlite_applies_and_reverts_from_a_runtime_thread() {
+    let settings = Settings::configure_sqlite().memory().build().unwrap();
+    let config = Config::with_settings(settings)
+        .use_migrations(migrations())
+        .unwrap();
+    assert!(config.setup_async().await.unwrap());
+
+    let report = Migrator::with_config(&config).apply_async().await.unwrap();
+    assert_eq!(report.tags(), ["async-create-widgets"]);
+    let report = Migrator::with_config(&config)
+        .direction(Direction::Down)
+        .apply_async()
+        .await
+        .unwrap();
+    assert_eq!(report.tags(), ["async-create-widgets"]);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_panicking_migration_resumes_on_the_task() {
+    let settings = Settings::configure_sqlite().memory().build().unwrap();
+    let boom = migrant_lib::FnMigration::with_tag("async-boom")
+        .up(|_: migrant_lib::ConnConfig| -> Result<(), migrant_lib::BoxError> { panic!("boom") });
+    let config = Config::with_settings(settings)
+        .use_migrations(&[boom.boxed()])
+        .unwrap();
+    config.setup_async().await.unwrap();
+    let task = tokio::spawn(Migrator::with_config(&config).apply_async());
+    let err = task.await.unwrap_err();
+    assert!(err.is_panic(), "{err:?}");
+}
+
+/// The postgres driver runs its own runtime, so a blocking call from a runtime
+/// thread panics; the async methods move it to the blocking pool. Needs
+/// `POSTGRES_TEST_CONN_STR`.
+#[cfg(feature = "postgres")]
+#[tokio::test(flavor = "current_thread")]
+async fn postgres_applies_from_a_runtime_thread() {
+    let Ok(conn_str) = std::env::var("POSTGRES_TEST_CONN_STR") else {
+        eprintln!("POSTGRES_TEST_CONN_STR not set, skipping");
+        return;
+    };
+    let url = url::Url::parse(&conn_str).unwrap();
+    let settings = Settings::configure_postgres()
+        .database_name(url.path().trim_start_matches('/'))
+        .database_user(url.username())
+        .database_password(url.password().unwrap_or_default())
+        .database_host(url.host_str().unwrap())
+        .database_port(url.port().unwrap_or(5432))
+        .build()
+        .unwrap();
+    let config = Config::with_settings(settings)
+        .use_migrations(migrations())
+        .unwrap();
+    config.setup_async().await.unwrap();
+
+    // Other test binaries share the database and its migrations table.
+    let applied = Migrator::with_config(&config)
+        .allow_unknown_tags(true)
+        .apply_async()
+        .await;
+    let reverted = Migrator::with_config(&config)
+        .direction(Direction::Down)
+        .allow_unknown_tags(true)
+        .apply_async()
+        .await;
+    assert_eq!(applied.unwrap().tags(), ["async-create-widgets"]);
+    assert_eq!(reverted.unwrap().tags(), ["async-create-widgets"]);
+}

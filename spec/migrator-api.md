@@ -105,5 +105,13 @@ re-ran, a subset of `Report::tags()`. A `Down` run never selects a repeatable mi
 `Up` run regardless of checksum. See
 [repeatable-migrations.md](repeatable-migrations.md) REPEAT-12.
 
+## MIGRATOR-9
+
+With the `tokio` feature, `Migrator::apply_async(self)` and `Config::setup_async(&self)` run
+`apply`/`setup` on tokio's blocking thread pool, so they can be awaited from a runtime thread
+(where the blocking postgres driver panics). A panic inside resumes on the awaiting task.
+
 Coverage: `migrant_lib/tests/sqlite.rs`, `server_dbs.rs`, `reload_memory.rs`,
-`tests/migrant.rs`; unit tests in `migrant_lib/src/migrator.rs`.
+`tests/migrant.rs`; unit tests in `migrant_lib/src/migrator.rs`. MIGRATOR-9:
+`migrant_lib/tests/async_apply.rs` (sqlite, a panicking migration, and postgres from a
+current-thread runtime).

@@ -24,6 +24,7 @@
 | `all`       | Enable `sqlite`, `postgres-native-tls`, and `mysql` |
 | `bundled-sqlite` | Enable `sqlite`, compiling and statically linking the sqlite C library |
 | `vendored-openssl` | Statically link OpenSSL for `postgres-native-tls` |
+| `tokio` | `Migrator::apply_async` and `Config::setup_async` |
 
 
 *Notes:*

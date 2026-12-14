@@ -93,6 +93,25 @@ only the most recently applied one, the same as `migrant apply`.
 `AcceptFailures` continues and records the failed migration as applied,
 `SkipFailures` continues without recording it so the next run retries it.
 
+## Async applications
+
+Every `Config` and `Migrator` method that touches the database blocks. The
+postgres driver runs its own tokio runtime, so calling one from a tokio runtime
+thread panics with "Cannot start a runtime from within a runtime". With the
+`tokio` feature, `Config::setup_async` and `Migrator::apply_async` run on tokio's
+blocking thread pool:
+
+```rust
+config.setup_async().await?;
+let report = Migrator::with_config(&config).apply_async().await?;
+```
+
+The async methods close a server database connection before returning. The
+postgres client also blocks when it is dropped, so a `Config` holding a live
+postgres connection must not be dropped on a runtime thread. For anything else,
+wrap the call, and the last use of the `Config`, in
+`tokio::task::spawn_blocking`. A `Config` is cheap to clone into the closure.
+
 ## Errors
 
 Every fallible call returns `migrant_lib::Error`, a `#[non_exhaustive]` enum with

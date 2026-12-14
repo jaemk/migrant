@@ -53,6 +53,7 @@ serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
 tempfile = "3"
 thiserror = "2"
+tokio = { version = "1", default-features = false }
 tokio-postgres-rustls = { version = "0.14", default-features = false }
 toml = "0.9"
 url = "2"

@@ -460,8 +460,37 @@ impl Migrator {
     /// changed (applied for `Up`, reverted for `Down`), in order. When the
     /// database is already up to date (or fully reverted) nothing runs and the
     /// report is empty ([`Report::is_empty`]) -- this is not an error.
+    ///
+    /// This blocks the calling thread. The postgres driver runs its own tokio
+    /// runtime, so calling `apply` from async code on a tokio runtime thread
+    /// panics with "Cannot start a runtime from within a runtime"; use
+    /// `apply_async` (`tokio` feature) or `tokio::task::spawn_blocking` there.
     pub fn apply(&self) -> Result<Report> {
         self.run()
+    }
+
+    /// [`apply`](Self::apply) on tokio's blocking thread pool, for async code.
+    ///
+    /// ```rust,no_run
+    /// # async fn run(config: migrant_lib::Config) -> migrant_lib::Result<()> {
+    /// let report = migrant_lib::Migrator::with_config(&config)
+    ///     .apply_async()
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// A panic in a migration resumes on the awaiting task. A server database
+    /// connection is closed before returning, so the `Config` can be dropped
+    /// on a runtime thread; the next use reconnects.
+    #[cfg(feature = "tokio")]
+    pub async fn apply_async(self) -> Result<Report> {
+        crate::blocking::run(move || {
+            let result = self.apply();
+            self.config.close_server_connection();
+            result
+        })
+        .await
     }
 
     /// The most migrations this run may attempt, `None` for no limit
