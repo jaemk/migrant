@@ -19,6 +19,8 @@
 - `SettingsFileInitializer::database_type()` and `path()`
 - `Migrator::target(tag)` stops an `Up` run after `tag` and a `Down` run at `tag`, leaving it
   applied
+- `Migrator::plan()` returns the `Report` an `apply` would produce, with
+  `MigrationOutcome::Planned` entries, without running or recording anything
 - `Settings::from_url` builds settings from a `postgres://`, `mysql://`, or `sqlite:` URL.
   `PostgresSettingsBuilder::database_url` and `MySqlSettingsBuilder::database_url` fill the
   connection fields from a URL. A settings file can set `database_url` instead of

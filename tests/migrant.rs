@@ -1630,6 +1630,48 @@ fn apply_to_stops_at_the_named_migration() {
         .stderr(predicates::str::contains("nope"));
 }
 
+// CLIMIG: `apply --dry-run` prints the plan and changes nothing.
+#[test]
+fn apply_dry_run_prints_the_plan_without_applying() {
+    let dir = sqlite_project();
+    new_migration(
+        dir.path(),
+        "planned",
+        "create table planned (x integer);",
+        "drop table planned;",
+    );
+    migrant()
+        .current_dir(dir.path())
+        .args(["apply", "--dry-run"])
+        .assert()
+        .success()
+        .stdout(predicates::str::is_match(r"Would apply: \d{14}_planned").expect("valid regex"));
+    migrant()
+        .current_dir(dir.path())
+        .arg("list")
+        .assert()
+        .success()
+        .stdout(predicates::str::is_match(r"\[ \] \d{14}_planned").expect("valid regex"));
+
+    migrant()
+        .current_dir(dir.path())
+        .arg("apply")
+        .assert()
+        .success();
+    migrant()
+        .current_dir(dir.path())
+        .args(["apply", "--dry-run"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("Nothing to apply"));
+    migrant()
+        .current_dir(dir.path())
+        .args(["apply", "--down", "--dry-run"])
+        .assert()
+        .success()
+        .stdout(predicates::str::is_match(r"Would revert: \d{14}_planned").expect("valid regex"));
+}
+
 // CLIMIG: a `Migrant.toml` can connect through `database_url`.
 #[test]
 fn database_url_settings_file_applies() {

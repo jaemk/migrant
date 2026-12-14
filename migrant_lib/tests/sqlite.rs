@@ -1855,6 +1855,51 @@ fn target_skips_repeatable_migrations() {
 }
 
 #[test]
+fn plan_lists_what_apply_would_run_without_running_it() {
+    let settings = Settings::configure_sqlite().memory().build().unwrap();
+    let config = repeatable_config(&settings, "insert into roles (name) values ('admin');");
+
+    let plan = Migrator::with_config(&config).plan().unwrap();
+    assert_eq!(plan.tags(), ["create-roles", "seed-roles"]);
+    assert_eq!(plan.repeatable_tags(), ["seed-roles"]);
+    assert!(plan
+        .entries()
+        .iter()
+        .all(|e| e.outcome() == MigrationOutcome::Planned));
+    assert!(
+        !table_exists(&config, "__migrant_migrations"),
+        "a plan creates no table"
+    );
+
+    let report = Migrator::with_config(&config).apply().unwrap();
+    assert_eq!(report.tags(), plan.tags());
+    assert!(Migrator::with_config(&config).plan().unwrap().is_empty());
+
+    let plan = Migrator::with_config(&config)
+        .direction(Direction::Down)
+        .all()
+        .plan()
+        .unwrap();
+    assert_eq!(plan.tags(), ["create-roles"]);
+    assert!(applied_tags(&config).contains(&"create-roles".to_string()));
+}
+
+#[test]
+fn plan_runs_the_same_checks_as_apply() {
+    let config = abc_config();
+    Migrator::with_config(&config).apply().unwrap();
+    raw_insert_tag(&config, "unknown");
+    let err = Migrator::with_config(&config).plan().unwrap_err();
+    assert!(err.is_migration_not_found(), "{err:?}");
+
+    let err = Migrator::with_config(&config)
+        .target("missing")
+        .plan()
+        .unwrap_err();
+    assert!(err.is_tag(), "{err:?}");
+}
+
+#[test]
 fn step_bounds_a_run_in_either_direction() {
     let config = abc_config();
 
