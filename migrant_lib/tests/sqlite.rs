@@ -1829,3 +1829,64 @@ fn statuses_read_applied_state_live_without_reload() {
         ["seed-users"]
     );
 }
+
+/// A run reads each migration's tag and checksum a bounded number of times,
+/// not once per migration per step, so its cost grows linearly with the
+/// number of migrations (it was cubic: 800 migrations took seconds).
+#[test]
+fn a_run_reads_each_migration_a_bounded_number_of_times() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    #[derive(Clone)]
+    struct Counted {
+        tag: String,
+        tags: Arc<AtomicUsize>,
+        checksums: Arc<AtomicUsize>,
+    }
+    impl Migratable for Counted {
+        fn tag(&self) -> String {
+            self.tags.fetch_add(1, Ordering::Relaxed);
+            self.tag.clone()
+        }
+        fn checksum(&self) -> Option<String> {
+            self.checksums.fetch_add(1, Ordering::Relaxed);
+            Some(self.tag.clone())
+        }
+    }
+
+    const N: usize = 200;
+    let tags = Arc::new(AtomicUsize::new(0));
+    let checksums = Arc::new(AtomicUsize::new(0));
+    let migrations: Vec<Box<dyn Migratable>> = (0..N)
+        .map(|i| {
+            Box::new(Counted {
+                tag: format!("m{i:04}"),
+                tags: tags.clone(),
+                checksums: checksums.clone(),
+            }) as Box<dyn Migratable>
+        })
+        .collect();
+    let settings = Settings::configure_sqlite().memory().build().unwrap();
+    let config = Config::with_settings(settings)
+        .use_migrations(&migrations)
+        .unwrap();
+    config.setup().unwrap();
+    tags.store(0, Ordering::Relaxed);
+    checksums.store(0, Ordering::Relaxed);
+
+    let report = Migrator::with_config(&config).apply().unwrap();
+    assert_eq!(report.len(), N);
+    let (tags, checksums) = (
+        tags.load(Ordering::Relaxed),
+        checksums.load(Ordering::Relaxed),
+    );
+    assert!(
+        tags <= 10 * N,
+        "tag() called {tags} times for {N} migrations"
+    );
+    assert!(
+        checksums <= 2 * N,
+        "checksum() called {checksums} times for {N} migrations"
+    );
+}

@@ -71,24 +71,34 @@ pub(crate) struct LegacyPlan {
 /// one available tag), or the available tag is already recorded exactly.
 /// Non-timestamped tags are never rewritten.
 pub(crate) fn plan_legacy_matches(applied: &[String], available: &[String]) -> LegacyPlan {
+    use std::collections::{HashMap, HashSet};
+
+    let applied_set: HashSet<&str> = applied.iter().map(String::as_str).collect();
+    let available_set: HashSet<&str> = available.iter().map(String::as_str).collect();
+    // Legacy-truncated form -> the available tags that truncate to it
+    let mut by_legacy: HashMap<&str, Vec<&String>> = HashMap::new();
+    for full in available {
+        if let Some(legacy) = legacy_truncated(full) {
+            by_legacy.entry(legacy).or_default().push(full);
+        }
+    }
+    let mut claimed: HashSet<&str> = HashSet::new();
+
     let mut plan = LegacyPlan::default();
     for tag in applied {
-        if available.contains(tag) || !is_valid_full_tag(tag) {
+        if available_set.contains(tag.as_str()) || !is_valid_full_tag(tag) {
             continue;
         }
-        let mut candidates = available
-            .iter()
-            .filter(|a| legacy_truncated(a) == Some(tag.as_str()));
-        match (candidates.next(), candidates.next()) {
-            (None, _) => {}
-            (Some(full), None) => {
-                let taken = applied.contains(full)
-                    || plan.rewrites.iter().any(|(_, claimed)| claimed == full);
+        match by_legacy.get(tag.as_str()).map(Vec::as_slice) {
+            None | Some([]) => {}
+            Some([full]) => {
+                let taken = applied_set.contains(full.as_str()) || claimed.contains(full.as_str());
                 if !taken {
-                    plan.rewrites.push((tag.clone(), full.clone()));
+                    claimed.insert(full);
+                    plan.rewrites.push((tag.clone(), (*full).clone()));
                 }
             }
-            (Some(_), Some(_)) => plan.ambiguous.push(tag.clone()),
+            Some(_) => plan.ambiguous.push(tag.clone()),
         }
     }
     plan

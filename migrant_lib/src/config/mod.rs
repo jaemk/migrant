@@ -461,6 +461,31 @@ impl Config {
         Ok(())
     }
 
+    /// Reflect a bookkeeping row this process just inserted or updated in the
+    /// in-memory applied state, as `refresh_applied` would read it back.
+    pub(crate) fn note_applied(&mut self, tag: &str, checksum: Option<&str>, repeatable: bool) {
+        let checksum = checksum.map(str::to_owned);
+        if self
+            .recorded_checksums
+            .insert(tag.to_owned(), checksum)
+            .is_none()
+        {
+            self.applied.push(tag.to_owned());
+        }
+        if repeatable {
+            self.recorded_repeatable.insert(tag.to_owned());
+        }
+    }
+
+    /// Reflect a bookkeeping row this process just deleted in the in-memory
+    /// applied state, as `refresh_applied` would read it back.
+    pub(crate) fn note_reverted(&mut self, tag: &str) {
+        self.applied.retain(|t| t != tag);
+        self.recorded_checksums.remove(tag);
+        self.recorded_repeatable.remove(tag);
+        self.legacy_recorded.remove(tag);
+    }
+
     /// Load the applied migrations from the database migration table.
     ///
     /// The records are returned in recorded application order (`order by id`),
