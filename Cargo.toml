@@ -47,10 +47,13 @@ percent-encoding = "2"
 postgres = "0.19"
 postgres-native-tls = "0.5"
 rusqlite = "0.44"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-native-certs = "0.8"
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
 tempfile = "3"
 thiserror = "2"
+tokio-postgres-rustls = { version = "0.14", default-features = false }
 toml = "0.9"
 url = "2"
 walkdir = "2"
@@ -76,7 +79,9 @@ tempfile = { workspace = true }
 [features]
 default = []
 sqlite = ["migrant_lib/sqlite", "migrant_lib/bundled-sqlite"]
-postgres = ["migrant_lib/postgres"]
+postgres = ["migrant_lib/postgres-native-tls"]
+# postgres TLS through rustls instead of the platform library
+postgres-rustls = ["migrant_lib/postgres-rustls"]
 mysql = ["migrant_lib/mysql"]
 update = ["dep:self_update"]
 vendored-openssl = ["migrant_lib/vendored-openssl"]

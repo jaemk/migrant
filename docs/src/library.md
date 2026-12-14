@@ -2,11 +2,13 @@
 
 `migrant_lib` embeds migration management in your own program. The CLI is a thin
 wrapper around it, so anything the CLI does can be done from Rust. Enable a
-backend feature (`sqlite`, `postgres`, `mysql`, or `all`):
+backend feature (`sqlite`, `postgres`, `mysql`, or `all`). `postgres` has no TLS;
+use `postgres-native-tls` or `postgres-rustls` to connect with `sslmode`
+(see [Database backends](backends.md)):
 
 ```toml
 [dependencies]
-migrant_lib = { version = "1.0.0-rc.5", features = ["postgres"] }
+migrant_lib = { version = "1.0.0-rc.5", features = ["postgres-native-tls"] }
 ```
 
 ## The pieces

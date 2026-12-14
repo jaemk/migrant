@@ -50,5 +50,19 @@ Settings::configure_sqlite()
 Validation of their values (e.g. an empty path) is deferred to `build()`, which still returns
 `Result<Settings>`.
 
+## SETTIN-7
+
+A postgres `sslmode` in `database_params` follows libpq. Absent or `disable` connects without
+TLS, except that an absent `sslmode` with `ssl_cert_file` set acts as `verify-full`. `prefer`
+uses TLS when the server offers it and verifies nothing. `require` verifies nothing, or the
+chain when `ssl_cert_file` is set. `verify-ca` verifies the chain and `verify-full` the chain
+and the hostname. The chain is checked against `ssl_cert_file` when set (and only it), otherwise
+the system roots. Any other value is `Error::Config`. TLS comes from the `postgres-native-tls`
+or `postgres-rustls` feature (rustls when both are enabled); the `postgres` feature alone
+returns `Error::FeatureRequired` for a TLS `sslmode`. `Config::setup` returns settings and
+feature errors unchanged rather than as a connection failure.
+
 Coverage: `migrant_lib/tests/server_dbs.rs`, `sqlite.rs`; unit tests in
-`migrant_lib/src/config/builders.rs`. `ssl_cert_file` has no dedicated test.
+`migrant_lib/src/config/builders.rs`. SETTIN-7: `migrant_lib/tests/pg_tls.rs` against a TLS
+server from `migrant_lib/tls-postgres.sh` (both backends, and `postgres` without TLS), and unit
+tests in `migrant_lib/src/drivers/pg_tls.rs`.

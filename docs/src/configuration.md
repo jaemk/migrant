@@ -67,8 +67,7 @@ resolves `env:` references from the process environment as-is, so load any
 for SQLite). Credentials and parameters are percent-encoded, so special
 characters in passwords and params are safe.
 
-For PostgreSQL, TLS is selected from the connection: `sslmode=disable` (or an
-absent `sslmode`) connects without TLS; any other `sslmode`
-(`prefer`/`require`/`verify-ca`/`verify-full`) connects with TLS using the system
-trust roots. `ssl_cert_file` verifies the server against a specific root
-certificate instead. See [Database backends](backends.md).
+For PostgreSQL, `sslmode` follows libpq: `require` encrypts without verifying,
+`verify-ca` verifies the certificate chain, and `verify-full` also verifies the
+hostname. `ssl_cert_file` sets the root certificate to verify against instead of
+the system roots. See [Database backends](backends.md).

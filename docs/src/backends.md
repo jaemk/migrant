@@ -6,10 +6,11 @@ you only build the drivers you need.
 | Database | CLI feature | Library feature | Driver |
 |----------|-------------|-----------------|--------|
 | SQLite | `sqlite` | `sqlite` | rusqlite |
-| PostgreSQL | `postgres` | `postgres` | postgres |
+| PostgreSQL | `postgres`, `postgres-rustls` | `postgres`, `postgres-native-tls`, `postgres-rustls` | postgres |
 | MySQL | `mysql` | `mysql` | mysql |
 
-The library also has `all` to enable all three, and `bundled-sqlite` to enable
+The library also has `all` to enable `sqlite`, `postgres-native-tls`, and
+`mysql`, and `bundled-sqlite` to enable
 `sqlite` with the SQLite C library compiled in. No backend is enabled by
 default; invoking an operation whose feature is disabled returns
 `Error::FeatureRequired` rather than panicking.
@@ -36,14 +37,26 @@ transaction block (`CREATE INDEX CONCURRENTLY`, `ALTER TYPE ... ADD VALUE`,
 `VACUUM`, and similar). Opt those migrations out with the
 `-- migrant:no-transaction` directive; see [Transactions](transactions.md).
 
-TLS is chosen from the connection string's `sslmode`:
+The library's `postgres` feature has no TLS. Add a TLS backend with
+`postgres-native-tls` (OpenSSL, Secure Transport, or SChannel) or
+`postgres-rustls` (rustls with the system roots). With both enabled, rustls is
+used. The CLI's `postgres` feature includes `postgres-native-tls`, and its
+`postgres-rustls` feature switches to rustls.
 
-- absent or `sslmode=disable`: no TLS (the default).
-- any other value (`prefer`/`require`/`verify-ca`/`verify-full`): TLS using the
-  system trust roots.
-- `ssl_cert_file` in the config: verify the server against that root certificate.
+`sslmode` (in `database_params`) follows libpq. The chain is verified against
+`ssl_cert_file` when set, otherwise the system roots:
 
-The `postgres` driver needs `libpq`'s dev package (`libpq-dev`) to build.
+| `sslmode` | TLS | verifies |
+|-----------|-----|----------|
+| absent | no | as `verify-full` when `ssl_cert_file` is set |
+| `disable` | no | - |
+| `prefer` | if the server offers it | nothing |
+| `require` | yes | nothing, or the chain when `ssl_cert_file` is set |
+| `verify-ca` | yes | the chain |
+| `verify-full` | yes | the chain and the hostname |
+
+Any other `sslmode` is an `Error::Config`. A TLS `sslmode` without a TLS backend
+is `Error::FeatureRequired`.
 
 ## MySQL / MariaDB
 
