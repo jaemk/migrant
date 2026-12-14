@@ -37,6 +37,31 @@ fn open_in_editor(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Resolve an `apply --to` argument to a migration tag: a full tag, or the
+/// name after a timestamp when exactly one migration has that name. Anything
+/// else is passed through for the migrator to reject.
+pub fn resolve_tag(config: &Config, arg: &str) -> Result<String> {
+    let migrations = migrant_lib::discover_migrations(config.migration_location()?)?;
+    let tags: Vec<&str> = migrations.iter().map(FileMigration::tag).collect();
+    if tags.contains(&arg) {
+        return Ok(arg.to_owned());
+    }
+    let named: Vec<&str> = tags
+        .into_iter()
+        .filter(|tag| tag.split_once('_').is_some_and(|(_, name)| name == arg))
+        .collect();
+    match named.as_slice() {
+        [tag] => Ok((*tag).to_owned()),
+        [] => Ok(arg.to_owned()),
+        _ => Err(format!(
+            "`{}` names more than one migration: {}",
+            arg,
+            named.join(", ")
+        )
+        .into()),
+    }
+}
+
 /// Write a `Migrant.toml` template to `dir`.
 ///
 /// When `interactive`, the location is confirmed, the database type is

@@ -17,6 +17,8 @@
 - `discover_migrations(dir)` returns the `FileMigration`s under a directory in apply order.
   `FileMigration::tag()` (no `Migratable` import needed), `up_path()`, and `down_path()`
 - `SettingsFileInitializer::database_type()` and `path()`
+- `Migrator::target(tag)` stops an `Up` run after `tag` and a `Down` run at `tag`, leaving it
+  applied
 - `Settings::from_url` builds settings from a `postgres://`, `mysql://`, or `sqlite:` URL.
   `PostgresSettingsBuilder::database_url` and `MySqlSettingsBuilder::database_url` fill the
   connection fields from a URL. A settings file can set `database_url` instead of

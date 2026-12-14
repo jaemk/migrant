@@ -1,6 +1,6 @@
 # Migrator API
 
-Migrator builder: direction, all, step, force, fake, show_output, synchronized, apply.
+Migrator builder: direction, all, step, target, force, fake, show_output, synchronized, apply.
 
 ## MIGRATOR-1
 
@@ -133,6 +133,15 @@ A database without a `__migrant_migrations` table has nothing applied: status qu
 database needs no separate `setup`. A `Down` run there reverts nothing and leaves the database
 untouched.
 
+## MIGRATOR-11
+
+`target(tag)` stops a run at a versioned migration. An `Up` run applies the pending versioned
+migrations up to and including `tag` in definition order, and selects no repeatable
+migrations. A `Down` run reverts the migrations recorded after `tag`, most recent first, and
+leaves `tag` applied; with no `step` it reverts all of them instead of one. `step(n)` bounds
+either direction. A `tag` that is not an available migration, is repeatable, or (for `Down`)
+is not applied is `Error::Tag` before anything runs.
+
 Coverage: `migrant_lib/tests/sqlite.rs`, `server_dbs.rs`, `reload_memory.rs`,
 `tests/migrant.rs`; unit tests in `migrant_lib/src/migrator.rs`. MIGRATOR-1 entries:
 `migrant_lib/tests/sqlite.rs` `force_accept_failures_records_failed_migration`,
@@ -143,3 +152,4 @@ Coverage: `migrant_lib/tests/sqlite.rs`, `server_dbs.rs`, `reload_memory.rs`,
 current-thread runtime). MIGRATOR-10: `migrant_lib/tests/sqlite.rs`
 `an_up_run_creates_a_missing_migrations_table`,
 `a_down_run_without_a_migrations_table_reverts_nothing`; `server_dbs.rs` `apply_and_unapply`.
+MIGRATOR-11: `migrant_lib/tests/sqlite.rs` `target_*`.

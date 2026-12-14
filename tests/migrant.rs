@@ -1586,6 +1586,50 @@ fn apply_without_setup_creates_the_migrations_table() {
         .stdout(predicates::str::is_match(r"\[✓\] \d{14}_one").expect("valid regex"));
 }
 
+// CLIMIG: `apply --to` takes a tag's name without its timestamp, applies
+// through it going up, and reverts back to it going down.
+#[test]
+fn apply_to_stops_at_the_named_migration() {
+    let dir = sqlite_project();
+    // Created in name order, which is also apply order when they share a
+    // timestamp second.
+    for name in ["first", "second", "third"] {
+        new_migration(
+            dir.path(),
+            name,
+            &format!("create table to_{name} (x integer);"),
+            &format!("drop table to_{name};"),
+        );
+    }
+    migrant()
+        .current_dir(dir.path())
+        .args(["apply", "--to", "second"])
+        .assert()
+        .success()
+        .stdout(predicates::str::is_match(r"\[✓\] \d{14}_second").expect("valid regex"))
+        .stdout(predicates::str::is_match(r"\[ \] \d{14}_third").expect("valid regex"));
+
+    migrant()
+        .current_dir(dir.path())
+        .arg("apply")
+        .assert()
+        .success();
+    migrant()
+        .current_dir(dir.path())
+        .args(["apply", "--down", "--to", "first"])
+        .assert()
+        .success()
+        .stdout(predicates::str::is_match(r"\[✓\] \d{14}_first").expect("valid regex"))
+        .stdout(predicates::str::is_match(r"\[ \] \d{14}_second").expect("valid regex"));
+
+    migrant()
+        .current_dir(dir.path())
+        .args(["apply", "--to", "nope"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("nope"));
+}
+
 // CLIMIG: a `Migrant.toml` can connect through `database_url`.
 #[test]
 fn database_url_settings_file_applies() {

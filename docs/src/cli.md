@@ -55,10 +55,14 @@ run from anywhere inside the project; migrant searches upward for the config.
   (counted as both applied and pending). An applied migration whose SQL changed
   is annotated `(changed since applied)`.
 
-`migrant apply [--down] [--step <N> | --all] [--force[=<mode>]] [--fake] [--no-sync] [--rerun-repeatable] [--allow-unknown-tags] [--allow-out-of-order] [--allow-checksum-mismatch]`
+`migrant apply [--down] [--step <N> | --all] [--to <TAG>] [--force[=<mode>]] [--fake] [--no-sync] [--rerun-repeatable] [--allow-unknown-tags] [--allow-out-of-order] [--allow-checksum-mismatch]`
 : Apply every pending migration. `--down` reverts instead of applying, and
   defaults to a single migration. `--step N` limits either direction to N, and
   `--all` runs every remaining one (`--down --all` reverts everything).
+  `--to TAG` stops at a migration, named by its full tag or by its name without
+  the timestamp: going up it applies through TAG and skips repeatable
+  migrations; with `--down` it reverts everything applied after TAG and leaves
+  TAG applied. `--step` still bounds it.
   `--force` continues past a failed migration: bare `--force` (or
   `--force=accept-failures`) records the failed migration as applied anyway, so
   it is not retried on later runs; `--force=skip-failures` leaves it unrecorded

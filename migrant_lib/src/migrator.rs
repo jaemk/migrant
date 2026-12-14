@@ -400,6 +400,7 @@ pub struct Migrator {
     allow_out_of_order: bool,
     allow_checksum_mismatch: bool,
     rerun_repeatable: bool,
+    target: Option<String>,
     observer: Option<Observer>,
 }
 
@@ -452,6 +453,7 @@ impl Migrator {
             allow_out_of_order: false,
             allow_checksum_mismatch: false,
             rerun_repeatable: false,
+            target: None,
             observer: None,
         }
     }
@@ -532,6 +534,34 @@ impl Migrator {
     /// Overrides [`all`](Migrator::all); the last of the two set wins.
     pub fn step(mut self, n: usize) -> Self {
         self.steps = Steps::Max(n);
+        self
+    }
+
+    /// Stop at the versioned migration tagged `tag`.
+    ///
+    /// An `Up` run applies the pending versioned migrations up to and
+    /// including `tag`, in definition order, and runs no repeatable
+    /// migrations. A `Down` run reverts the migrations applied after `tag`,
+    /// most recent first, and leaves `tag` applied; it reverts all of them
+    /// unless [`step`](Migrator::step) is set. `step` bounds either direction.
+    ///
+    /// `apply` returns `Error::Tag` when `tag` is not an available versioned
+    /// migration, or for a `Down` run when it is not applied.
+    ///
+    /// ```rust,no_run
+    /// # fn run(config: &migrant_lib::Config) -> migrant_lib::Result<()> {
+    /// use migrant_lib::{Direction, Migrator};
+    ///
+    /// // roll back to `create-users`, keeping it applied
+    /// Migrator::with_config(config)
+    ///     .direction(Direction::Down)
+    ///     .target("create-users")
+    ///     .apply()?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn target(mut self, tag: impl Into<String>) -> Self {
+        self.target = Some(tag.into());
         self
     }
 
@@ -669,6 +699,7 @@ impl Migrator {
         match self.steps {
             Steps::All => None,
             Steps::Max(n) => Some(n),
+            Steps::Default if self.target.is_some() => None,
             Steps::Default => match self.direction {
                 Direction::Up => None,
                 Direction::Down => Some(1),
@@ -726,6 +757,9 @@ impl Migrator {
         // nothing needs re-reading between steps.
         let migrations = Self::available_migrations(&config)?;
         let available = Available::new(&migrations);
+        if let Some(target) = &self.target {
+            Self::check_target(self.direction, &available, &config.applied, target)?;
+        }
 
         // Tags that failed under `ForceMode::SkipFailures`, excluded from
         // migration selection for the remainder of this run.
@@ -801,6 +835,30 @@ impl Migrator {
         Ok(migrations)
     }
 
+    /// A target must be an available versioned migration, and an applied one
+    /// for a `Down` run.
+    fn check_target(
+        direction: Direction,
+        available: &Available<'_>,
+        applied: &[String],
+        target: &str,
+    ) -> Result<()> {
+        match available.position(target) {
+            None => Err(Error::tag_error(
+                target,
+                "the target is not an available migration",
+            )),
+            Some(i) if available.repeatable[i] => Err(Error::tag_error(
+                target,
+                "the target is a repeatable migration",
+            )),
+            Some(_) if direction == Direction::Down && !applied.iter().any(|t| t == target) => {
+                Err(Error::tag_error(target, "the down target is not applied"))
+            }
+            Some(_) => Ok(()),
+        }
+    }
+
     /// Return the next available up or down migration, excluding any tags
     /// skipped earlier in this run (`ForceMode::SkipFailures`) or already re-run
     /// this run (repeatable migrations).
@@ -811,6 +869,10 @@ impl Migrator {
     /// definition order; only once none remain are the stale repeatable
     /// migrations selected, also in definition order. `rerun_repeatable` treats
     /// every repeatable migration as stale.
+    ///
+    /// A `target` (checked by `check_target`) stops an `Up` run after it and
+    /// before the repeatable migrations, and a `Down` run when it is the most
+    /// recently applied migration.
     fn next_available<'a>(
         direction: Direction,
         available: &Available<'a>,
@@ -818,11 +880,15 @@ impl Migrator {
         exclusions: RunExclusions<'_>,
         checks: StrictChecks,
         rerun_repeatable: bool,
+        target: Option<&str>,
     ) -> Result<Option<&'a dyn Migratable>> {
         Ok(match direction {
             Direction::Up => {
                 Self::check_applied_consistency(available, state, exclusions.skipped, checks)?;
-                let pending = (0..available.len()).find(|&i| {
+                let end = target
+                    .and_then(|t| available.position(t))
+                    .map_or(available.len(), |i| i + 1);
+                let pending = (0..end).find(|&i| {
                     let tag = &available.tags[i];
                     !available.repeatable[i]
                         && !state.contains(tag)
@@ -830,6 +896,9 @@ impl Migrator {
                 });
                 if let Some(i) = pending {
                     return Ok(Some(available.get(i)));
+                }
+                if target.is_some() {
+                    return Ok(None);
                 }
                 // Every pending versioned migration has been applied, so the
                 // repeatable migrations whose SQL changed (or that have never
@@ -852,6 +921,9 @@ impl Migrator {
                 // absent from the available set is a hard error, matching the
                 // previous behavior.
                 for tag in state.tags.iter().rev() {
+                    if target == Some(tag.as_str()) {
+                        break;
+                    }
                     if exclusions.skipped.contains(tag) {
                         continue;
                     }
@@ -1001,6 +1073,7 @@ impl Migrator {
                 allow_checksum_mismatch: self.allow_checksum_mismatch,
             },
             self.rerun_repeatable,
+            self.target.as_deref(),
         )? {
             Some(next) => next,
             None => return Ok(Step::Complete),
@@ -1287,6 +1360,7 @@ mod tests {
             no_exclusions(skipped, &ran),
             all_checks(),
             false,
+            None,
         )
     }
 
@@ -1308,6 +1382,7 @@ mod tests {
             no_exclusions(&skipped, &ran),
             checks,
             false,
+            None,
         )
     }
 
@@ -1348,6 +1423,7 @@ mod tests {
             no_exclusions(&skipped, ran_repeatable),
             all_checks(),
             rerun_repeatable,
+            None,
         )
     }
 
@@ -2157,6 +2233,7 @@ mod tests {
             no_exclusions(&skipped, &ran),
             all_checks(),
             false,
+            None,
         )
         .unwrap()
         .expect("expected a down migration");
@@ -2186,6 +2263,7 @@ mod tests {
             no_exclusions(&skipped, &ran),
             all_checks(),
             false,
+            None,
         )
         .unwrap()
         .expect("expected a down migration");
