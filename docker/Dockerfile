@@ -3,10 +3,10 @@
 # The Linux musl release build is fully static (its openssl is vendored), so it
 # runs on a bare alpine base with only CA certificates added for TLS.
 #
-# Build arg `MIGRANT_VERSION` is the full CLI release tag, e.g. `cli-v1.0.0-rc.5`.
+# Build arg `MIGRANT_VERSION` is the full CLI release tag, e.g. `cli-v1.0.0-rc.6`.
 # The release workflow builds this automatically; to build by hand:
 #   docker build -t migrant docker \
-#     --build-arg MIGRANT_VERSION=cli-v1.0.0-rc.5
+#     --build-arg MIGRANT_VERSION=cli-v1.0.0-rc.6
 FROM alpine:3.20
 
 ARG MIGRANT_VERSION

@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.0-rc.6]
 ### Added
 - `apply --all` runs every remaining migration in the chosen direction, so `apply --down --all`
   reverts every applied migration. It conflicts with `--step`
@@ -21,6 +21,7 @@
   completions. `self bash-completions` is hidden but still works
 
 ### Changed
+- Update `migrant_lib` to 1.0.0-rc.6. See the migrant_lib changelog
 - `apply` creates a missing `__migrant_migrations` table, so a fresh database needs no `setup`
   first. `status`, `list`, `tui`, and `apply --down` read a database without the table as
   nothing applied instead of erroring
