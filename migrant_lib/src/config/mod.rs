@@ -708,6 +708,10 @@ impl Config {
 
     /// Return the absolute path to the database file. This is intended for
     /// sqlite databases only. In-memory sqlite databases return `:memory:`.
+    ///
+    /// A relative path is resolved like [`migration_location`](Config::migration_location):
+    /// relative to the settings file's directory if a settings file exists, or
+    /// the current directory otherwise.
     pub fn database_path(&self) -> Result<PathBuf> {
         if self.settings.inner.is_memory_sqlite() {
             return Ok(PathBuf::from(SQLITE_MEMORY_PATH));
@@ -716,10 +720,7 @@ impl Config {
         if path.is_absolute() {
             Ok(path)
         } else {
-            match self.settings_path.as_ref() {
-                None => bail!(Config, "Settings path not specified"),
-                Some(_) => Ok(self.relative_base_dir()?.join(path)),
-            }
+            Ok(self.relative_base_dir()?.join(path))
         }
     }
 

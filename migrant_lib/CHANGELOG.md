@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+### Fixed
+- Postgres: `Config::setup` creates the migrations table when a `__migrant_migrations` table
+  exists only in another schema. The existence check resolves the table through the session's
+  `search_path`, like every other statement, instead of matching it in any schema
+- A relative sqlite `database_path` given to `Settings::configure_sqlite()` resolves against the
+  current directory when there is no settings file, like `migration_location`, instead of
+  failing `build()`
+
 ## [1.0.0-rc.5]
 ### Added
 - `Error::Driver` holds a database driver error boxed as

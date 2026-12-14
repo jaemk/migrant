@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+### Fixed
+- Postgres: `setup` creates the migrations table when a `__migrant_migrations` table exists only
+  in another schema
+
 ## [1.0.0-rc.5]
 ### Changed
 - An unparseable `Migrant.toml` is reported as a config error naming the file

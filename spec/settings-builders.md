@@ -5,7 +5,8 @@ Typed builders for sqlite, postgres, and mysql settings.
 ## SETTIN-1
 
 `Settings::configure_sqlite()` returns a `SqliteSettingsBuilder` with `database_path`
-(absolute, or relative to the config file), `memory()` for an in-memory database, and
+(absolute, or relative to the config file's directory, or to the current directory when there
+is no config file, the same as `migration_location`), `memory()` for an in-memory database, and
 `migration_location`. `database_path` and `migration_location` are infallible setters;
 invalid values (e.g. an empty path) surface as an error from `build()`, not from the setter.
 
