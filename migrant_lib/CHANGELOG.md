@@ -94,8 +94,7 @@
   failing `build()`
 - `Migrator::apply` reads the migration set and applied state once per run instead of once per
   migration, and computes each migration's tag and checksum once, so a run's cost grows linearly
-  with the number of migrations (800 migrations on in-memory sqlite: 3.7s -> 0.11s). File
-  migrations are no longer re-discovered and re-read from disk for every step
+  with the number of migrations. File migrations are no longer re-discovered and re-read from disk for every step
 
 ## [1.0.0-rc.5]
 ### Added
