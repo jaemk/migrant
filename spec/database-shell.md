@@ -9,5 +9,5 @@ database: `sqlite3`, `psql`, or for mysql the MySQL Shell (`mysqlsh`) when it is
 `$PATH` and the classic `mysql` client otherwise. Server-database passwords are passed
 via environment (`PGPASSWORD`/`MYSQL_PWD`), never in argv.
 
-Coverage: unit tests in `migrant_lib/src/ops.rs` (all backends, both mysql clients,
-in-memory sqlite error).
+Coverage: unit tests in `src/commands.rs` (all backends, both mysql clients,
+percent-decoded mysql client args, in-memory sqlite error).

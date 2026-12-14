@@ -19,11 +19,19 @@ use std::env;
 // use migrant_lib::config::PostgresSettingsBuilder;
 // use migrant_lib::config::MySqlSettingsBuilder;
 
+fn print_statuses(config: &Config) -> Result<(), migrant_lib::Error> {
+    for status in migrant_lib::migration_statuses(config)? {
+        let mark = if status.applied() { "x" } else { " " };
+        println!("  [{}] {}", mark, status.tag());
+    }
+    Ok(())
+}
+
 fn run() -> Result<(), migrant_lib::Error> {
     let dir = env::current_dir().unwrap();
     let config = match migrant_lib::search_for_settings_file(&dir) {
         None => {
-            Config::init_in(&dir)
+            let path = Config::init_in(&dir)
                 .with_sqlite_options(
                     SqliteSettingsBuilder::empty()
                         .database_path("db/db.db")
@@ -47,33 +55,31 @@ fn run() -> Result<(), migrant_lib::Error> {
                 //         .database_port(3306)
                 //         .database_params(&[("prefer_socket", "true")])
                 //         .migration_location("migrations/managed")?)
-                .interactive(false)
                 .initialize()?;
+            Config::from_settings_file(&path)?.setup()?;
             println!(
-                "\nSettings file and migrations table initialized. \
-                 Please run again to apply migrations."
+                "\nSettings file {} and migrations table initialized. \
+                 Please run again to apply migrations.",
+                path.display()
             );
             return Ok(());
         }
         Some(p) => Config::from_settings_file(&p)?,
     };
-    let config = config.reload()?;
 
     println!("Applying all migrations...");
     migrant_lib::Migrator::with_config(&config)
         .direction(migrant_lib::Direction::Up)
         .all()
         .apply()?;
-    let config = config.reload()?;
-    migrant_lib::cli::list(&config)?;
+    print_statuses(&config)?;
 
     println!("Unapplying all migrations...");
     migrant_lib::Migrator::with_config(&config)
         .direction(migrant_lib::Direction::Down)
         .all()
         .apply()?;
-    let config = config.reload()?;
-    migrant_lib::cli::list(&config)?;
+    print_statuses(&config)?;
     Ok(())
 }
 

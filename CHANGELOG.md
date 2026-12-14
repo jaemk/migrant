@@ -15,6 +15,8 @@
 - A failed unknown-tag, ordering, or checksum check prints a `hint:` line naming the CLI flag
   that opts out, instead of the library method name in the error message
 - An invalid tag is reported as ``TagError: invalid tag `<tag>`: <reason>``
+- `init`, `list`, `edit`, and `shell` are implemented in the binary instead of `migrant_lib`.
+  `edit` reports a non-zero editor exit as an error
 
 ### Fixed
 - Postgres: `setup` creates the migrations table when a `__migrant_migrations` table exists only

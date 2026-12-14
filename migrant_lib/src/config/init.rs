@@ -1,18 +1,16 @@
 /*!
 Settings file initialization
 */
-use std::env;
 use std::path::{Path, PathBuf};
 
 use crate::errors::*;
 use crate::macros::{bail, err};
-use crate::util::{open_file_in_fg, prompt, write_to_path};
+use crate::util::write_to_path;
 use crate::{DbKind, CONFIG_FILE};
 
 use super::builders::{
     MySqlSettingsBuilder, PostgresSettingsBuilder, ServerSettingsBuilder, SqliteSettingsBuilder,
 };
-use super::Config;
 
 static SQLITE_CONFIG_TEMPLATE: &str = r#"
 # Required, do not edit
@@ -80,11 +78,14 @@ enum DatabaseConfigOptions {
     MySql(MySqlSettingsBuilder),
 }
 
-/// Project settings file builder to initialize a new settings file
+/// Writes a new `Migrant.toml` settings file template.
+///
+/// Created by [`Config::init_in`](super::Config::init_in). A database type must be chosen with one of
+/// the `with_*_options` methods; [`initialize`](Self::initialize) writes the
+/// file and returns its path without prompting or printing.
 #[derive(Debug, Clone)]
 pub struct SettingsFileInitializer {
     dir: PathBuf,
-    interactive: bool,
     with_env_defaults: bool,
     database_options: Option<DatabaseConfigOptions>,
 }
@@ -181,16 +182,9 @@ impl SettingsFileInitializer {
     pub(crate) fn new<T: AsRef<Path>>(dir: T) -> Self {
         Self {
             dir: dir.as_ref().to_owned(),
-            interactive: true,
             with_env_defaults: false,
             database_options: None,
         }
-    }
-
-    /// Set interactive prompts, default is `true`
-    pub fn interactive(mut self, b: bool) -> Self {
-        self.interactive = b;
-        self
     }
 
     /// Default all file values `env:<ENV_VAR>` if unspecified
@@ -272,100 +266,32 @@ impl SettingsFileInitializer {
         self
     }
 
-    /// Determines whether the new settings file location should be in
-    /// the given directory or a user specified path
-    fn confirm_new_config_location(dir: &Path) -> Result<PathBuf> {
-        println!(
-            " A new `{}` config file will be created at the following location: ",
-            CONFIG_FILE
-        );
-        println!("   {:?}", dir.display());
-        let ans = prompt(" Is this ok? [Y/n] ")?;
-        if ans.is_empty() || ans.to_lowercase() == "y" {
-            return Ok(dir.to_owned());
-        }
-
-        println!(" You can specify the absolute location now, or nothing to exit");
-        let ans = prompt(" >> ")?;
-        if ans.is_empty() {
-            bail!(Config, "No `{}` path provided", CONFIG_FILE)
-        }
-
-        let path = PathBuf::from(ans);
-        if !path.is_absolute() || path.file_name().is_none_or(|n| n != CONFIG_FILE) {
-            bail!(
-                Config,
-                "Invalid absolute path: {}, must end in `{}`",
-                path.display(),
-                CONFIG_FILE
-            );
-        }
-        Ok(path)
-    }
-
-    /// Prompt the user for a database type, returning default options for it
-    fn prompt_for_database_options() -> Result<DatabaseConfigOptions> {
-        println!("\n ** Gathering database information...");
-        let db_kind = prompt(" database type (sqlite|postgres|mysql) >> ")?;
-        let db_kind = db_kind
-            .parse::<DbKind>()
-            .map_err(|_| err!(Config, "unsupported database type: {}", db_kind))?;
-        Ok(match db_kind {
-            DbKind::Sqlite => {
-                let options = SqliteSettingsBuilder::empty().migration_location("migrations");
-                DatabaseConfigOptions::Sqlite(options)
-            }
-            DbKind::Postgres => {
-                let options = PostgresSettingsBuilder::empty().migration_location("migrations");
-                DatabaseConfigOptions::Postgres(options)
-            }
-            DbKind::MySql => {
-                let options = MySqlSettingsBuilder::empty().migration_location("migrations");
-                DatabaseConfigOptions::MySql(options)
-            }
-        })
-    }
-
-    /// Generate a template config file using provided parameters or prompting the user.
-    /// If running interactively, the file will be opened for editing and `Config::setup`
-    /// will be run automatically.
-    pub fn initialize(&self) -> Result<()> {
-        let config_path = self.dir.join(CONFIG_FILE);
-        let config_path = if !self.interactive {
-            config_path
-        } else {
-            Self::confirm_new_config_location(&config_path).map_err(|e| {
-                err!(
-                    Config,
-                    "unable to create a `{}` config -> {}",
-                    CONFIG_FILE,
-                    e
-                )
-            })?
-        };
-
-        let db_options = match self.database_options {
-            Some(ref options) => options.clone(),
-            None => {
-                if !self.interactive {
-                    bail!(
-                        Config,
-                        "database type must be specified if running non-interactively with options specified"
-                    )
-                }
-                Self::prompt_for_database_options()?
-            }
-        };
-        let db_kind = match db_options {
+    /// The database type chosen with a `with_*_options` method, if any
+    pub fn database_type(&self) -> Option<DbKind> {
+        self.database_options.as_ref().map(|options| match options {
             DatabaseConfigOptions::Sqlite(_) => DbKind::Sqlite,
             DatabaseConfigOptions::Postgres(_) => DbKind::Postgres,
             DatabaseConfigOptions::MySql(_) => DbKind::MySql,
-        };
+        })
+    }
 
-        println!(
-            "\n ** Writing {} config template to {:?}",
-            db_kind, config_path
-        );
+    /// The settings file path [`initialize`](Self::initialize) writes
+    pub fn path(&self) -> PathBuf {
+        self.dir.join(CONFIG_FILE)
+    }
+
+    /// Write the settings file template, overwriting any existing file, and
+    /// return its path. Errors with [`Error::Config`] when no database type
+    /// was chosen.
+    pub fn initialize(&self) -> Result<PathBuf> {
+        let config_path = self.path();
+        let Some(db_options) = self.database_options.as_ref() else {
+            bail!(
+                Config,
+                "A database type must be chosen with `with_sqlite_options`, \
+                 `with_postgres_options`, or `with_mysql_options`"
+            )
+        };
         let content = match db_options {
             DatabaseConfigOptions::Postgres(ref opts) => render_server_template(
                 PG_CONFIG_TEMPLATE,
@@ -406,32 +332,7 @@ impl SettingsFileInitializer {
             }
         };
         write_to_path(&config_path, content.as_bytes())?;
-
-        println!(
-            "\n ** Please update `{}` with your database credentials and run `setup`\n",
-            CONFIG_FILE
-        );
-
-        if self.interactive {
-            let editor = env::var("EDITOR").unwrap_or_else(|_| "vim".to_string());
-            let file_path = config_path
-                .to_str()
-                .ok_or_else(|| err!(Path, "Invalid utf8 path: {:?}", config_path))?;
-            let command = format!("{} {}", editor, file_path);
-            println!(
-                " -- Your config file will be opened with the following command: `{}`",
-                command
-            );
-            println!(" -- After editing, the `setup` command will be run for you");
-            let _ = prompt(" -- Press [ENTER] to open now or [CTRL+C] to exit and edit manually")?;
-            open_file_in_fg(&editor, file_path)
-                .map_err(|e| err!(Config, "Error editing config file: {}", e))?;
-
-            println!();
-            let config = Config::from_settings_file(&config_path)?;
-            let _setup = config.setup()?;
-        }
-        Ok(())
+        Ok(config_path)
     }
 }
 
@@ -465,7 +366,6 @@ mod tests {
 
         // A non-UTF-8 database_path is rejected.
         let err = SettingsFileInitializer::new(dir.path())
-            .interactive(false)
             .with_sqlite_options(SqliteSettingsBuilder::empty().database_path(&bad))
             .initialize()
             .unwrap_err();
@@ -476,7 +376,6 @@ mod tests {
 
         // A non-UTF-8 migration_location is rejected too (with a valid db path).
         let err = SettingsFileInitializer::new(dir.path())
-            .interactive(false)
             .with_sqlite_options(
                 SqliteSettingsBuilder::empty()
                     .database_path("/abs/db.db")
@@ -508,7 +407,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
 
         let err = SettingsFileInitializer::new(dir.path())
-            .interactive(false)
             .with_postgres_options(
                 PostgresSettingsBuilder::empty()
                     .database_name("db")
@@ -536,7 +434,6 @@ mod tests {
         // sqlite with explicit UTF-8 paths
         let dir = tempfile::tempdir().unwrap();
         SettingsFileInitializer::new(dir.path())
-            .interactive(false)
             .with_sqlite_options(
                 SqliteSettingsBuilder::empty()
                     .database_path("db/db.db")
@@ -557,7 +454,6 @@ mod tests {
         // postgres with migration_location omitted -> normal default is used
         let dir = tempfile::tempdir().unwrap();
         SettingsFileInitializer::new(dir.path())
-            .interactive(false)
             .with_postgres_options(
                 PostgresSettingsBuilder::empty()
                     .database_name("db")

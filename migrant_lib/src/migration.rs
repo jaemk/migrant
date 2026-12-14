@@ -185,6 +185,21 @@ impl FileMigration {
         Box::new(self)
     }
 
+    /// The migration's tag, without importing [`Migratable`]
+    pub fn tag(&self) -> &str {
+        &self.tag
+    }
+
+    /// The up file, if set
+    pub fn up_path(&self) -> Option<&Path> {
+        self.up.as_deref()
+    }
+
+    /// The down file, if set
+    pub fn down_path(&self) -> Option<&Path> {
+        self.down.as_deref()
+    }
+
     fn apply_file(
         conn: ConnConfig<'_>,
         file: &Option<PathBuf>,
@@ -207,7 +222,7 @@ impl Migratable for FileMigration {
     }
 
     fn tag(&self) -> &str {
-        &self.tag
+        FileMigration::tag(self)
     }
 
     fn checksum(&self) -> Option<String> {

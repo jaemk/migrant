@@ -61,10 +61,12 @@ clap_complete = { workspace = true }
 crossterm = { workspace = true }
 dotenvy = { workspace = true }
 migrant_lib = { workspace = true }
+percent-encoding = { workspace = true }
 ratatui = { workspace = true }
 self_update = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+url = { workspace = true }
 
 [dev-dependencies]
 assert_cmd = { workspace = true }

@@ -165,8 +165,8 @@ migration's transaction. `with_sqlite_connection`, `with_postgres_client`, and
 | 0.x | 1.0 |
 | --- | --- |
 | `migrant_lib::new` | `migrant_lib::create_migration` (returns `NewMigration`) |
-| `migrant_lib::list` | `migrant_lib::cli::list` |
-| `migrant_lib::shell`, `edit` | `migrant_lib::cli::shell`, `cli::edit` |
+| `migrant_lib::list`, `shell`, `edit` | removed; use `migration_statuses` and `discover_migrations` (`FileMigration::up_path`/`down_path`) |
+| `SettingsFileInitializer::interactive` | removed; `initialize()` never prompts and returns the written path |
 | `MigrationStatus` fields | `tag()`, `applied()`, `repeatable()`, `pending()`, `drifted()`, `applied_at()`, `checksum()`, `recorded_checksum()` |
 | `MigrationStatus::stale()` (1.0.0-rc.5) | `MigrationStatus::pending()` |
 | `status --format json` `stale` (1.0.0-rc.5) | per row `pending`; summary `pending` counts re-runs, `stale` count removed |

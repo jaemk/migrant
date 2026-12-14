@@ -38,12 +38,13 @@ so it can be chained onto construction before `use_migrations`/`reload`;
 ## LIBRAR-6
 
 `Config::init_in(dir)` returns a `SettingsFileInitializer` that writes a new `Migrant.toml`
-template. Its setters take and return an owned `Self` so calls chain by value: `interactive(bool)`
-(default `true`; when on, `initialize()` opens the file in `$EDITOR` and runs `setup`),
+template. Its setters take and return an owned `Self` so calls chain by value:
 `with_env_defaults(bool)` (seed every unset value as `env:VAR`), and `with_sqlite_options` /
 `with_postgres_options` / `with_mysql_options`, each taking its settings builder by value.
-`initialize()` renders and writes the template. Without a database type set it either prompts
-(interactive) or errors (non-interactive).
+`database_type()` reports the chosen type and `path()` the file that will be written.
+`initialize()` renders and writes the template and returns its path. It never prompts or prints;
+without a database type set it errors with `Error::Config`. Prompting, opening `$EDITOR`, and
+running `setup` belong to the `migrant init` command.
 
 ## LIBRAR-7
 
@@ -53,13 +54,14 @@ accessors, instead of `()`.
 
 ## LIBRAR-8
 
-`migrant_lib::cli::list` (moved from the crate root, where it was `migrant_lib::list`) displays
-all managed migrations with their applied status.
+The library does no terminal I/O for listing, editing, or shell access: the 0.x `list`, `edit`,
+and `shell` functions live in the `migrant` binary. `migrant_lib::discover_migrations(dir)`
+returns the `FileMigration`s under a directory in apply order, and `FileMigration` exposes
+`tag()`, `up_path()`, and `down_path()` without importing `Migratable`.
 
 ## LIBRAR-9
 
-`Migratable::description(Direction)` and `cli::edit(..., Direction)` take `Direction` by value
-instead of by reference.
+`Migratable::description(Direction)` takes `Direction` by value instead of by reference.
 
 ## LIBRAR-10
 
@@ -84,6 +86,8 @@ as from `migrant_lib::config`. The server builders' `database_name`, `database_u
 
 Coverage: `tests/migrant.rs` (init_non_interactive_creates_config,
 init_rejects_invalid_database_type, init --default-from-env); doc examples in
-`migrant_lib/src/config/init.rs`. LIBRAR-4 statuses: `migrant_lib/tests/sqlite.rs`
+`migrant_lib/src/config/init.rs`. LIBRAR-6 initializer: `migrant_lib/tests/consumer_api.rs`
+`initializer_writes_without_prompting`. LIBRAR-8: `migrant_lib/tests/consumer_api.rs`
+`discover_migrations_lists_file_migrations`. LIBRAR-4 statuses: `migrant_lib/tests/sqlite.rs`
 `statuses_read_applied_state_live_without_reload`. LIBRAR-11 to LIBRAR-13:
 `migrant_lib/tests/consumer_api.rs`.

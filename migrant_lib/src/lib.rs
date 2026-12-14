@@ -189,18 +189,9 @@ pub use crate::migratable::{BoxError, Migratable};
 pub use crate::migration::{noop, EmbeddedMigration, FileMigration, FnMigration, MigrationFn};
 pub use crate::migrator::{Direction, ForceMode, Migrator, Report};
 pub use crate::ops::{
-    create_migration, create_repeatable_migration, migration_statuses, pending_migrations,
-    search_for_settings_file, MigrationStatus, NewMigration,
+    create_migration, create_repeatable_migration, discover_migrations, migration_statuses,
+    pending_migrations, search_for_settings_file, MigrationStatus, NewMigration,
 };
-
-/// Interactive, terminal-oriented operations used by the `migrant` CLI.
-///
-/// These prompt on stdin and/or spawn external programs (a database shell, an
-/// editor), print human-readable status to stdout, so they are kept out of the
-/// crate root and grouped here.
-pub mod cli {
-    pub use crate::ops::{edit, list, shell};
-}
 
 /// Re-export of the `rusqlite` crate used by this library, so downstream
 /// code interacting with [`Config::sqlite_connection`] can use matching types
