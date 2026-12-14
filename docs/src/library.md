@@ -93,6 +93,19 @@ only the most recently applied one, the same as `migrant apply`.
 `AcceptFailures` continues and records the failed migration as applied,
 `SkipFailures` continues without recording it so the next run retries it.
 
+The returned `Report` has the changed tags (`tags()`), the skipped failures
+(`skipped_tags()`), the run's wall time (`duration()`), and an entry per
+attempted migration:
+
+```rust
+for entry in report.entries() {
+    println!("{} {:?} in {:?}", entry.tag(), entry.outcome(), entry.duration());
+    if let Some(error) = entry.error() {
+        println!("  continued past: {error}");
+    }
+}
+```
+
 ## Async applications
 
 Every `Config` and `Migrator` method that touches the database blocks. The
