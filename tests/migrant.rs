@@ -1586,6 +1586,39 @@ fn apply_without_setup_creates_the_migrations_table() {
         .stdout(predicates::str::is_match(r"\[✓\] \d{14}_one").expect("valid regex"));
 }
 
+// CLIMIG: a `Migrant.toml` can connect through `database_url`.
+#[test]
+fn database_url_settings_file_applies() {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    std::fs::write(
+        dir.path().join("Migrant.toml"),
+        "database_url = \"sqlite:app.db\"\n\
+         migration_location = \"migrations\"\n",
+    )
+    .expect("write Migrant.toml");
+    new_migration(
+        dir.path(),
+        "one",
+        "create table from_url (x integer);",
+        "drop table from_url;",
+    );
+    migrant()
+        .current_dir(dir.path())
+        .arg("apply")
+        .assert()
+        .success();
+    migrant()
+        .current_dir(dir.path())
+        .arg("list")
+        .assert()
+        .success()
+        .stdout(predicates::str::is_match(r"\[✓\] \d{14}_one").expect("valid regex"));
+    assert!(
+        dir.path().join("app.db").exists(),
+        "relative to Migrant.toml"
+    );
+}
+
 // CLIMIG: `apply --step N` applies at most N migrations and stops early once
 // none remain, instead of erroring.
 #[test]

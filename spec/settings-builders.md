@@ -62,7 +62,23 @@ or `postgres-rustls` feature (rustls when both are enabled); the `postgres` feat
 returns `Error::FeatureRequired` for a TLS `sslmode`. `Config::setup` returns settings and
 feature errors unchanged rather than as a connection failure.
 
+## SETTIN-8
+
+`Settings::from_url(&str)` parses a connection URL whose scheme selects the backend:
+`postgres://` or `postgresql://`, `mysql://`, and `sqlite:path` / `sqlite://path` /
+`sqlite:///abs/path` / `sqlite::memory:`. The user, password, database name, and host are
+percent-decoded; a server URL needs a user and a database name, and a missing password is an
+empty one. Query parameters become `database_params`, except postgres `sslrootcert`, which sets
+`ssl_cert_file`. A sqlite URL takes no parameters. Every failure is `Error::Config` and no error
+message includes the URL.
+
+`PostgresSettingsBuilder::database_url` and `MySqlSettingsBuilder::database_url` fill the
+connection fields from a URL at `build()`. A value set by another builder method overrides the
+URL's regardless of call order, and a URL for a different backend is `Error::Config`.
+
 Coverage: `migrant_lib/tests/server_dbs.rs`, `sqlite.rs`; unit tests in
-`migrant_lib/src/config/builders.rs`. SETTIN-7: `migrant_lib/tests/pg_tls.rs` against a TLS
+`migrant_lib/src/config/builders.rs`. SETTIN-8: unit tests in
+`migrant_lib/src/config/database_url.rs` and `builders.rs`; `server_dbs.rs` runs
+`apply_and_unapply` through `Settings::from_url`. SETTIN-7: `migrant_lib/tests/pg_tls.rs` against a TLS
 server from `migrant_lib/tls-postgres.sh` (both backends, and `postgres` without TLS), and unit
 tests in `migrant_lib/src/drivers/pg_tls.rs`.

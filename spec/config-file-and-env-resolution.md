@@ -34,5 +34,14 @@ A relative `database_path` resolves relative to the config file's directory.
 database backends can be added without a breaking change; downstream `match`
 expressions on `DbKind` must include a wildcard arm.
 
+## CONFIG-6
+
+A `Migrant.toml` may set `database_url` (resolved through `env:` like any value) instead of
+`database_type` and the connection keys; it parses as `Settings::from_url` does (SETTIN-8).
+Alongside it only `migration_location`, `ssl_cert_file` (server databases; it overrides a
+`sslrootcert` parameter), and a `database_type` matching the URL's scheme are accepted. Any
+other key, a mismatched `database_type`, or `ssl_cert_file` with a sqlite URL is
+`Error::Config`.
+
 Coverage: unit tests in `migrant_lib/src/config/settings.rs`; `tests/migrant.rs`
-(init --default-from-env).
+(init --default-from-env, `database_url_settings_file_applies`).

@@ -233,6 +233,50 @@ impl DbSettings {
     }
 }
 
+/// A settings file that connects through `database_url`. The individual
+/// connection fields are rejected so there is one source for each value.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UrlFile {
+    database_type: Option<String>,
+    database_url: String,
+    migration_location: Option<String>,
+    ssl_cert_file: Option<PathBuf>,
+}
+
+impl UrlFile {
+    fn into_settings(self) -> Result<Settings> {
+        let mut inner = super::database_url::parse(&resolve_env(&self.database_url)?)?;
+        if let Some(ty) = resolve_env_opt(&self.database_type)? {
+            if ty != inner.db_kind().to_string() {
+                bail!(
+                    Config,
+                    "`database_type` is {:?} but `database_url` is for {}",
+                    ty,
+                    inner.db_kind()
+                );
+            }
+        }
+        let migration_location = resolve_env_opt(&self.migration_location)?;
+        let ssl_cert_file = resolve_env_path_opt(&self.ssl_cert_file)?;
+        match inner {
+            DbSettings::Sqlite(ref mut s) => {
+                if ssl_cert_file.is_some() {
+                    bail!(Config, "`ssl_cert_file` does not apply to sqlite");
+                }
+                s.migration_location = migration_location;
+            }
+            DbSettings::Postgres(ref mut s) | DbSettings::MySql(ref mut s) => {
+                s.migration_location = migration_location;
+                if ssl_cert_file.is_some() {
+                    s.ssl_cert_file = ssl_cert_file;
+                }
+            }
+        }
+        Ok(Settings::new(inner))
+    }
+}
+
 /// Project settings
 ///
 /// These settings are serialized and saved in a project `Migrant.toml` config file
@@ -248,6 +292,11 @@ impl Settings {
     }
 
     /// Initialize from a serialized settings file
+    ///
+    /// The file either sets `database_type` and the individual connection
+    /// fields, or a `database_url` (see [`Settings::from_url`]) plus optional
+    /// `migration_location` and `ssl_cert_file`. Every value accepts the
+    /// `env:VAR_NAME` form.
     pub fn from_file<T: AsRef<Path>>(path: T) -> Result<Self> {
         #[derive(Deserialize)]
         struct DbTypeField {
@@ -257,6 +306,11 @@ impl Settings {
         let content = fs::read_to_string(path)?;
         let invalid =
             |e: toml::de::Error| err!(Config, "Invalid settings file {}: {}", path.display(), e);
+        let table: toml::Table = toml::from_str(&content).map_err(invalid)?;
+        if table.contains_key("database_url") {
+            let file: UrlFile = toml::from_str(&content).map_err(invalid)?;
+            return file.into_settings();
+        }
         let type_field: DbTypeField = toml::from_str(&content).map_err(invalid)?;
         let inner = match type_field.database_type.as_str() {
             "sqlite" => {
@@ -274,6 +328,33 @@ impl Settings {
             t => bail!(Config, "Invalid database_type: {:?}", t),
         };
         Ok(Self { inner })
+    }
+
+    /// Initialize from a connection URL. The scheme selects the database:
+    ///
+    /// - `postgres://user:password@host:port/database?params` (or
+    ///   `postgresql://`). A `sslrootcert` parameter sets `ssl_cert_file`.
+    /// - `mysql://user:password@host:port/database?params`
+    /// - `sqlite:path`, `sqlite://path`, `sqlite:///absolute/path`, or
+    ///   `sqlite::memory:`
+    ///
+    /// The user, password, and database name are percent-decoded. Other
+    /// query parameters become `database_params`. A relative sqlite path
+    /// resolves like `database_path`. Errors are `Error::Config` and never
+    /// include the URL.
+    ///
+    /// ```rust
+    /// # fn run() -> Result<(), Box<dyn std::error::Error>> {
+    /// let settings = migrant_lib::Settings::from_url("postgres://me:secret@localhost/app")?;
+    /// # Ok(())
+    /// # }
+    /// # run().unwrap();
+    /// ```
+    ///
+    /// Use the `database_url` builder methods to also set a
+    /// `migration_location`.
+    pub fn from_url(url: &str) -> Result<Self> {
+        Ok(Self::new(super::database_url::parse(url)?))
     }
 
     /// Initialize a `SqliteSettingsBuilder` to be configured
@@ -396,6 +477,61 @@ mod tests {
             "error should name the settings file, got: {}",
             err
         );
+    }
+
+    fn settings_file(content: &str) -> Result<Settings> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Migrant.toml");
+        fs::write(&path, content).unwrap();
+        Settings::from_file(&path)
+    }
+
+    #[test]
+    fn from_file_reads_database_url_from_the_environment() {
+        let var = "MIGRANT_TEST_DATABASE_URL_7C1E04";
+        env::set_var(var, "postgres://me:p%40ss@db:5433/app?sslmode=require");
+        let settings = settings_file(&format!(
+            "database_url = \"env:{var}\"\n\
+             migration_location = \"migrations\"\n\
+             ssl_cert_file = \"/certs/ca.pem\"\n"
+        ))
+        .unwrap();
+        env::remove_var(var);
+        let DbSettings::Postgres(s) = settings.inner else {
+            panic!("expected postgres settings, got {:?}", settings.inner)
+        };
+        assert_eq!(s.database_password, "p@ss");
+        assert_eq!(s.database_port.as_deref(), Some("5433"));
+        assert_eq!(s.migration_location.as_deref(), Some("migrations"));
+        assert_eq!(s.ssl_cert_file, Some(PathBuf::from("/certs/ca.pem")));
+    }
+
+    #[test]
+    fn from_file_database_url_sqlite_with_a_matching_type() {
+        let settings =
+            settings_file("database_type = \"sqlite\"\ndatabase_url = \"sqlite:app.db\"\n")
+                .unwrap();
+        assert_eq!(settings.inner.database_path().unwrap(), Path::new("app.db"));
+    }
+
+    #[test]
+    fn from_file_database_url_rejects_conflicting_fields() {
+        let err = settings_file(
+            "database_url = \"postgres://me@localhost/app\"\ndatabase_name = \"other\"\n",
+        )
+        .unwrap_err();
+        assert!(err.is_config(), "{err:?}");
+        assert!(err.to_string().contains("database_name"), "{err}");
+
+        let err = settings_file(
+            "database_type = \"mysql\"\ndatabase_url = \"postgres://me@localhost/app\"\n",
+        )
+        .unwrap_err();
+        assert!(err.is_config(), "{err:?}");
+
+        let err = settings_file("database_url = \"sqlite:app.db\"\nssl_cert_file = \"ca.pem\"\n")
+            .unwrap_err();
+        assert!(err.is_config(), "{err:?}");
     }
 
     #[test]

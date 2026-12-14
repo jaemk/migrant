@@ -60,6 +60,16 @@ changes to a settings file.
 - `Settings::configure_mysql()`: the same name/user/password/host/port and
   `database_params`.
 
+The postgres and mysql builders also take `database_url(...)`, with any other
+setter overriding the URL's value. `Settings::from_url(url)` builds settings
+from a URL alone, picking the database from the scheme:
+
+```rust
+let settings = Settings::from_url(&std::env::var("DATABASE_URL")?)?;
+```
+
+See [Configuration](configuration.md#database_url) for the URL forms.
+
 Or load from a file: `Config::from_settings_file("Migrant.toml")`.
 
 Relative paths (`migration_location`, a sqlite `database_path`) resolve against

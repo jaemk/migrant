@@ -305,6 +305,9 @@ fn postgres_end_to_end() {
     // driver-handle phase, also against the same database
     assert_pg_client_runs_in_the_migrators_transaction(&conn_str, &settings);
     drop_pg_migration_table(&conn_str);
+    // the same database through `Settings::from_url`
+    apply_and_unapply(&Settings::from_url(&conn_str).unwrap());
+    drop_pg_migration_table(&conn_str);
 }
 
 /// `ConnConfig::with_postgres_client` hands an `in_transaction()` function
@@ -669,6 +672,9 @@ fn mysql_end_to_end() {
     drop_mysql_migration_table(&conn_str);
     // driver-handle phase, also against the same database
     assert_mysql_conn_is_the_migrators_connection(&conn_str, &settings);
+    drop_mysql_migration_table(&conn_str);
+    // the same database through `Settings::from_url`
+    apply_and_unapply(&Settings::from_url(&conn_str).unwrap());
     drop_mysql_migration_table(&conn_str);
 }
 
