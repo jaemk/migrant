@@ -56,7 +56,14 @@ migration SQL.
 `show_output(bool)` (default `false`) prints each migration to stdout as it is applied;
 the `migrant` CLI turns it on. There is no separate "nothing to
 apply" error to suppress: a run with no pending migrations returns an empty
-`Report` (see MIGRATOR-1).
+`Report` (see MIGRATOR-1). It is the only stdout output the library writes.
+
+`on_progress(f)` calls `f` with a `#[non_exhaustive]` `Progress`: `Started { tag, direction,
+description, rerun }` before each migration runs, and `Finished(&ReportEntry)` after it,
+including a failure a `force` mode continued past. A failure that aborts the run sends no
+`Finished`. Independently of both, every run logs through the `log` crate: `info` as each
+migration starts and finishes, `warn` with the error for a failure a `force` mode continued
+past.
 
 ## MIGRATOR-5
 
@@ -122,6 +129,7 @@ Coverage: `migrant_lib/tests/sqlite.rs`, `server_dbs.rs`, `reload_memory.rs`,
 `tests/migrant.rs`; unit tests in `migrant_lib/src/migrator.rs`. MIGRATOR-1 entries:
 `migrant_lib/tests/sqlite.rs` `force_accept_failures_records_failed_migration`,
 `force_skip_failures_leaves_failed_migration_unrecorded`,
-`fake_records_a_repeatable_rerun_without_running_its_sql`. MIGRATOR-9:
+`fake_records_a_repeatable_rerun_without_running_its_sql`. MIGRATOR-4 progress and logs:
+`migrant_lib/tests/progress.rs`. MIGRATOR-9:
 `migrant_lib/tests/async_apply.rs` (sqlite, a panicking migration, and postgres from a
 current-thread runtime).

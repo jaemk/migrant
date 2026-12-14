@@ -106,6 +106,11 @@ for entry in report.entries() {
 }
 ```
 
+For progress while a run is going, `on_progress` is called as each migration
+starts and finishes (see the `Migrator::on_progress` docs). Every run also logs
+each migration through the `log` crate, so an application with a logger sees
+them without `show_output`, which prints to stdout.
+
 ## Async applications
 
 Every `Config` and `Migrator` method that touches the database blocks. The
