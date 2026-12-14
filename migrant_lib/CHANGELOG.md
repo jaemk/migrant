@@ -28,6 +28,9 @@
 - `migrations_table(name)` on every settings builder, and a `migrations_table` settings file
   key, record applied migrations in a table other than `__migrant_migrations` (`schema.table`
   on postgres). `Config::migrations_table()` returns the name in use
+- `embed` feature: `embed_migrations!("dir")` embeds a directory of CLI migrations at compile
+  time as a `Vec<Box<dyn Migratable>>`. It comes from the new `migrant_macros` crate, released
+  with `migrant_lib` at the same version
 - `Migrator::lock_timeout(Duration)` stops waiting for the advisory lock after the timeout and
   fails the run with the new `Error::LockTimeout { timeout }` (`is_lock_timeout()`)
 - `postgres-native-tls` and `postgres-rustls` features select the postgres TLS backend.

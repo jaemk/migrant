@@ -44,6 +44,8 @@ Remember to update the changelog!
 
 ## Releasing
 
-- `lib-v<version>` tags publish `migrant_lib` to crates.io
+- `lib-v<version>` tags publish `migrant_macros` and then `migrant_lib` to crates.io. The two
+  share a version: bump `migrant_macros/Cargo.toml` and the exact `migrant_macros` pin in
+  `migrant_lib/Cargo.toml` with `migrant_lib`'s version
 - `cli-v<version>` tags publish `migrant` to crates.io and attach release binaries to a GitHub release
 - Tags must match the corresponding `Cargo.toml` version; tag `lib-v*` first when both change

@@ -27,6 +27,8 @@ toml = { workspace = true }
 url = { workspace = true }
 walkdir = { workspace = true }
 
+# exact: released in lockstep with this crate
+migrant_macros = { path = "../migrant_macros", version = "=1.0.0-rc.5", optional = true }
 mysql = { workspace = true, optional = true }
 native-tls = { workspace = true, optional = true }
 postgres = { workspace = true, optional = true }
@@ -67,8 +69,10 @@ mysql = ["dep:mysql"]
 # `Migrator::apply_async` and `Config::setup_async`, which run on tokio's
 # blocking thread pool
 tokio = ["dep:tokio"]
-all = ["sqlite", "postgres-native-tls", "mysql"]
+# `embed_migrations!`, which embeds a directory of CLI migrations at compile time
+embed = ["dep:migrant_macros"]
+all =["sqlite", "postgres-native-tls", "mysql"]
 vendored-openssl = ["native-tls?/vendored"]
 
 [package.metadata.docs.rs]
-features = ["all", "tokio"]
+features = ["all", "tokio", "embed"]

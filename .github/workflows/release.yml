@@ -3,7 +3,9 @@ name: release
 # Library releases are tagged `lib-v<version>`; CLI releases are tagged
 # `cli-v<version>`. Both can be tagged and pushed together.
 #
-# A `lib-v*` tag publishes `migrant_lib` to crates.io.
+# A `lib-v*` tag publishes `migrant_macros` and then `migrant_lib` to
+# crates.io. The two share a version: `migrant_lib` pins the exact
+# `migrant_macros` version.
 #
 # A `cli-v*` tag builds the release binaries first, attaches them to a GitHub
 # release, publishes the Docker image, and only then publishes `migrant` to
@@ -37,31 +39,41 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - name: Verify tag matches crate version
+      - name: Verify tag matches crate versions
         run: |
           tag_version="${GITHUB_REF_NAME#lib-v}"
-          crate_version="$(cargo metadata --no-deps --format-version 1 \
-            | jq -r '.packages[] | select(.name == "migrant_lib") | .version')"
-          echo "tag: $tag_version, crate: $crate_version"
-          test "$tag_version" = "$crate_version"
+          for crate in migrant_lib migrant_macros; do
+            crate_version="$(cargo metadata --no-deps --format-version 1 \
+              | jq -r --arg c "$crate" '.packages[] | select(.name == $c) | .version')"
+            echo "tag: $tag_version, $crate: $crate_version"
+            test "$tag_version" = "$crate_version"
+          done
       - name: Skip if already published
         id: check
         run: |
-          version="$(cargo metadata --no-deps --format-version 1 \
-            | jq -r '.packages[] | select(.name == "migrant_lib") | .version')"
-          if curl -sf "https://index.crates.io/mi/gr/migrant_lib" \
-               | grep -qF "\"vers\":\"${version}\""; then
-            echo "migrant_lib ${version} is already on crates.io; skipping publish"
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-          fi
+          version="${GITHUB_REF_NAME#lib-v}"
+          for crate in migrant_macros migrant_lib; do
+            if curl -sf "https://index.crates.io/mi/gr/${crate}" \
+                 | grep -qF "\"vers\":\"${version}\""; then
+              echo "${crate} ${version} is already on crates.io; skipping publish"
+              echo "${crate}=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "${crate}=true" >> "$GITHUB_OUTPUT"
+            fi
+          done
       - name: Authenticate to crates.io
-        if: steps.check.outputs.publish == 'true'
+        if: steps.check.outputs.migrant_macros == 'true' || steps.check.outputs.migrant_lib == 'true'
         uses: rust-lang/crates-io-auth-action@v1
         id: auth
+      # `cargo publish` waits for the crate to reach the index, so migrant_lib's
+      # verify build below resolves the migrant_macros version just published.
+      - name: Publish migrant_macros to crates.io
+        if: steps.check.outputs.migrant_macros == 'true'
+        run: cargo publish -p migrant_macros --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
       - name: Publish migrant_lib to crates.io
-        if: steps.check.outputs.publish == 'true'
+        if: steps.check.outputs.migrant_lib == 'true'
         run: cargo publish -p migrant_lib --locked
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}

@@ -1,0 +1,23 @@
+[package]
+name = "migrant_macros"
+# released in lockstep with migrant_lib, which pins this exact version
+version = "1.0.0-rc.5"
+edition = "2021"
+rust-version = "1.89"
+authors = ["James Kominick <james@kominick.com>"]
+license = "MIT"
+description = "The embed_migrations! macro for migrant_lib"
+repository = "https://github.com/jaemk/migrant"
+keywords = ["database", "migration", "embed", "sql"]
+categories = ["database", "development-tools"]
+readme = "README.md"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+quote = { workspace = true }
+syn = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

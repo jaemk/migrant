@@ -1646,6 +1646,7 @@ name = "migrant_lib"
 version = "1.0.0-rc.5"
 dependencies = [
  "log",
+ "migrant_macros",
  "mysql",
  "native-tls",
  "percent-encoding",
@@ -1663,6 +1664,15 @@ dependencies = [
  "toml",
  "url",
  "walkdir",
+]
+
+[[package]]
+name = "migrant_macros"
+version = "1.0.0-rc.5"
+dependencies = [
+ "quote",
+ "syn 2.0.118",
+ "tempfile",
 ]
 
 [[package]]
