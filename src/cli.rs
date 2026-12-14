@@ -30,6 +30,19 @@ fn no_sync_arg() -> Arg {
         )
 }
 
+/// `--lock-timeout SECS`: stop waiting for the advisory lock after SECS.
+fn lock_timeout_arg() -> Arg {
+    Arg::new("lock-timeout")
+        .long("lock-timeout")
+        .value_name("SECS")
+        .value_parser(clap::value_parser!(u64))
+        .conflicts_with("no-sync")
+        .help(
+            "Fail if another run holds the advisory lock (postgres/mysql) for longer than \
+             SECS seconds, instead of waiting for it",
+        )
+}
+
 /// `--allow-unknown-tags`: tolerate applied tags absent from the available set.
 fn allow_unknown_tags_arg() -> Arg {
     Arg::new("allow-unknown-tags")
@@ -247,6 +260,7 @@ pub fn build_cli() -> Command {
                         ),
                 )
                 .arg(no_sync_arg())
+                .arg(lock_timeout_arg())
                 .arg(rerun_repeatable_arg())
                 .arg(allow_unknown_tags_arg())
                 .arg(allow_out_of_order_arg())
@@ -264,6 +278,7 @@ pub fn build_cli() -> Command {
                 )
                 .arg(force_arg())
                 .arg(no_sync_arg())
+                .arg(lock_timeout_arg())
                 .arg(rerun_repeatable_arg())
                 .arg(allow_unknown_tags_arg())
                 .arg(allow_out_of_order_arg())

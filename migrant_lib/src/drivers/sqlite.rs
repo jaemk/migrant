@@ -191,6 +191,10 @@ impl SqliteConn {
         Ok(())
     }
 
+    pub(crate) fn try_lock(&self) -> Result<bool> {
+        Ok(true)
+    }
+
     pub(crate) fn release_lock(&self) -> Result<()> {
         Ok(())
     }

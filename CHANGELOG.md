@@ -14,6 +14,8 @@
   `database_type` and the connection keys
 - `Migrant.toml` accepts `migrations_table` to record applied migrations in a table other than
   `__migrant_migrations`
+- `apply --lock-timeout SECS` and `redo --lock-timeout SECS` fail instead of waiting longer
+  than SECS for another run's advisory lock
 
 ### Changed
 - `apply` creates a missing `__migrant_migrations` table, so a fresh database needs no `setup`

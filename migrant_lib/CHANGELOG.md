@@ -28,6 +28,8 @@
 - `migrations_table(name)` on every settings builder, and a `migrations_table` settings file
   key, record applied migrations in a table other than `__migrant_migrations` (`schema.table`
   on postgres). `Config::migrations_table()` returns the name in use
+- `Migrator::lock_timeout(Duration)` stops waiting for the advisory lock after the timeout and
+  fails the run with the new `Error::LockTimeout { timeout }` (`is_lock_timeout()`)
 - `postgres-native-tls` and `postgres-rustls` features select the postgres TLS backend.
   rustls uses aws-lc-rs (or the process default `CryptoProvider`) and the system roots
 - `Report::entries()` lists every attempted migration as a `ReportEntry` with its

@@ -399,6 +399,7 @@ pub struct Migrator {
     steps: Steps,
     show_output: bool,
     synchronized: bool,
+    lock_timeout: Option<Duration>,
     allow_unknown_tags: bool,
     allow_out_of_order: bool,
     allow_checksum_mismatch: bool,
@@ -452,6 +453,7 @@ impl Migrator {
             steps: Steps::Default,
             show_output: false,
             synchronized: true,
+            lock_timeout: None,
             allow_unknown_tags: false,
             allow_out_of_order: false,
             allow_checksum_mismatch: false,
@@ -589,6 +591,17 @@ impl Migrator {
     /// Disable it only when an outer mechanism already serializes migrations.
     pub fn synchronized(mut self, synchronized: bool) -> Self {
         self.synchronized = synchronized;
+        self
+    }
+
+    /// Give up waiting for the advisory lock after `timeout`, failing the run
+    /// with [`Error::LockTimeout`] before anything is applied. Default is to
+    /// wait as long as another run holds it.
+    ///
+    /// Has no effect on sqlite or when [`synchronized`](Self::synchronized) is
+    /// off.
+    pub fn lock_timeout(mut self, timeout: Duration) -> Self {
+        self.lock_timeout = Some(timeout);
         self
     }
 
@@ -750,7 +763,7 @@ impl Migrator {
         // don't re-run them. Sqlite has no such lock (and no cross-process
         // concurrency), so it skips the lock.
         let lock = if !plan && self.synchronized && config.database_type() != DbKind::Sqlite {
-            config.acquire_migration_lock()?;
+            config.acquire_migration_lock(self.lock_timeout)?;
             Some(MigrationLock::new(&config))
         } else {
             None

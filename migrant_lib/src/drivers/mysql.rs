@@ -183,6 +183,16 @@ impl MySqlConn {
         }
     }
 
+    /// Take the named advisory lock if it is free (a zero `GET_LOCK` timeout
+    /// returns at once), returning whether it was taken
+    pub(crate) fn try_lock(&mut self) -> Result<bool> {
+        let got: Option<Option<i64>> = self
+            .conn
+            .query_first(format!("select get_lock('{}', 0)", ADVISORY_LOCK_NAME))
+            .driver()?;
+        Ok(got == Some(Some(1)))
+    }
+
     pub(crate) fn release_lock(&mut self) -> Result<()> {
         self.conn
             .query_drop(format!("select release_lock('{}')", ADVISORY_LOCK_NAME))

@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use log::{debug, error, info, warn};
 
@@ -220,9 +221,10 @@ impl Config {
     }
 
     /// Acquire the session-level advisory lock that serializes migration runs.
-    /// Blocks until the lock is available. No-op for sqlite.
-    pub(crate) fn acquire_migration_lock(&self) -> Result<()> {
-        self.with_conn(|conn| conn.acquire_lock())
+    /// Blocks until the lock is available, or until `timeout` passes. No-op
+    /// for sqlite.
+    pub(crate) fn acquire_migration_lock(&self, timeout: Option<Duration>) -> Result<()> {
+        self.with_conn(|conn| conn.acquire_lock(timeout))
     }
 
     /// Release the migration advisory lock.
