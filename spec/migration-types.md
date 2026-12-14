@@ -16,8 +16,22 @@ so binaries need no migration files on disk.
 `FnMigration` runs arbitrary Rust functions or closures for up and down: any
 `Fn(ConnConfig) -> Result<(), E> + Send + Sync + 'static` where `E: Into<BoxError>`
 (a concrete `std::error::Error + Send + Sync` type, `anyhow::Error`, `String`, or `BoxError`).
-The sealed `MigrationFn` trait names this bound. `Migratable::apply_up`/`apply_down` return
-`Result<(), BoxError>`.
+The sealed `MigrationFn` trait names this bound. `Migratable::apply_up`/`apply_down` take a
+`ConnConfig` and return `Result<(), BoxError>`; `Migratable::tag()` returns `&str`.
+`FnMigration` is not generic over its functions, so an up-only migration needs no type
+annotation. `FnMigration::in_transaction()` opts it into the migrator-managed transaction.
+
+## MIGTYPE-10
+
+`ConnConfig` is the migration's view of the migrator's connection. `execute(sql)` runs SQL on
+that connection (inside the migration's transaction when it is wrapped).
+`with_sqlite_connection`, `with_postgres_client`, and `with_mysql_conn` lend the driver
+connection (`rusqlite::Connection`, `postgres::Client`, `mysql::Conn`) to a closure; calling
+the method for a different backend returns `Error::Config`. `migrant_lib::postgres` and
+`migrant_lib::mysql` re-export the driver crates, as `migrant_lib::rusqlite` does. Coverage:
+`tests/sqlite.rs` (`a_custom_migratable_executes_sql_in_the_migrators_transaction`,
+`an_in_transaction_fn_migration_rolls_back_its_work`), `tests/server_dbs.rs` driver-handle
+phases.
 
 ## MIGTYPE-4
 
@@ -30,8 +44,8 @@ The sealed `MigrationFn` trait names this bound. `Migratable::apply_up`/`apply_d
 inside a transaction for that direction (default `true`). `EmbeddedMigration` and
 `FileMigration` expose `no_transaction()` to opt out via the builder, or a
 `-- migrant:no-transaction` directive in a direction's SQL to opt that direction
-out (the directive takes precedence); `FnMigration` never runs in a
-migrator-managed transaction. See
+out (the directive takes precedence); `FnMigration` runs in a migrator-managed
+transaction only when built with `in_transaction()`. See
 [transactional-migrations.md](transactional-migrations.md).
 
 ## MIGTYPE-6

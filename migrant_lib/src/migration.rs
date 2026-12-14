@@ -2,11 +2,12 @@
 Embedded / programmable migrations
 */
 use std::borrow::Cow;
+use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
 
-use crate::config::Config;
 use crate::connection::ConnConfig;
 use crate::migratable::{BoxError, Migratable};
 use crate::migrator::Direction;
@@ -108,12 +109,12 @@ fn file_declares(path: &Option<PathBuf>, directive: &str) -> bool {
 /// without running SQL.
 #[derive(Clone, Debug)]
 pub struct FileMigration {
+    /// The full tag. For a file-discovered migration this is the directory name,
+    /// `<YYYYMMDDhhmmss>_<name>`, whose fixed-width stamp makes string order
+    /// chronological.
     pub(crate) tag: String,
     pub(crate) up: Option<PathBuf>,
     pub(crate) down: Option<PathBuf>,
-    /// `YYYYMMDDhhmmss` UTC stamp prefixing the tag, set for file-discovered
-    /// migrations. Fixed-width digits, so string order is chronological.
-    pub(crate) stamp: Option<String>,
     pub(crate) no_transaction: bool,
     pub(crate) repeatable: bool,
 }
@@ -125,7 +126,6 @@ impl FileMigration {
             tag: tag.to_owned(),
             up: None,
             down: None,
-            stamp: None,
             no_transaction: false,
             repeatable: false,
         }
@@ -185,29 +185,29 @@ impl FileMigration {
         Box::new(self)
     }
 
-    fn apply_file(config: &Config, file: &Option<PathBuf>) -> std::result::Result<(), BoxError> {
+    fn apply_file(
+        conn: ConnConfig<'_>,
+        file: &Option<PathBuf>,
+    ) -> std::result::Result<(), BoxError> {
         if let Some(file) = file {
             let sql = std::fs::read_to_string(file)?;
-            config.execute_sql(&sql)?;
+            conn.execute(&sql)?;
         }
         Ok(())
     }
 }
 
 impl Migratable for FileMigration {
-    fn apply_up(&self, config: &Config) -> std::result::Result<(), BoxError> {
-        Self::apply_file(config, &self.up)
+    fn apply_up(&self, conn: ConnConfig<'_>) -> std::result::Result<(), BoxError> {
+        Self::apply_file(conn, &self.up)
     }
 
-    fn apply_down(&self, config: &Config) -> std::result::Result<(), BoxError> {
-        Self::apply_file(config, &self.down)
+    fn apply_down(&self, conn: ConnConfig<'_>) -> std::result::Result<(), BoxError> {
+        Self::apply_file(conn, &self.down)
     }
 
-    fn tag(&self) -> String {
-        match self.stamp.as_ref() {
-            Some(stamp) => format!("{}_{}", stamp, self.tag),
-            None => self.tag.to_owned(),
-        }
+    fn tag(&self) -> &str {
+        &self.tag
     }
 
     fn checksum(&self) -> Option<String> {
@@ -225,7 +225,7 @@ impl Migratable for FileMigration {
         };
         file.as_ref()
             .map(|p| format!("{:?}", p))
-            .unwrap_or_else(|| self.tag())
+            .unwrap_or_else(|| self.tag.clone())
     }
 
     fn use_transaction(&self, direction: Direction) -> bool {
@@ -371,31 +371,27 @@ impl EmbeddedMigration {
 }
 
 impl Migratable for EmbeddedMigration {
-    fn apply_up(&self, config: &Config) -> std::result::Result<(), BoxError> {
+    fn apply_up(&self, conn: ConnConfig<'_>) -> std::result::Result<(), BoxError> {
         if let Some(ref up) = self.up {
-            config.execute_sql(up.as_ref())?;
+            conn.execute(up.as_ref())?;
         }
         Ok(())
     }
 
-    fn apply_down(&self, config: &Config) -> std::result::Result<(), BoxError> {
+    fn apply_down(&self, conn: ConnConfig<'_>) -> std::result::Result<(), BoxError> {
         if let Some(ref down) = self.down {
-            config.execute_sql(down.as_ref())?;
+            conn.execute(down.as_ref())?;
         }
         Ok(())
     }
 
-    fn tag(&self) -> String {
-        self.tag.to_owned()
+    fn tag(&self) -> &str {
+        &self.tag
     }
 
     fn checksum(&self) -> Option<String> {
         // Hash the raw bytes of the up-direction SQL string, if any.
         self.up.as_ref().map(|up| sha256_hex(up.as_bytes()))
-    }
-
-    fn description(&self, _: Direction) -> String {
-        self.tag()
     }
 
     fn use_transaction(&self, direction: Direction) -> bool {
@@ -470,13 +466,19 @@ where
 
 /// Define a programmable migration
 ///
-/// `FnMigration`s are provided a `ConnConfig` instance and given free rein to do as they please.
+/// `FnMigration`s are provided a [`ConnConfig`] and given free rein to do as they please.
 ///
 /// Note, `up` and `down` are each optional. A missing function is a silent no-op for that
 /// direction -- for example, applying a `Down` migration whose `down` function was never set
 /// will still mark the migration as un-applied in the migration table, even though no SQL or
 /// code actually ran. There is a noop function available (`migrant_lib::migration::noop`) for
 /// convenience if you want to be explicit about a direction doing nothing.
+///
+/// By default the migrator does not wrap a function migration in a transaction, since the
+/// function may open its own connection. A function that only uses the [`ConnConfig`] it is
+/// given (`execute`, `with_postgres_client`, ...) can opt in with
+/// [`in_transaction`](FnMigration::in_transaction), so its work and its bookkeeping row
+/// commit or roll back together.
 ///
 /// # Example
 ///
@@ -486,35 +488,43 @@ where
 /// # fn run() -> Result<(), Box<dyn std::error::Error>> {
 /// // Any error type that converts into `migrant_lib::BoxError` works, e.g.
 /// // `std::io::Error`, a driver error, or `anyhow::Error`.
-/// fn add_data(config: ConnConfig) -> Result<(), std::io::Error> {
-///     // do stuff...
-///     Ok(())
+/// fn add_data(conn: ConnConfig) -> Result<(), migrant_lib::Error> {
+///     conn.execute("insert into users (name) values ('me');")
 /// }
 ///
 /// FnMigration::with_tag("add-user-data")
 ///     .up(add_data)
-///     .down(migrant_lib::migration::noop);
+///     .in_transaction();
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Clone, Debug)]
-pub struct FnMigration<T, U> {
+#[derive(Clone)]
+pub struct FnMigration {
     pub(crate) tag: String,
-    pub(crate) up: Option<T>,
-    pub(crate) down: Option<U>,
+    pub(crate) up: Option<Arc<dyn MigrationFn>>,
+    pub(crate) down: Option<Arc<dyn MigrationFn>>,
+    pub(crate) transaction: bool,
 }
 
-impl<T, U> FnMigration<T, U>
-where
-    T: MigrationFn + Clone,
-    U: MigrationFn + Clone,
-{
+impl fmt::Debug for FnMigration {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_struct("FnMigration")
+            .field("tag", &self.tag)
+            .field("up", &self.up.is_some())
+            .field("down", &self.down.is_some())
+            .field("transaction", &self.transaction)
+            .finish()
+    }
+}
+
+impl FnMigration {
     /// Create a new `FnMigration` with the given tag
     pub fn with_tag(tag: &str) -> Self {
         Self {
             tag: tag.to_owned(),
             up: None,
             down: None,
+            transaction: false,
         }
     }
 
@@ -522,8 +532,8 @@ where
     ///
     /// Any `Fn(ConnConfig) -> Result<(), E>` where `E: Into<BoxError>`; see
     /// [`MigrationFn`].
-    pub fn up(mut self, f_up: T) -> Self {
-        self.up = Some(f_up);
+    pub fn up(mut self, f_up: impl MigrationFn) -> Self {
+        self.up = Some(Arc::new(f_up));
         self
     }
 
@@ -531,8 +541,18 @@ where
     ///
     /// Any `Fn(ConnConfig) -> Result<(), E>` where `E: Into<BoxError>`; see
     /// [`MigrationFn`].
-    pub fn down(mut self, f_down: U) -> Self {
-        self.down = Some(f_down);
+    pub fn down(mut self, f_down: impl MigrationFn) -> Self {
+        self.down = Some(Arc::new(f_down));
+        self
+    }
+
+    /// Wrap both directions, together with their bookkeeping row, in the
+    /// migrator's transaction.
+    ///
+    /// Only work done through the [`ConnConfig`] passed to the function runs in
+    /// that transaction; a connection the function opens itself does not.
+    pub fn in_transaction(mut self) -> Self {
+        self.transaction = true;
         self
     }
 
@@ -542,38 +562,30 @@ where
     }
 }
 
-impl<T, U> Migratable for FnMigration<T, U>
-where
-    T: MigrationFn + Clone,
-    U: MigrationFn + Clone,
-{
-    fn apply_up(&self, config: &Config) -> std::result::Result<(), BoxError> {
+impl Migratable for FnMigration {
+    fn apply_up(&self, conn: ConnConfig<'_>) -> std::result::Result<(), BoxError> {
         if let Some(ref up) = self.up {
-            up.call(ConnConfig::new(config))?;
+            up.call(conn)?;
         }
         Ok(())
     }
 
-    fn apply_down(&self, config: &Config) -> std::result::Result<(), BoxError> {
+    fn apply_down(&self, conn: ConnConfig<'_>) -> std::result::Result<(), BoxError> {
         if let Some(ref down) = self.down {
-            down.call(ConnConfig::new(config))?;
+            down.call(conn)?;
         }
         Ok(())
     }
 
-    fn tag(&self) -> String {
-        self.tag.to_owned()
+    fn tag(&self) -> &str {
+        &self.tag
     }
 
-    fn description(&self, _: Direction) -> String {
-        self.tag()
-    }
-
-    /// Function migrations run arbitrary code (and may open their own
-    /// connections), so the migrator cannot wrap them in a single transaction
-    /// on its connection. Always `false`.
+    /// `false` unless built with [`in_transaction`](FnMigration::in_transaction):
+    /// a function may open its own connection, which the migrator's transaction
+    /// would not cover.
     fn use_transaction(&self, _direction: Direction) -> bool {
-        false
+        self.transaction
     }
 
     fn defines_down(&self) -> bool {
@@ -794,13 +806,25 @@ mod tests {
 
         // Programmatic migrations report their down function too, so the
         // predicate means the same thing for every migration type.
-        type Noop = fn(ConnConfig) -> std::result::Result<(), BoxError>;
         assert!(FnMigration::with_tag("f")
             .up(noop)
             .down(noop)
             .defines_down());
-        let no_down: FnMigration<Noop, Noop> = FnMigration::with_tag("f").up(noop);
+        // An up-only function migration needs no type annotations.
+        let no_down = FnMigration::with_tag("f").up(noop);
         assert!(!no_down.defines_down());
+    }
+
+    #[test]
+    fn fn_migration_is_transactional_only_when_asked() {
+        let plain = FnMigration::with_tag("f").up(noop);
+        assert!(!plain.use_transaction(Direction::Up));
+        assert!(!plain.use_transaction(Direction::Down));
+        let wrapped = FnMigration::with_tag("f")
+            .up(|conn: ConnConfig| conn.execute("select 1;"))
+            .in_transaction();
+        assert!(wrapped.use_transaction(Direction::Up));
+        assert!(wrapped.use_transaction(Direction::Down));
     }
 
     // REPEAT-3

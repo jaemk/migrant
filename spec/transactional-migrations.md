@@ -17,9 +17,10 @@ bookkeeping row.
 (default `true`). `EmbeddedMigration` and `FileMigration` expose
 `no_transaction()` to opt both directions out via the builder -- required for
 statements a backend refuses to run inside a transaction block, such as Postgres
-`CREATE INDEX CONCURRENTLY` or `ALTER TYPE ... ADD VALUE`. `FnMigration` is never
-wrapped: it runs arbitrary code that may use its own connection, so it returns
-`false`.
+`CREATE INDEX CONCURRENTLY` or `ALTER TYPE ... ADD VALUE`. `FnMigration` is not
+wrapped by default (it runs arbitrary code that may use its own connection);
+`FnMigration::in_transaction()` opts it in, and its work through `ConnConfig`
+then commits or rolls back with its bookkeeping row.
 
 ## TXN-3
 

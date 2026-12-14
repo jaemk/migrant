@@ -18,7 +18,7 @@ const ADVISORY_LOCK_KEY: i64 = 30_796_665_483_397_364;
 
 /// A live postgres connection
 pub(crate) struct PgConn {
-    client: Client,
+    pub(crate) client: Client,
 }
 
 fn tls_connector(cert: &Path) -> Result<postgres_native_tls::MakeTlsConnector> {

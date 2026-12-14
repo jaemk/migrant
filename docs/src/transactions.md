@@ -15,7 +15,11 @@ the SQL migrant runs itself:
 - Library `FileMigration` and `EmbeddedMigration`.
 
 Function migrations (`FnMigration`) run arbitrary Rust and may open their own
-connections, so migrant never wraps them.
+connections, so migrant wraps them only when built with `in_transaction()`. A
+wrapped function migration does its work through `ConnConfig::execute` or the
+driver handles (`with_sqlite_connection`, `with_postgres_client`,
+`with_mysql_conn`), which run on the migrator's connection inside its
+transaction.
 
 ## Backend behavior
 

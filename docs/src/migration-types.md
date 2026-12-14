@@ -49,17 +49,31 @@ SQL alone cannot express. The function must be `Send + Sync + 'static`.
 use migrant_lib::{BoxError, FnMigration, ConnConfig};
 
 fn seed(conn: ConnConfig) -> Result<(), BoxError> {
-    // open a connection from conn.connect_string()? / conn.sqlite_connection()?
+    conn.execute("insert into users (name) values ('admin');")?;
     Ok(())
 }
 
 # fn run() {
 FnMigration::with_tag("seed-users")
     .up(seed)
-    .down(migrant_lib::migration::noop)
+    .in_transaction()
     .boxed();
 # }
 ```
+
+`ConnConfig` is the migrator's view of the database for the running migration:
+
+- `execute(sql)` runs SQL on the migrator's connection, inside its transaction
+  when the migration is wrapped in one.
+- `with_sqlite_connection`, `with_postgres_client`, and `with_mysql_conn` lend
+  the driver's own connection to a closure (`rusqlite::Connection`,
+  `postgres::Client`, `mysql::Conn`) for parameterized queries and reads.
+  `migrant_lib::postgres` and `migrant_lib::mysql` re-export the driver crates.
+- `connect_string()`, `database_path()`, and `config()` describe the database
+  for code that opens its own connection.
+
+`down` is optional. A function migration without one is reverted by removing
+its bookkeeping row.
 
 ## Repeatable migrations
 
@@ -99,8 +113,12 @@ migration in a transaction for that direction. The default is `true`.
   `no_transaction()` (both directions) or a `-- migrant:no-transaction` directive
   in the SQL (per direction). A directive in the SQL takes precedence over the
   builder flag.
-- `FnMigration` runs arbitrary code and may open its own connections, so it is
-  never wrapped.
+- `FnMigration` is not wrapped by default, since it may open its own
+  connections. Call `in_transaction()` when it only works through `ConnConfig`,
+  so its work and its bookkeeping row commit or roll back together.
+- A custom `Migratable` is wrapped unless it overrides `use_transaction`. Its
+  `apply_up`/`apply_down` run SQL in that transaction through
+  `ConnConfig::execute` or the driver handles.
 
 See [Transactions](transactions.md) for the directive rules and backend
 behavior.

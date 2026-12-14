@@ -16,7 +16,7 @@ const ADVISORY_LOCK_NAME: &str = "__migrant_migrations";
 
 /// A live mysql connection
 pub(crate) struct MySqlConn {
-    conn: Conn,
+    pub(crate) conn: Conn,
 }
 
 impl MySqlConn {

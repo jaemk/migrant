@@ -301,6 +301,66 @@ fn postgres_end_to_end() {
     // another schema's migrations table phase, also against the same database
     assert_pg_other_schema_table_is_ignored(&conn_str, &settings);
     drop_pg_migration_table(&conn_str);
+    // driver-handle phase, also against the same database
+    assert_pg_client_runs_in_the_migrators_transaction(&conn_str, &settings);
+    drop_pg_migration_table(&conn_str);
+}
+
+/// `ConnConfig::with_postgres_client` hands an `in_transaction()` function
+/// migration the migrator's own client, so a failure after its writes rolls
+/// them back along with the bookkeeping row.
+#[cfg(feature = "postgres")]
+fn assert_pg_client_runs_in_the_migrators_transaction(conn_str: &str, settings: &Settings) {
+    use migrant_lib::{BoxError, ConnConfig, FnMigration};
+
+    fn seed(conn: ConnConfig) -> Result<(), BoxError> {
+        conn.with_postgres_client(|client| {
+            client.batch_execute("create table pg_handle (n integer);")?;
+            client.execute("insert into pg_handle (n) values ($1)", &[&7i32])?;
+            let n: i64 = client
+                .query_one("select count(*) from pg_handle", &[])?
+                .get(0);
+            assert_eq!(n, 1);
+            Ok(())
+        })
+    }
+    fn seed_then_fail(conn: ConnConfig) -> Result<(), BoxError> {
+        seed(conn)?;
+        Err("boom".into())
+    }
+
+    let mut client = postgres::Client::connect(conn_str, postgres::NoTls).unwrap();
+    client
+        .batch_execute("drop table if exists pg_handle;")
+        .unwrap();
+    let table_exists = |client: &mut postgres::Client| -> bool {
+        client
+            .query_one("select to_regclass('pg_handle') is not null", &[])
+            .unwrap()
+            .get(0)
+    };
+
+    let failing = Config::with_settings(settings.clone())
+        .use_migrations(&[FnMigration::with_tag("pg-handle")
+            .up(seed_then_fail)
+            .in_transaction()
+            .boxed()])
+        .unwrap();
+    failing.setup().unwrap();
+    Migrator::with_config(&failing).apply().unwrap_err();
+    assert!(!table_exists(&mut client), "the failed work must roll back");
+
+    let passing = Config::with_settings(settings.clone())
+        .use_migrations(&[FnMigration::with_tag("pg-handle")
+            .up(seed)
+            .in_transaction()
+            .boxed()])
+        .unwrap();
+    let report = Migrator::with_config(&passing).apply().unwrap();
+    assert_eq!(report.tags(), ["pg-handle"]);
+    assert!(table_exists(&mut client));
+
+    client.batch_execute("drop table pg_handle;").unwrap();
 }
 
 /// A `__migrant_migrations` table in another schema (one not on the session's
@@ -606,6 +666,43 @@ fn mysql_end_to_end() {
     assert_repeatable_reruns_in_place(&settings);
     drop_mysql_roles_table(&conn_str);
     drop_mysql_migration_table(&conn_str);
+    // driver-handle phase, also against the same database
+    assert_mysql_conn_is_the_migrators_connection(&conn_str, &settings);
+    drop_mysql_migration_table(&conn_str);
+}
+
+/// `ConnConfig::with_mysql_conn` hands a function migration the migrator's own
+/// connection: a session variable it sets is visible to a later `execute`.
+#[cfg(feature = "mysql")]
+fn assert_mysql_conn_is_the_migrators_connection(conn_str: &str, settings: &Settings) {
+    use migrant_lib::mysql::prelude::Queryable;
+    use migrant_lib::{BoxError, ConnConfig, FnMigration};
+
+    fn up(conn: ConnConfig) -> Result<(), BoxError> {
+        conn.with_mysql_conn(|c| Ok(c.query_drop("set @migrant_handle = 42")?))?;
+        conn.execute("create table mysql_handle (n integer);")?;
+        conn.execute("insert into mysql_handle (n) select @migrant_handle;")?;
+        let n: Option<i64> =
+            conn.with_mysql_conn(|c| Ok(c.query_first("select n from mysql_handle")?))?;
+        assert_eq!(n, Some(42));
+        Ok(())
+    }
+
+    let mut client = mysql::Conn::new(mysql::Opts::from_url(conn_str).unwrap()).unwrap();
+    client
+        .query_drop("drop table if exists mysql_handle")
+        .unwrap();
+
+    let config = Config::with_settings(settings.clone())
+        .use_migrations(&[FnMigration::with_tag("mysql-handle").up(up).boxed()])
+        .unwrap();
+    config.setup().unwrap();
+    let report = Migrator::with_config(&config).apply().unwrap();
+    assert_eq!(report.tags(), ["mysql-handle"]);
+
+    let n: Option<i64> = client.query_first("select n from mysql_handle").unwrap();
+    assert_eq!(n, Some(42));
+    client.query_drop("drop table mysql_handle").unwrap();
 }
 
 /// After applying two embedded migrations, the `__migrant_migrations` table on

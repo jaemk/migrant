@@ -96,9 +96,35 @@ fn seed(conn: ConnConfig) -> Result<(), Box<dyn std::error::Error>> { ... }
 fn seed(conn: ConnConfig) -> Result<(), migrant_lib::BoxError> { ... }
 ```
 
-`anyhow::Result<()>` and concrete error types also work. A custom `Migratable`
-must be `Send + Sync`, and its `apply_up`/`apply_down` return
-`Result<(), BoxError>`.
+`anyhow::Result<()>` and concrete error types also work.
+
+`FnMigration` is no longer generic, so an up-only migration needs no type
+annotation. It runs outside a transaction unless built with
+`in_transaction()`.
+
+### Custom `Migratable`
+
+A custom `Migratable` must be `Send + Sync`. `apply_up`/`apply_down` take a
+`ConnConfig` (was `&Config`) and return `Result<(), BoxError>`, and `tag()`
+returns `&str`:
+
+```rust,ignore
+// before (1.0.0-rc.5)
+fn apply_up(&self, config: &Config) -> Result<(), BoxError> { ... }
+fn tag(&self) -> String { ... }
+
+// after
+fn apply_up(&self, conn: ConnConfig) -> Result<(), BoxError> {
+    conn.execute("...")?;
+    Ok(())
+}
+fn tag(&self) -> &str { ... }
+```
+
+`ConnConfig::execute` runs SQL on the migrator's connection, inside the
+migration's transaction. `with_sqlite_connection`, `with_postgres_client`, and
+`with_mysql_conn` lend the driver connection; `migrant_lib::postgres` and
+`migrant_lib::mysql` re-export those crates.
 
 ### Errors
 

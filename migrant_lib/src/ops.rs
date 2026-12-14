@@ -109,20 +109,20 @@ pub(crate) fn search_for_migrations(mig_root: &Path) -> Result<Vec<FileMigration
         migrations.push(FileMigration {
             up,
             down,
-            tag: tag.to_owned(),
-            stamp: Some(stamp.to_owned()),
+            tag: full_name.to_owned(),
             no_transaction: false,
             repeatable: false,
         });
     }
 
-    // Order chronologically, breaking same-second ties on the (unique) tag so
-    // the result is a total, deterministic order independent of the HashMap
-    // iteration order above. Without the tiebreak, migrations sharing a stamp
-    // second would keep the random HashMap order, and the migrator's strict
-    // ordering check (which treats discovery order as authoritative) would
-    // spuriously flag them as out-of-order across repeated searches in a run.
-    migrations.sort_by(|a, b| a.stamp.cmp(&b.stamp).then_with(|| a.tag.cmp(&b.tag)));
+    // Order chronologically: the 14-digit stamp prefix is fixed width, so the
+    // full tag's string order is chronological, and same-second migrations are
+    // ordered by name. That makes the result a total, deterministic order
+    // independent of the HashMap iteration order above. Without the tiebreak,
+    // migrations sharing a stamp second would keep the random HashMap order,
+    // and the migrator's strict ordering check (which treats discovery order
+    // as authoritative) would spuriously flag them as out-of-order.
+    migrations.sort_by(|a, b| a.tag.cmp(&b.tag));
     Ok(migrations)
 }
 
@@ -193,7 +193,7 @@ pub fn migration_statuses(config: &Config) -> Result<Vec<MigrationStatus>> {
     Ok(available
         .into_iter()
         .map(|m| {
-            let tag = m.tag();
+            let tag = m.tag().to_owned();
             // Every applied tag has an entry (`None` for a NULL checksum).
             let applied = config.recorded_checksums.contains_key(&tag);
             let repeatable = m.is_repeatable();
@@ -745,7 +745,7 @@ mod tests {
             let order = search_for_migrations(root)
                 .unwrap()
                 .into_iter()
-                .map(|m| m.tag())
+                .map(|m| m.tag)
                 .collect::<Vec<_>>();
             assert_eq!(
                 expected, order,
