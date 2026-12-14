@@ -165,5 +165,7 @@ migration's transaction. `with_sqlite_connection`, `with_postgres_client`, and
 | `migrant_lib::new` | `migrant_lib::create_migration` (returns `NewMigration`) |
 | `migrant_lib::list` | `migrant_lib::cli::list` |
 | `migrant_lib::shell`, `edit` | `migrant_lib::cli::shell`, `cli::edit` |
-| `MigrationStatus` fields | `tag()`, `applied()`, `repeatable()`, `stale()` |
+| `MigrationStatus` fields | `tag()`, `applied()`, `repeatable()`, `pending()`, `drifted()`, `applied_at()`, `checksum()`, `recorded_checksum()` |
+| `MigrationStatus::stale()` (1.0.0-rc.5) | `MigrationStatus::pending()` |
+| `status --format json` `stale` (1.0.0-rc.5) | per row `pending`; summary `pending` counts re-runs, `stale` count removed |
 | `&Direction` arguments | `Direction` by value |

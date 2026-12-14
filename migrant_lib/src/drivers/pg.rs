@@ -145,13 +145,14 @@ impl PgConn {
     }
 
     pub(crate) fn applied_records(&mut self) -> Result<Vec<AppliedRecord>> {
-        let rows = self.client.query(sql::GET_MIGRATIONS, &[]).driver()?;
+        let rows = self.client.query(sql::GET_MIGRATIONS_PG, &[]).driver()?;
         Ok(rows
             .iter()
             .map(|row| AppliedRecord {
                 tag: row.get(0),
                 checksum: row.get(1),
                 repeatable: row.get(2),
+                applied_at: row.get(3),
             })
             .collect())
     }
@@ -231,12 +232,14 @@ impl PgConn {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::drivers::untimed;
 
     fn record(tag: &str, checksum: Option<&str>, repeatable: bool) -> AppliedRecord {
         AppliedRecord {
             tag: tag.to_string(),
             checksum: checksum.map(str::to_string),
             repeatable,
+            applied_at: None,
         }
     }
 
@@ -321,7 +324,7 @@ mod tests {
                 record("alter1", None, false),
                 record("alter2", Some("def456"), true),
             ],
-            conn.applied_records().unwrap()
+            untimed(conn.applied_records().unwrap())
         );
 
         // `applied_at` is populated by the column default.
@@ -345,7 +348,7 @@ mod tests {
             .unwrap()
             .get(0);
         conn.update_tag("alter2", Some("ghi789")).unwrap();
-        let records = conn.applied_records().unwrap();
+        let records = untimed(conn.applied_records().unwrap());
         assert_eq!(3, records.len(), "an update must not insert another row");
         assert_eq!(record("alter2", Some("ghi789"), true), records[2]);
         let id_after: i32 = conn
@@ -362,16 +365,16 @@ mod tests {
         conn.rename_tag("alter1", "alter1-renamed").unwrap();
         assert_eq!(
             record("alter1-renamed", None, false),
-            conn.applied_records().unwrap()[1]
+            untimed(conn.applied_records().unwrap())[1]
         );
         conn.rename_tag("alter1-renamed", "alter1").unwrap();
 
         conn.remove_tag("alter2").unwrap();
-        assert_eq!(2, conn.applied_records().unwrap().len());
+        assert_eq!(2, untimed(conn.applied_records().unwrap()).len());
 
         conn.remove_tag("alter1").unwrap();
         conn.remove_tag("initial").unwrap();
-        assert_eq!(0, conn.applied_records().unwrap().len());
+        assert_eq!(0, untimed(conn.applied_records().unwrap()).len());
 
         conn.execute_batch("drop table __migrant_migrations;")
             .unwrap();
@@ -404,14 +407,14 @@ mod tests {
                 record("20160101000000_a", None, false),
                 record("20180101000000_c", None, false),
             ],
-            conn.applied_records().unwrap(),
+            untimed(conn.applied_records().unwrap()),
             "insertion order is kept and untagged rows are dropped"
         );
         conn.insert_tag("20190101000000_d", Some("abc"), true)
             .unwrap();
         assert_eq!(
             record("20190101000000_d", Some("abc"), true),
-            conn.applied_records().unwrap()[3]
+            untimed(conn.applied_records().unwrap())[3]
         );
         let stamped: i64 = conn
             .client

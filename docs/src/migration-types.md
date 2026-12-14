@@ -101,7 +101,7 @@ has no SQL to hash, so it cannot be repeatable.
 
 Within a run they apply after every pending versioned migration, at most once
 each. `Report::repeatable_tags()` lists the ones a run re-ran, and
-`MigrationStatus::repeatable()`/`stale()` report the state of each. See
+`MigrationStatus::repeatable()`/`pending()` report the state of each. See
 [Writing migrations](migrations.md) for the full rules.
 
 ## Transactions per migration

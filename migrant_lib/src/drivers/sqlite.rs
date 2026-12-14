@@ -81,13 +81,14 @@ impl SqliteConn {
 
     pub(crate) fn applied_records(&self) -> Result<Vec<AppliedRecord>> {
         let conn = self.lock();
-        let mut stmt = conn.prepare(sql::GET_MIGRATIONS).driver()?;
+        let mut stmt = conn.prepare(sql::GET_MIGRATIONS_SQLITE).driver()?;
         let records = stmt
             .query_map([], |row| {
                 Ok(AppliedRecord {
                     tag: row.get(0)?,
                     checksum: row.get(1)?,
                     repeatable: row.get(2)?,
+                    applied_at: row.get(3)?,
                 })
             })
             .driver()?
@@ -213,12 +214,14 @@ fn upgrade_table(conn: &Connection) -> Result<TableSetup> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::drivers::untimed;
 
     fn record(tag: &str, checksum: Option<&str>, repeatable: bool) -> AppliedRecord {
         AppliedRecord {
             tag: tag.to_string(),
             checksum: checksum.map(str::to_string),
             repeatable,
+            applied_at: None,
         }
     }
 
@@ -249,7 +252,7 @@ mod tests {
                 record("alter1", None, false),
                 record("alter2", Some("def456"), false),
             ],
-            conn.applied_records().unwrap()
+            untimed(conn.applied_records().unwrap())
         );
 
         // `applied_at` is populated by the column default.
@@ -264,11 +267,11 @@ mod tests {
         assert_eq!(3, stamped);
 
         conn.remove_tag("alter2").unwrap();
-        assert_eq!(2, conn.applied_records().unwrap().len());
+        assert_eq!(2, untimed(conn.applied_records().unwrap()).len());
 
         conn.remove_tag("alter1").unwrap();
         conn.remove_tag("initial").unwrap();
-        assert_eq!(0, conn.applied_records().unwrap().len());
+        assert_eq!(0, untimed(conn.applied_records().unwrap()).len());
     }
 
     // REPEAT-6
@@ -288,7 +291,7 @@ mod tests {
                 record("seed-roles", Some("sum-v1"), true),
                 record("later", Some("def456"), false),
             ],
-            conn.applied_records().unwrap()
+            untimed(conn.applied_records().unwrap())
         );
 
         let id_before: i64 = conn
@@ -310,7 +313,7 @@ mod tests {
                 record("seed-roles", Some("sum-v2"), true),
                 record("later", Some("def456"), false),
             ],
-            conn.applied_records().unwrap()
+            untimed(conn.applied_records().unwrap())
         );
         let id_after: i64 = conn
             .lock()
@@ -331,7 +334,7 @@ mod tests {
         conn.update_tag("later", Some("ghi789")).unwrap();
         assert_eq!(
             record("later", Some("ghi789"), true),
-            conn.applied_records().unwrap()[2],
+            untimed(conn.applied_records().unwrap())[2],
             "an in-place update marks the row repeatable"
         );
     }
@@ -363,7 +366,7 @@ mod tests {
                 record("20160101000000_a", None, false),
                 record("20180101000000_c", None, false),
             ],
-            conn.applied_records().unwrap(),
+            untimed(conn.applied_records().unwrap()),
             "insertion order is kept and untagged rows are dropped"
         );
 
@@ -372,7 +375,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             record("20190101000000_d", Some("abc"), true),
-            conn.applied_records().unwrap()[3]
+            untimed(conn.applied_records().unwrap())[3]
         );
         let stamped: i64 = conn
             .lock()
@@ -411,7 +414,7 @@ mod tests {
                 record("20260505000000_s3_storage", Some("sum"), false),
                 record("20260506000000_other", None, false),
             ],
-            conn.applied_records().unwrap()
+            untimed(conn.applied_records().unwrap())
         );
     }
 
@@ -428,7 +431,7 @@ mod tests {
         assert_eq!(TableSetup::Upgraded, conn.setup_migration_table().unwrap());
         assert_eq!(
             vec![record("a", Some("sum-a"), false), record("b", None, false)],
-            conn.applied_records().unwrap()
+            untimed(conn.applied_records().unwrap())
         );
     }
 

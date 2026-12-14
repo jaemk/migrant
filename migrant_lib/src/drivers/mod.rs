@@ -36,8 +36,13 @@ pub(crate) mod sql {
     // of an already-applied versioned migration is detected by comparing the
     // recorded checksum against the migration's current one; for a repeatable
     // row the same difference is instead the signal to re-run.
-    pub static GET_MIGRATIONS: &str =
-        "select tag, checksum, is_repeatable from __migrant_migrations order by id;";
+    // `applied_at` is read as integer unix seconds so every backend decodes it
+    // the same way. The pg column is `timestamptz`, and sqlite and mysql store
+    // `current_timestamp` in UTC, which `strftime('%s')` and `unix_timestamp`
+    // read as UTC.
+    pub static GET_MIGRATIONS_PG: &str = "select tag, checksum, is_repeatable, extract(epoch from applied_at)::bigint from __migrant_migrations order by id;";
+    pub static GET_MIGRATIONS_SQLITE: &str = "select tag, checksum, is_repeatable, cast(strftime('%s', applied_at) as integer) from __migrant_migrations order by id;";
+    pub static GET_MIGRATIONS_MYSQL: &str = "select tag, checksum, is_repeatable, cast(unix_timestamp(applied_at) as signed) from __migrant_migrations order by id;";
     pub static INSERT_MIGRATION_PG_SQLITE: &str =
         "insert into __migrant_migrations (tag, checksum, is_repeatable) values ($1, $2, $3)";
     pub static REMOVE_MIGRATION_PG_SQLITE: &str = "delete from __migrant_migrations where tag = $1";
@@ -136,6 +141,34 @@ pub(crate) struct AppliedRecord {
     pub(crate) checksum: Option<String>,
     /// Whether the row records a repeatable migration
     pub(crate) repeatable: bool,
+    /// When the row was inserted (or a repeatable migration last re-ran), in
+    /// unix seconds
+    pub(crate) applied_at: Option<i64>,
+}
+
+/// Assert every record carries an `applied_at` within a minute of now, then
+/// drop it so tests can compare records by value.
+#[cfg(test)]
+pub(crate) fn untimed(records: Vec<AppliedRecord>) -> Vec<AppliedRecord> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    records
+        .into_iter()
+        .map(|r| {
+            let at = r.applied_at.expect("applied_at is populated");
+            assert!(
+                (at - now).abs() < 60,
+                "applied_at {at} should be close to now {now} for `{}`",
+                r.tag
+            );
+            AppliedRecord {
+                applied_at: None,
+                ..r
+            }
+        })
+        .collect()
 }
 
 #[cfg(feature = "mysql")]
@@ -346,17 +379,24 @@ mod tests {
                 );
             }
         }
-        assert!(
-            sql::GET_MIGRATIONS.contains("order by id"),
-            "GET_MIGRATIONS must order by id: {}",
-            sql::GET_MIGRATIONS
-        );
-        for column in ["tag", "checksum", "is_repeatable"] {
+        let selects = [
+            sql::GET_MIGRATIONS_PG,
+            sql::GET_MIGRATIONS_SQLITE,
+            sql::GET_MIGRATIONS_MYSQL,
+        ];
+        for select in selects {
             assert!(
-                sql::GET_MIGRATIONS.contains(column),
-                "GET_MIGRATIONS must select {column}: {}",
-                sql::GET_MIGRATIONS
+                select.contains("order by id"),
+                "the applied select must order by id: {select}"
             );
+            for column in ["tag", "checksum", "is_repeatable", "applied_at"] {
+                assert!(
+                    select.contains(column),
+                    "the applied select must read {column}: {select}"
+                );
+            }
+        }
+        for column in ["tag", "checksum", "is_repeatable"] {
             assert!(
                 sql::INSERT_MIGRATION_PG_SQLITE.contains(column)
                     && sql::INSERT_MIGRATION_MYSQL.contains(column),

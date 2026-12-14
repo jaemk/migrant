@@ -96,7 +96,7 @@ signal, and their tags are not part of the versioned sequence. See
 
 ## MIGRATOR-8
 
-An `Up` run applies pending versioned migrations first, then re-runs the stale repeatable
+An `Up` run applies pending versioned migrations first, then re-runs the pending repeatable
 migrations (REPEAT-5). `Report::repeatable_tags()` returns the repeatable tags the run
 re-ran, a subset of `Report::tags()`. A `Down` run never selects a repeatable migration.
 

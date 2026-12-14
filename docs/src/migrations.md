@@ -97,7 +97,7 @@ The rules:
 `migrant status` marks one that is due to re-run:
 
 ```
-Migration status: 2 applied, 0 pending, 1 stale (2 total)
+Migration status: 2 applied, 1 pending (2 total)
   [✓] 20260713094500_create-roles
   [~] 20260714101500_seed-roles  (repeatable, will re-run)
 ```

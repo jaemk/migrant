@@ -46,5 +46,15 @@ does not trigger it; `redo` does, via its `Up` phase.
 The CLI exposes the opt-out as `--allow-checksum-mismatch` on `apply` and `redo`
 (see [cli-migration-management.md](cli-migration-management.md)), off by default.
 
+## DRIFT-7
+
+Drift is visible without running: `MigrationStatus::drifted()` is true for an applied
+versioned migration whose recorded and current checksums are both present and differ, and
+`checksum()`/`recorded_checksum()` return the two values. `MigrationStatus::applied_at()`
+returns the row's `applied_at` as a `SystemTime`. `status`, `list`, and the `tui` annotate a
+drifted row `(changed since applied)`, and `status --format json` carries `drifted`,
+`checksum`, `recorded_checksum`, and `applied_at` (unix seconds) per row plus a `drifted`
+count.
+
 Coverage: `migrant_lib/tests/sqlite.rs`, `server_dbs.rs`, `tests/migrant.rs`; unit tests in
 `migrant_lib/src/migrator.rs`.

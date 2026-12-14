@@ -176,19 +176,25 @@ impl App {
             .iter()
             .map(|mig| {
                 // An applied repeatable migration whose SQL changed is marked
-                // stale: it is recorded, but the next up run re-runs it.
-                let (mark, style) = match (mig.applied(), mig.stale()) {
+                // `~`: it is recorded, but the next up run re-runs it.
+                let (mark, style) = match (mig.applied(), mig.pending()) {
                     (true, true) => ("~", Style::new().fg(Color::Yellow)),
                     (true, false) => ("✓", Style::new().fg(Color::Green)),
                     (false, _) => (" ", Style::new().fg(Color::DarkGray)),
                 };
                 // Matches the `list`/`status` annotations so the three
                 // renderings of a migration row agree.
-                let note = match (mig.repeatable(), mig.stale(), mig.applied()) {
-                    (false, _, _) => "",
-                    (true, true, true) => "  (repeatable, will re-run)",
-                    (true, true, false) => "  (repeatable, will run)",
-                    (true, false, _) => "  (repeatable)",
+                let note = match (
+                    mig.drifted(),
+                    mig.repeatable(),
+                    mig.pending(),
+                    mig.applied(),
+                ) {
+                    (true, ..) => "  (changed since applied)",
+                    (false, false, _, _) => "",
+                    (false, true, true, true) => "  (repeatable, will re-run)",
+                    (false, true, true, false) => "  (repeatable, will run)",
+                    (false, true, false, _) => "  (repeatable)",
                 };
                 ListItem::new(Line::from(vec![
                     Span::styled(format!("[{}] ", mark), style),

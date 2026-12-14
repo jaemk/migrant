@@ -11,8 +11,12 @@
 - `migrant_lib::postgres` and `migrant_lib::mysql` re-export the driver crates
 - `Error::tag()` returns the migration tag an error is about; `Error::is_path()` and
   `Error::is_io()`
+- `MigrationStatus::applied_at()` (`Option<SystemTime>`, read from the `applied_at` column),
+  `checksum()`, `recorded_checksum()`, and `drifted()` (an applied versioned migration whose
+  SQL changed since it was applied). `list` annotates a drifted migration
 
 ### Changed
+- `MigrationStatus::stale()` is renamed `MigrationStatus::pending()`
 - `Error::MigrationNotFound { tag, direction }`, `Error::MigrationOrdering { tag, pending }`,
   `Error::ChecksumMismatch { tag, recorded, current }`, and `Error::Tag { tag, reason }` are
   struct variants carrying the offending values instead of a message string. These and

@@ -93,8 +93,9 @@ means `FnMigration` (which has no SQL to hash) cannot be repeatable.
 
 `status` and `list` ([cli-migration-management.md](cli-migration-management.md) CLIMIG-3,
 CLIMIG-6) surface repeatable migrations and whether each is up-to-date (recorded checksum
-matches) or stale (will re-run). `MigrationStatus` exposes `repeatable()` and `stale()`
-alongside `applied()`, and `pending_migrations` lists stale repeatable tags after the pending
+matches) or due to re-run. `MigrationStatus` exposes `repeatable()` and `pending()` (runs on the
+next `Up` run: not applied, or a repeatable migration whose checksum changed) alongside
+`applied()`, and `pending_migrations` lists pending repeatable tags after the pending
 versioned ones, in the order a run would apply them. A run's `Report`
 ([migrator-api.md](migrator-api.md) MIGRATOR-1) reports the repeatable tags it re-ran through
 `Report::repeatable_tags()`, a subset of `tags()`.
