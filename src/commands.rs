@@ -154,7 +154,7 @@ fn prompt_for_database_type() -> Result<DbKind> {
 
 /// Print the applied and available migrations
 pub fn list(config: &Config) -> Result<()> {
-    let statuses = migrant_lib::migration_statuses(config)?;
+    let statuses = config.migration_statuses()?;
     if statuses.is_empty() {
         if config.is_explicit() {
             println!("No migrations specified");

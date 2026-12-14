@@ -44,7 +44,8 @@ fn user_count(config: &Config) -> i64 {
 }
 
 fn applied_tags(config: &Config) -> Vec<String> {
-    migrant_lib::migration_statuses(config)
+    config
+        .migration_statuses()
         .unwrap()
         .into_iter()
         .filter(|m| m.applied())
@@ -1202,12 +1203,12 @@ fn statuses_report_repeatable_and_pending_state() {
 
     // Before any run both migrations are pending (they will run next).
     let config = config.reload().unwrap();
-    let statuses = migrant_lib::migration_statuses(&config).unwrap();
+    let statuses = config.migration_statuses().unwrap();
     assert!(statuses.iter().all(|s| s.pending() && !s.applied()));
     assert!(!statuses[0].repeatable());
     assert!(statuses[1].repeatable());
     assert_eq!(
-        migrant_lib::pending_migrations(&config).unwrap(),
+        config.pending_migrations().unwrap(),
         ["create-roles", "seed-roles"]
     );
 
@@ -1217,12 +1218,12 @@ fn statuses_report_repeatable_and_pending_state() {
         .apply()
         .unwrap();
     let config = config.reload().unwrap();
-    let statuses = migrant_lib::migration_statuses(&config).unwrap();
+    let statuses = config.migration_statuses().unwrap();
     assert!(
         statuses.iter().all(|s| s.applied() && !s.pending()),
         "everything is applied and up to date after a run"
     );
-    assert!(migrant_lib::pending_migrations(&config).unwrap().is_empty());
+    assert!(config.pending_migrations().unwrap().is_empty());
 
     // Changing the repeatable migration's SQL makes it pending again while it
     // stays applied.
@@ -1240,7 +1241,7 @@ fn statuses_report_repeatable_and_pending_state() {
         ])
         .unwrap();
     let changed = changed.reload().unwrap();
-    let statuses = migrant_lib::migration_statuses(&changed).unwrap();
+    let statuses = changed.migration_statuses().unwrap();
     assert!(
         !statuses[0].pending(),
         "the versioned migration is unchanged"
@@ -1250,7 +1251,7 @@ fn statuses_report_repeatable_and_pending_state() {
         "the repeatable migration is recorded but due to re-run: {statuses:?}"
     );
     assert_eq!(
-        migrant_lib::pending_migrations(&changed).unwrap(),
+        changed.pending_migrations().unwrap(),
         ["seed-roles"],
         "a changed repeatable migration is pending"
     );
@@ -1273,14 +1274,14 @@ fn statuses_report_applied_at_checksums_and_drift() {
         .unwrap();
     config.setup().unwrap();
 
-    let before = migrant_lib::migration_statuses(&config).unwrap();
+    let before = config.migration_statuses().unwrap();
     assert_eq!(before[0].applied_at(), None);
     assert_eq!(before[0].recorded_checksum(), None);
     assert!(before[0].checksum().is_some());
     assert!(!before[0].drifted());
 
     Migrator::with_config(&config).apply().unwrap();
-    let after = migrant_lib::migration_statuses(&config).unwrap();
+    let after = config.migration_statuses().unwrap();
     let applied_at = after[0].applied_at().expect("applied_at is recorded");
     let age = SystemTime::now()
         .duration_since(applied_at)
@@ -1294,7 +1295,7 @@ fn statuses_report_applied_at_checksums_and_drift() {
         .clone()
         .use_migrations(migrations("create table users (id integer, name text);"))
         .unwrap();
-    let edited = migrant_lib::migration_statuses(&edited).unwrap();
+    let edited = edited.migration_statuses().unwrap();
     assert!(edited[0].drifted());
     assert!(!edited[0].pending());
     assert_ne!(edited[0].recorded_checksum(), edited[0].checksum());
@@ -1425,7 +1426,7 @@ fn fake_records_a_repeatable_rerun_without_running_its_sql() {
 
     // The recorded checksum was updated, so it is no longer stale.
     let changed = changed.reload().unwrap();
-    let statuses = migrant_lib::migration_statuses(&changed).unwrap();
+    let statuses = changed.migration_statuses().unwrap();
     assert!(
         !statuses[1].pending(),
         "a faked re-run records the checksum"
@@ -1472,7 +1473,7 @@ fn force_skip_failures_retries_a_repeatable_rerun_next_run() {
 
     // Still stale, so the next run retries it.
     let broken = broken.reload().unwrap();
-    let statuses = migrant_lib::migration_statuses(&broken).unwrap();
+    let statuses = broken.migration_statuses().unwrap();
     assert!(
         statuses[1].pending(),
         "an unrecorded failed re-run is retried on the next run"
@@ -1530,7 +1531,7 @@ fn force_accept_failures_records_a_failed_repeatable_rerun_in_place() {
     // Marked up to date despite having failed, which is the documented
     // accept-failures tradeoff.
     let broken = broken.reload().unwrap();
-    let statuses = migrant_lib::migration_statuses(&broken).unwrap();
+    let statuses = broken.migration_statuses().unwrap();
     assert!(
         !statuses[1].pending(),
         "accept-failures records the re-run, so it is not retried"
@@ -1887,18 +1888,19 @@ fn statuses_read_applied_state_live_without_reload() {
     let settings = Settings::configure_sqlite().memory().build().unwrap();
     let config = migrations_config(&settings);
     assert!(
-        migrant_lib::migration_statuses(&config).is_err(),
+        config.migration_statuses().is_err(),
         "statuses need the migrations table"
     );
     config.setup().unwrap();
     assert_eq!(
-        migrant_lib::pending_migrations(&config).unwrap(),
+        config.pending_migrations().unwrap(),
         ["create-users", "seed-users"]
     );
 
     Migrator::with_config(&config).step(1).apply().unwrap();
     // `config` was never reloaded.
-    let applied: Vec<(String, bool)> = migrant_lib::migration_statuses(&config)
+    let applied: Vec<(String, bool)> = config
+        .migration_statuses()
         .unwrap()
         .iter()
         .map(|s| (s.tag().to_string(), s.applied()))
@@ -1910,10 +1912,7 @@ fn statuses_read_applied_state_live_without_reload() {
             ("seed-users".to_string(), false)
         ]
     );
-    assert_eq!(
-        migrant_lib::pending_migrations(&config).unwrap(),
-        ["seed-users"]
-    );
+    assert_eq!(config.pending_migrations().unwrap(), ["seed-users"]);
 }
 
 /// A function migration built with `in_transaction()` runs its `ConnConfig`

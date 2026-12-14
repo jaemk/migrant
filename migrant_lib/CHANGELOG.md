@@ -38,7 +38,10 @@
 - `Config::setup` returns settings and feature errors unchanged instead of as a
   "Cannot connect" `Error::Config`
 - `migrant_lib::cli` (`list`, `edit`, `shell`) is removed; the library does no terminal I/O for
-  them. Use `migration_statuses` and `discover_migrations`
+  them. Use `Config::migration_statuses` and `discover_migrations`
+- `migration_statuses`, `pending_migrations`, `create_migration`, and
+  `create_repeatable_migration` are `Config` methods instead of free functions:
+  `config.migration_statuses()`, `config.create_migration(tag)`
 - `SettingsFileInitializer::initialize()` returns the written path, never prompts or prints, and
   no longer opens `$EDITOR` or runs `setup`. `interactive(bool)` is removed. Without a database
   type it returns `Error::Config`

@@ -59,7 +59,7 @@ fn apply_and_unapply(settings: &Settings) {
         .unwrap();
 
     let config = config.reload().unwrap();
-    let statuses = migrant_lib::migration_statuses(&config).unwrap();
+    let statuses = config.migration_statuses().unwrap();
     assert_eq!(2, statuses.len());
     assert!(statuses.iter().all(|m| m.applied()));
 
@@ -71,7 +71,7 @@ fn apply_and_unapply(settings: &Settings) {
         .unwrap();
 
     let config = config.reload().unwrap();
-    let statuses = migrant_lib::migration_statuses(&config).unwrap();
+    let statuses = config.migration_statuses().unwrap();
     assert!(statuses.iter().all(|m| !m.applied()));
 }
 
@@ -204,7 +204,7 @@ fn assert_repeatable_reruns_in_place(settings: &Settings) {
     assert_eq!(report.tags(), ["create-roles"]);
     assert!(report.repeatable_tags().is_empty());
     let changed = changed.reload().unwrap();
-    let statuses = migrant_lib::migration_statuses(&changed).unwrap();
+    let statuses = changed.migration_statuses().unwrap();
     let seed = statuses
         .iter()
         .find(|s| s.tag() == "seed-roles")
@@ -568,7 +568,7 @@ fn assert_failed_migration_rolls_back(conn_str: &str, settings: &Settings) {
     assert!(!good_exists, "partial DDL must be rolled back");
 
     let config = config.reload().unwrap();
-    let statuses = migrant_lib::migration_statuses(&config).unwrap();
+    let statuses = config.migration_statuses().unwrap();
     assert!(
         statuses.iter().all(|m| !m.applied()),
         "the tag must not be recorded when the migration fails"
@@ -623,7 +623,7 @@ fn assert_force_continues_holding_lock(conn_str: &str, settings: &Settings) {
     );
 
     let config = config.reload().unwrap();
-    let statuses = migrant_lib::migration_statuses(&config).unwrap();
+    let statuses = config.migration_statuses().unwrap();
     assert!(
         statuses.iter().all(|m| m.applied()),
         "force records every migration as applied, including the failed one"

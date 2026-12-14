@@ -68,7 +68,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(feature = "sqlite")]
 fn print_statuses(config: &Config) -> Result<(), migrant_lib::Error> {
-    for status in migrant_lib::migration_statuses(config)? {
+    for status in config.migration_statuses()? {
         let mark = if status.applied() { "x" } else { " " };
         println!("  [{}] {}", mark, status.tag());
     }

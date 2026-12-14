@@ -404,7 +404,7 @@ impl Config {
     /// Check that migration tags conform to naming requirements.
     /// If CLI compatibility is enabled, then tags must be prefixed with a timestamp
     /// following: `[0-9]{14}_[a-z0-9_-]+` (the migrant CLI tool and
-    /// `migrant_lib::create_migration` generate names containing only `[a-z0-9-]`).
+    /// `Config::create_migration` generate names containing only `[a-z0-9-]`).
     /// When CLI compatibility is disabled (default), tags may only contain
     /// `[a-z0-9-]`, but can still be optionally prefixed with a timestamp
     /// following: `[0-9]{14}_[a-z0-9_-]+`.

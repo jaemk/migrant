@@ -170,8 +170,12 @@ migration's transaction. `with_sqlite_connection`, `with_postgres_client`, and
 
 | 0.x | 1.0 |
 | --- | --- |
-| `migrant_lib::new` | `migrant_lib::create_migration` (returns `NewMigration`) |
-| `migrant_lib::list`, `shell`, `edit` | removed; use `migration_statuses` and `discover_migrations` (`FileMigration::up_path`/`down_path`) |
+| `migrant_lib::new` | `config.create_migration(tag)` (returns `NewMigration`) |
+| `migrant_lib::create_migration(&config, tag)` (1.0.0-rc.5) | `config.create_migration(tag)` |
+| `migrant_lib::create_repeatable_migration(&config, tag)` (1.0.0-rc.5) | `config.create_repeatable_migration(tag)` |
+| `migrant_lib::migration_statuses(&config)` (1.0.0-rc.5) | `config.migration_statuses()` |
+| `migrant_lib::pending_migrations(&config)` (1.0.0-rc.5) | `config.pending_migrations()` |
+| `migrant_lib::list`, `shell`, `edit` | removed; use `config.migration_statuses()` and `discover_migrations` (`FileMigration::up_path`/`down_path`) |
 | `SettingsFileInitializer::interactive` | removed; `initialize()` never prompts and returns the written path |
 | `MigrationStatus` fields | `tag()`, `applied()`, `repeatable()`, `pending()`, `drifted()`, `applied_at()`, `checksum()`, `recorded_checksum()` |
 | `MigrationStatus::stale()` (1.0.0-rc.5) | `MigrationStatus::pending()` |

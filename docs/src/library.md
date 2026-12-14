@@ -68,8 +68,8 @@ directory with `Config::with_settings` (no file on disk).
 
 ## Inspecting status
 
-`migration_statuses(&config)` returns every managed migration with an `applied`
-flag; `pending_migrations(&config)` returns just the un-applied tags, in the
+`config.migration_statuses()` returns every managed migration with an `applied`
+flag; `config.pending_migrations()` returns just the un-applied tags, in the
 order they would run. Both query the database on each call, so they reflect a
 `Migrator` run on the same config without a `reload()`.
 
