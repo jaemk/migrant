@@ -76,7 +76,7 @@ order they would run. Both query the database on each call, so they reflect a
 ```rust
 Migrator::with_config(&config)
     .direction(migrant_lib::Direction::Up) // or Down
-    .step(2)            // at most 2; or .all(true) / .all(false)
+    .step(2)            // at most 2; or .all()
     .force(migrant_lib::ForceMode::Off)    // or AcceptFailures / SkipFailures
     .fake(false)        // record without running SQL
     .synchronized(true) // advisory lock for server databases (default)

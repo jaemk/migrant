@@ -174,6 +174,9 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             if let Some(&step) = matches.get_one::<u64>("step") {
                 migrator = migrator.step(usize::try_from(step).unwrap_or(usize::MAX));
             }
+            if matches.get_flag("all") {
+                migrator = migrator.all();
+            }
             migrator.apply()?;
 
             let config = config.reload()?;
@@ -192,11 +195,18 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             let rerun_repeatable = matches.get_flag("rerun-repeatable");
 
             warn_redo_skips_repeatable(&config, rerun_repeatable)?;
+            // Without `--all`, redo reverts and re-applies one migration.
+            let steps = |migrator: Migrator| {
+                if all {
+                    migrator.all()
+                } else {
+                    migrator.step(1)
+                }
+            };
 
-            Migrator::with_config(&config)
+            steps(Migrator::with_config(&config))
                 .direction(Direction::Down)
                 .force(force)
-                .all(all)
                 .show_output(true)
                 .synchronized(!no_sync)
                 .allow_unknown_tags(allow_unknown_tags)
@@ -206,10 +216,9 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             let config = config.reload()?;
             migrant_lib::cli::list(&config)?;
 
-            Migrator::with_config(&config)
+            steps(Migrator::with_config(&config))
                 .direction(Direction::Up)
                 .force(force)
-                .all(all)
                 .show_output(true)
                 .synchronized(!no_sync)
                 .rerun_repeatable(rerun_repeatable)

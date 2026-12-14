@@ -1692,24 +1692,44 @@ fn allow_flags_are_accepted_by_apply_and_redo() {
         .success();
 }
 
-// CLIMIG: `--all`/`-a` is no longer accepted by `apply` (only `redo` keeps
-// it).
+// CLIMIG-8: `apply --down --all` reverts every applied migration.
 #[test]
-fn apply_rejects_all_flag_but_redo_still_accepts_it() {
+fn apply_down_all_reverts_everything() {
     let dir = sqlite_project();
     migrant()
         .current_dir(dir.path())
         .arg("setup")
         .assert()
         .success();
-
+    for tag in ["one", "two", "three"] {
+        new_migration(
+            dir.path(),
+            tag,
+            &format!("create table {tag} (x integer);"),
+            &format!("drop table {tag};"),
+        );
+    }
     migrant()
         .current_dir(dir.path())
         .args(["apply", "--all"])
         .assert()
-        .failure()
-        .stderr(contains("--all"));
+        .success();
+    assert_eq!(3, recorded_tags(dir.path()).len());
 
+    migrant()
+        .current_dir(dir.path())
+        .args(["apply", "--down", "--all"])
+        .assert()
+        .success();
+    assert!(recorded_tags(dir.path()).is_empty());
+
+    // `--all` and `--step` are exclusive, and there is no `-a` short form.
+    migrant()
+        .current_dir(dir.path())
+        .args(["apply", "--all", "--step", "1"])
+        .assert()
+        .failure()
+        .stderr(contains("--step"));
     migrant()
         .current_dir(dir.path())
         .args(["apply", "-a"])

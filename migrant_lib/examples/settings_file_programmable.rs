@@ -54,7 +54,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("Applying migrations...");
     Migrator::with_config(&config)
-        .all(true)
+        .all()
         .show_output(false)
         .apply()?;
 
@@ -63,7 +63,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("\nUnapplying migrations...");
     Migrator::with_config(&config)
-        .all(true)
+        .all()
         .direction(Direction::Down)
         .apply()?;
 

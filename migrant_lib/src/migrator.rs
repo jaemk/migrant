@@ -348,14 +348,14 @@ impl Migrator {
         self
     }
 
-    /// Run every remaining migration in the given `direction` (`true`), or
-    /// exactly one (`false`).
+    /// Run every remaining migration in the given `direction`. For a `Down`
+    /// run this reverts every applied versioned migration.
     ///
     /// When neither this nor [`step`](Migrator::step) is set, an `Up` run
     /// applies every pending migration and a `Down` run reverts only the most
     /// recently applied one.
-    pub fn all(mut self, all: bool) -> Self {
-        self.steps = if all { Steps::All } else { Steps::Max(1) };
+    pub fn all(mut self) -> Self {
+        self.steps = Steps::All;
         self
     }
 
@@ -1122,7 +1122,7 @@ mod tests {
             .direction(Direction::Down)
             .force(ForceMode::AcceptFailures)
             .fake(true)
-            .all(true)
+            .all()
             .show_output(true)
             .synchronized(false)
             .allow_unknown_tags(true)
@@ -1171,10 +1171,10 @@ mod tests {
         assert!(!up.show_output, "a library run is quiet by default");
         let down = Migrator::with_config(&config).direction(Direction::Down);
         assert_eq!(Some(1), down.step_limit());
-        assert_eq!(None, down.clone().all(true).step_limit());
-        assert_eq!(Some(1), up.clone().all(false).step_limit());
-        assert_eq!(Some(3), up.clone().all(true).step(3).step_limit());
-        assert_eq!(None, up.step(3).all(true).step_limit());
+        assert_eq!(None, down.clone().all().step_limit());
+        assert_eq!(Some(1), up.clone().step(1).step_limit());
+        assert_eq!(Some(3), up.clone().all().step(3).step_limit());
+        assert_eq!(None, up.step(3).all().step_limit());
     }
 
     #[test]

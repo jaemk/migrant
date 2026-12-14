@@ -189,6 +189,16 @@ pub fn build_cli() -> Command {
                              if none remain",
                         ),
                 )
+                .arg(
+                    Arg::new("all")
+                        .long("all")
+                        .action(ArgAction::SetTrue)
+                        .conflicts_with("step")
+                        .help(
+                            "Run every remaining migration in the chosen direction (the default \
+                             going up); with `--down`, revert every applied migration",
+                        ),
+                )
                 .arg(force_arg())
                 .arg(
                     Arg::new("fake")

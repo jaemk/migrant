@@ -56,7 +56,7 @@ fn reload_preserves_in_memory_database() {
     let config = config.reload().unwrap();
 
     Migrator::with_config(&config)
-        .all(true)
+        .all()
         .show_output(false)
         .apply()
         .unwrap();

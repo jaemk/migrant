@@ -46,14 +46,14 @@ fn apply_and_unapply(settings: &Settings) {
     let config = config.reload().unwrap();
     Migrator::with_config(&config)
         .direction(Direction::Down)
-        .all(true)
+        .all()
         .show_output(false)
         .apply()
         .unwrap();
 
     let config = config.reload().unwrap();
     Migrator::with_config(&config)
-        .all(true)
+        .all()
         .show_output(false)
         .apply()
         .unwrap();
@@ -65,7 +65,7 @@ fn apply_and_unapply(settings: &Settings) {
 
     Migrator::with_config(&config)
         .direction(Direction::Down)
-        .all(true)
+        .all()
         .show_output(false)
         .apply()
         .unwrap();
@@ -91,7 +91,7 @@ fn assert_checksum_drift_detected(settings: &Settings) {
         .unwrap();
     let config = config.reload().unwrap();
     Migrator::with_config(&config)
-        .all(true)
+        .all()
         .show_output(false)
         .apply()
         .unwrap();
@@ -105,7 +105,7 @@ fn assert_checksum_drift_detected(settings: &Settings) {
         .unwrap();
     let config = config.reload().unwrap();
     let err = Migrator::with_config(&config)
-        .all(true)
+        .all()
         .show_output(false)
         .apply()
         .unwrap_err();
@@ -116,7 +116,7 @@ fn assert_checksum_drift_detected(settings: &Settings) {
 
     // Opting out bypasses the check; nothing is pending, so the run is a no-op.
     let report = Migrator::with_config(&config)
-        .all(true)
+        .all()
         .show_output(false)
         .allow_checksum_mismatch(true)
         .apply()
@@ -127,7 +127,7 @@ fn assert_checksum_drift_detected(settings: &Settings) {
     // Up-only drift check; the opt-out is set only for symmetry).
     Migrator::with_config(&config)
         .direction(Direction::Down)
-        .all(true)
+        .all()
         .show_output(false)
         .allow_checksum_mismatch(true)
         .apply()
@@ -161,7 +161,7 @@ fn assert_repeatable_reruns_in_place(settings: &Settings) {
     config.setup().unwrap();
     let config = config.reload().unwrap();
     let report = Migrator::with_config(&config)
-        .all(true)
+        .all()
         .show_output(false)
         .apply()
         .unwrap();
@@ -171,7 +171,7 @@ fn assert_repeatable_reruns_in_place(settings: &Settings) {
     // Unchanged SQL: nothing re-runs.
     let config = config.reload().unwrap();
     let report = Migrator::with_config(&config)
-        .all(true)
+        .all()
         .show_output(false)
         .apply()
         .unwrap();
@@ -186,7 +186,7 @@ fn assert_repeatable_reruns_in_place(settings: &Settings) {
         .reload()
         .unwrap();
     let report = Migrator::with_config(&changed)
-        .all(true)
+        .all()
         .show_output(false)
         .apply()
         .expect("a repeatable migration's changed checksum is not drift");
@@ -197,7 +197,7 @@ fn assert_repeatable_reruns_in_place(settings: &Settings) {
     let changed = changed.reload().unwrap();
     let report = Migrator::with_config(&changed)
         .direction(Direction::Down)
-        .all(true)
+        .all()
         .show_output(false)
         .apply()
         .unwrap();
@@ -474,7 +474,7 @@ fn assert_pg_schema_records_checksum_and_order(conn_str: &str, settings: &Settin
     config.setup().unwrap();
     let config = config.reload().unwrap();
     Migrator::with_config(&config)
-        .all(true)
+        .all()
         .show_output(false)
         .apply()
         .unwrap();
@@ -529,7 +529,7 @@ fn assert_pg_schema_records_checksum_and_order(conn_str: &str, settings: &Settin
 
     Migrator::with_config(&config)
         .direction(Direction::Down)
-        .all(true)
+        .all()
         .show_output(false)
         .apply()
         .unwrap();
@@ -604,7 +604,7 @@ fn assert_force_continues_holding_lock(conn_str: &str, settings: &Settings) {
     // force past the failing first migration; the run must continue and apply
     // the second on the same session that still holds the advisory lock.
     Migrator::with_config(&config)
-        .all(true)
+        .all()
         .force(ForceMode::AcceptFailures)
         .show_output(false)
         .apply()
@@ -739,7 +739,7 @@ fn assert_mysql_schema_records_checksum_and_order(conn_str: &str, settings: &Set
     config.setup().unwrap();
     let config = config.reload().unwrap();
     Migrator::with_config(&config)
-        .all(true)
+        .all()
         .show_output(false)
         .apply()
         .unwrap();
@@ -786,7 +786,7 @@ fn assert_mysql_schema_records_checksum_and_order(conn_str: &str, settings: &Set
 
     Migrator::with_config(&config)
         .direction(Direction::Down)
-        .all(true)
+        .all()
         .show_output(false)
         .apply()
         .unwrap();
