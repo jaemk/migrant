@@ -124,7 +124,26 @@ pub fn build_cli() -> Command {
                         ),
                 )
                 .subcommand(
+                    Command::new("completions")
+                        .about("Print shell completions to stdout, or write them to --path")
+                        .arg(
+                            Arg::new("shell")
+                                .required(true)
+                                .value_parser(clap::value_parser!(clap_complete::Shell))
+                                .help("Shell to generate completions for"),
+                        )
+                        .arg(
+                            Arg::new("path")
+                                .long("path")
+                                .value_name("PATH")
+                                .value_parser(clap::value_parser!(std::path::PathBuf))
+                                .help("Write the completions to PATH instead of stdout"),
+                        ),
+                )
+                .subcommand(
+                    // superseded by `completions bash`; kept for existing scripts
                     Command::new("bash-completions")
+                        .hide(true)
                         .about("Generate bash completions & output to stdout or a file if specified")
                         .subcommand(
                             Command::new("install")

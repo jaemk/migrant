@@ -114,11 +114,12 @@ its own directory.
   binary was built with the `update` feature (release binaries are; a plain
   `cargo install` is not).
 
-`migrant self bash-completions [install [--path <path>]]`
-: Generate a bash completion script. Without `install` it is written to stdout,
-  so you can redirect it yourself. With `install` it is written to a file
-  (default `/etc/bash_completion.d/migrant`) and the success message goes to
-  stderr.
+`migrant self completions <bash|zsh|fish|elvish|powershell> [--path <path>]`
+: Print a completion script for the shell to stdout, or write it to `--path`.
+  e.g. `migrant self completions zsh --path ~/.zfunc/_migrant` or
+  `migrant self completions fish --path ~/.config/fish/completions/migrant.fish`.
+  The older `migrant self bash-completions [install [--path <path>]]` still
+  works.
 
 ## Behavior worth knowing
 

@@ -1710,6 +1710,45 @@ fn apply_lock_timeout_parses_and_conflicts_with_no_sync() {
         .success();
 }
 
+// CLIPRO: `self completions <shell>` prints a script for each supported shell,
+// or writes it to `--path`; `bash-completions` still works.
+#[test]
+fn self_completions_cover_each_shell() {
+    for (shell, marker) in [
+        ("bash", "_migrant()"),
+        ("zsh", "#compdef migrant"),
+        ("fish", "complete -c migrant"),
+        ("elvish", "edit:completion:arg-completer[migrant]"),
+        ("powershell", "Register-ArgumentCompleter"),
+    ] {
+        migrant()
+            .args(["self", "completions", shell])
+            .assert()
+            .success()
+            .stdout(predicates::str::contains(marker))
+            .stdout(predicates::str::contains("lock-timeout"));
+    }
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let path = dir.path().join("_migrant");
+    migrant()
+        .args(["self", "completions", "zsh", "--path"])
+        .arg(&path)
+        .assert()
+        .success()
+        .stdout(predicates::str::is_empty());
+    let script = std::fs::read_to_string(&path).expect("read completions");
+    assert!(script.contains("#compdef migrant"), "{script}");
+    migrant()
+        .args(["self", "completions", "tcsh"])
+        .assert()
+        .failure();
+    migrant()
+        .args(["self", "bash-completions"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("_migrant()"));
+}
+
 // CLIMIG: `status --check` exits 2 while a migration is pending, 0 once
 // everything is applied.
 #[test]

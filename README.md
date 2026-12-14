@@ -91,7 +91,7 @@ When run interactively (without `--no-confirm`), `setup` will be run automatical
 
 `migrant self update` - Update to the latest version released on GitHub.
 
-`migrant self bash-completions install [--path <path>]` - Generate a bash completion script and save it to the default or specified path.
+`migrant self completions <bash|zsh|fish|elvish|powershell> [--path <path>]` - Print a shell completion script, or write it to `--path`.
 
 
 ### Usage as a library
