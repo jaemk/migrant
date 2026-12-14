@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.0-rc.6]
 ### Added
 - `ConnConfig::execute(sql)` runs SQL on the migrator's connection, inside the migration's
   transaction when it is wrapped. `with_sqlite_connection`, `with_postgres_client`, and
