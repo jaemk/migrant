@@ -15,7 +15,10 @@ use predicates::prelude::PredicateBooleanExt;
 use predicates::str::contains;
 
 fn migrant() -> Command {
-    Command::cargo_bin("migrant").expect("binary built")
+    let mut cmd = Command::cargo_bin("migrant").expect("binary built");
+    // Every test picks its settings file by working directory or `--config`.
+    cmd.env_remove("MIGRANT_CONFIG");
+    cmd
 }
 
 /// A tempdir holding a copy of the repo's own `Migrant.toml` and `migrations/`
@@ -1670,6 +1673,84 @@ fn apply_dry_run_prints_the_plan_without_applying() {
         .assert()
         .success()
         .stdout(predicates::str::is_match(r"Would revert: \d{14}_planned").expect("valid regex"));
+}
+
+// CLIMIG: `status --check` exits 2 while a migration is pending, 0 once
+// everything is applied.
+#[test]
+fn status_check_exits_2_when_out_of_date() {
+    let dir = sqlite_project();
+    new_migration(
+        dir.path(),
+        "checked",
+        "create table checked (x integer);",
+        "drop table checked;",
+    );
+    migrant()
+        .current_dir(dir.path())
+        .args(["status", "--check"])
+        .assert()
+        .code(2)
+        .stdout(contains("1 pending"))
+        .stderr("");
+    migrant()
+        .current_dir(dir.path())
+        .arg("apply")
+        .assert()
+        .success();
+    migrant()
+        .current_dir(dir.path())
+        .args(["status", "--check", "--format", "json"])
+        .assert()
+        .success();
+}
+
+// CLIMIG: `--config` and `MIGRANT_CONFIG` name the settings file instead of
+// searching from the working directory.
+#[test]
+fn config_flag_and_env_select_the_settings_file() {
+    let project = sqlite_project();
+    let elsewhere = tempfile::tempdir().expect("create tempdir");
+    let settings = project.path().join("Migrant.toml");
+
+    migrant()
+        .current_dir(elsewhere.path())
+        .arg("--config")
+        .arg(&settings)
+        .arg("which-config")
+        .assert()
+        .success()
+        .stdout(contains("Migrant.toml"));
+    migrant()
+        .current_dir(elsewhere.path())
+        .env("MIGRANT_CONFIG", &settings)
+        .arg("setup")
+        .assert()
+        .success();
+    assert!(
+        project.path().join("db.db").exists(),
+        "paths resolve against the settings file's directory"
+    );
+
+    migrant()
+        .current_dir(elsewhere.path())
+        .args(["--config", "missing.toml", "list"])
+        .assert()
+        .failure()
+        .stderr(contains("missing.toml"));
+    migrant()
+        .current_dir(elsewhere.path())
+        .args([
+            "--config",
+            "x.toml",
+            "init",
+            "--no-confirm",
+            "--type",
+            "sqlite",
+        ])
+        .assert()
+        .failure()
+        .stderr(contains("--location"));
 }
 
 // CLIMIG: a `Migrant.toml` can connect through `database_url`.

@@ -8,6 +8,8 @@
 - `apply --to TAG` applies through TAG, or with `--down` reverts back to it. TAG may omit the
   timestamp
 - `apply --dry-run` prints the migrations a run would apply or revert
+- `status --check` exits with status 2 when a migration is pending or changed since applied
+- `--config <path>` and `MIGRANT_CONFIG` select the settings file instead of searching upward
 - `Migrant.toml` accepts `database_url` (e.g. `database_url = "env:DATABASE_URL"`) in place of
   `database_type` and the connection keys
 

@@ -79,6 +79,16 @@ pub fn build_cli() -> Command {
         .version(env!("CARGO_PKG_VERSION"))
         .author("James K. <james@kominick.com>")
         .about("Postgres/SQLite/MySQL migration manager")
+        .arg(
+            Arg::new("config")
+                .long("config")
+                .short('c')
+                .value_name("PATH")
+                .help(
+                    "Settings file to use instead of searching for `Migrant.toml` upward from \
+                     the current directory. Also read from `MIGRANT_CONFIG`",
+                ),
+        )
         .subcommand(
             Command::new("self")
                 .about("Self referential things")
@@ -162,6 +172,15 @@ pub fn build_cli() -> Command {
                         .default_value("text")
                         .value_name("format")
                         .help("Output format: `text` (default) or `json`"),
+                )
+                .arg(
+                    Arg::new("check")
+                        .long("check")
+                        .action(ArgAction::SetTrue)
+                        .help(
+                            "Exit with status 2 when a migration is pending or changed since \
+                             it was applied",
+                        ),
                 ),
         )
         .subcommand(
