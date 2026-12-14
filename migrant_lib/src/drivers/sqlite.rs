@@ -4,11 +4,12 @@ Sqlite driver
 The connection handle is kept alive (and shared between `Config` clones)
 so that in-memory (`:memory:`) databases survive across operations.
 */
+use std::borrow::Cow;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use rusqlite::Connection;
 
-use super::{missing_columns, sql, AppliedRecord, TableSetup};
+use super::{missing_columns, render, sql, AppliedRecord, TableSetup, DEFAULT_TABLE};
 use crate::errors::*;
 
 /// Path value indicating an in-memory sqlite database
@@ -20,6 +21,7 @@ pub(crate) const MEMORY_PATH: &str = ":memory:";
 /// function-migrations via [`ConnConfig`](crate::ConnConfig).
 pub(crate) struct SqliteConn {
     handle: Arc<Mutex<Connection>>,
+    table: String,
 }
 
 impl SqliteConn {
@@ -33,7 +35,18 @@ impl SqliteConn {
         };
         Ok(Self {
             handle: Arc::new(Mutex::new(conn)),
+            table: DEFAULT_TABLE.to_owned(),
         })
+    }
+
+    /// Keep bookkeeping in `table` instead of the default
+    pub(crate) fn with_table(mut self, table: String) -> Self {
+        self.table = table;
+        self
+    }
+
+    fn sql<'a>(&self, statement: &'a str) -> Cow<'a, str> {
+        render(statement, &self.table)
     }
 
     /// Return a shared reference to the underlying connection
@@ -50,24 +63,28 @@ impl SqliteConn {
     pub(crate) fn migration_table_exists(&self) -> Result<bool> {
         let conn = self.lock();
         let exists: bool = conn
-            .query_row(sql::SQLITE_MIGRATION_TABLE_EXISTS, [], |row| row.get(0))
+            .query_row(&self.sql(sql::SQLITE_MIGRATION_TABLE_EXISTS), [], |row| {
+                row.get(0)
+            })
             .driver()?;
         Ok(exists)
     }
 
     pub(crate) fn setup_migration_table(&self) -> Result<TableSetup> {
         if !self.migration_table_exists()? {
-            self.lock().execute(sql::SQLITE_CREATE_TABLE, []).driver()?;
+            self.lock()
+                .execute(&self.sql(sql::SQLITE_CREATE_TABLE), [])
+                .driver()?;
             return Ok(TableSetup::Created);
         }
         let conn = self.lock();
-        if missing_columns(&table_columns(&conn)?).is_empty() {
+        if missing_columns(&table_columns(&conn, &self.table)?).is_empty() {
             return Ok(TableSetup::Current);
         }
         // `begin immediate` takes the write lock up front, so a concurrent
         // setup waits here and then sees the upgraded table.
         conn.execute_batch("begin immediate").driver()?;
-        match upgrade_table(&conn) {
+        match upgrade_table(&conn, &self.table) {
             Ok(outcome) => {
                 conn.execute_batch("commit").driver()?;
                 Ok(outcome)
@@ -81,7 +98,9 @@ impl SqliteConn {
 
     pub(crate) fn applied_records(&self) -> Result<Vec<AppliedRecord>> {
         let conn = self.lock();
-        let mut stmt = conn.prepare(sql::GET_MIGRATIONS_SQLITE).driver()?;
+        let mut stmt = conn
+            .prepare(&self.sql(sql::GET_MIGRATIONS_SQLITE))
+            .driver()?;
         let records = stmt
             .query_map([], |row| {
                 Ok(AppliedRecord {
@@ -105,7 +124,7 @@ impl SqliteConn {
     ) -> Result<()> {
         self.lock()
             .execute(
-                sql::INSERT_MIGRATION_PG_SQLITE,
+                &self.sql(sql::INSERT_MIGRATION_PG_SQLITE),
                 rusqlite::params![tag, checksum, repeatable],
             )
             .driver()?;
@@ -115,7 +134,7 @@ impl SqliteConn {
     pub(crate) fn update_tag(&self, tag: &str, checksum: Option<&str>) -> Result<()> {
         self.lock()
             .execute(
-                sql::UPDATE_MIGRATION_SQLITE,
+                &self.sql(sql::UPDATE_MIGRATION_SQLITE),
                 rusqlite::params![checksum, tag],
             )
             .driver()?;
@@ -124,14 +143,17 @@ impl SqliteConn {
 
     pub(crate) fn rename_tag(&self, from: &str, to: &str) -> Result<()> {
         self.lock()
-            .execute(sql::RENAME_TAG_PG_SQLITE, rusqlite::params![to, from])
+            .execute(
+                &self.sql(sql::RENAME_TAG_PG_SQLITE),
+                rusqlite::params![to, from],
+            )
             .driver()?;
         Ok(())
     }
 
     pub(crate) fn remove_tag(&self, tag: &str) -> Result<()> {
         self.lock()
-            .execute(sql::REMOVE_MIGRATION_PG_SQLITE, [tag])
+            .execute(&self.sql(sql::REMOVE_MIGRATION_PG_SQLITE), [tag])
             .driver()?;
         Ok(())
     }
@@ -174,8 +196,10 @@ impl SqliteConn {
     }
 }
 
-fn table_columns(conn: &Connection) -> Result<Vec<String>> {
-    let mut stmt = conn.prepare(sql::SQLITE_TABLE_COLUMNS).driver()?;
+fn table_columns(conn: &Connection, table: &str) -> Result<Vec<String>> {
+    let mut stmt = conn
+        .prepare(&render(sql::SQLITE_TABLE_COLUMNS, table))
+        .driver()?;
     let columns = stmt
         .query_map([], |row| row.get::<_, String>(1))
         .driver()?
@@ -189,8 +213,8 @@ fn table_columns(conn: &Connection) -> Result<Vec<String>> {
 /// copied into a fresh table, in `rowid` (insertion) order so the new `id`s
 /// follow the order the tags were recorded in. Columns the old table already
 /// has are carried over; rows without a tag are dropped.
-fn upgrade_table(conn: &Connection) -> Result<TableSetup> {
-    let columns = table_columns(conn)?;
+fn upgrade_table(conn: &Connection, table: &str) -> Result<TableSetup> {
+    let columns = table_columns(conn, table)?;
     if missing_columns(&columns).is_empty() {
         return Ok(TableSetup::Current);
     }
@@ -199,15 +223,15 @@ fn upgrade_table(conn: &Connection) -> Result<TableSetup> {
         .filter(|want| columns.iter().any(|c| c.eq_ignore_ascii_case(want)))
         .collect::<Vec<_>>()
         .join(", ");
-    conn.execute_batch(&format!(
+    let rebuild = format!(
         "alter table __migrant_migrations rename to __migrant_migrations_old;
          {create}
          insert into __migrant_migrations ({carried})
              select {carried} from __migrant_migrations_old where tag is not null order by rowid;
          drop table __migrant_migrations_old;",
         create = sql::SQLITE_CREATE_TABLE,
-    ))
-    .driver()?;
+    );
+    conn.execute_batch(&render(&rebuild, table)).driver()?;
     Ok(TableSetup::Upgraded)
 }
 
@@ -359,7 +383,7 @@ mod tests {
             conn.setup_migration_table().unwrap(),
             "an upgraded table is current"
         );
-        assert!(missing_columns(&table_columns(&conn.lock()).unwrap()).is_empty());
+        assert!(missing_columns(&table_columns(&conn.lock(), DEFAULT_TABLE).unwrap()).is_empty());
         assert_eq!(
             vec![
                 record("20170101000000_b", None, false),

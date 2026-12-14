@@ -1,11 +1,12 @@
 /*!
 Postgres driver
 */
+use std::borrow::Cow;
 use std::path::Path;
 
 use postgres::Client;
 
-use super::{missing_columns, sql, AppliedRecord, TableSetup};
+use super::{missing_columns, render, sql, AppliedRecord, TableSetup, DEFAULT_TABLE};
 use crate::errors::*;
 
 /// Session-level advisory lock key that serializes concurrent migration runs.
@@ -18,6 +19,7 @@ const ADVISORY_LOCK_KEY: i64 = 30_796_665_483_397_364;
 /// A live postgres connection
 pub(crate) struct PgConn {
     pub(crate) client: Client,
+    table: String,
 }
 
 impl PgConn {
@@ -27,20 +29,30 @@ impl PgConn {
     pub(crate) fn connect(conn_str: &str, cert: Option<&Path>) -> Result<Self> {
         Ok(Self {
             client: super::pg_tls::connect(conn_str, cert)?,
+            table: DEFAULT_TABLE.to_owned(),
         })
     }
 
+    /// Keep bookkeeping in `table` instead of the default
+    pub(crate) fn with_table(mut self, table: String) -> Self {
+        self.table = table;
+        self
+    }
+
+    fn sql<'a>(&self, statement: &'a str) -> Cow<'a, str> {
+        render(statement, &self.table)
+    }
+
     pub(crate) fn migration_table_exists(&mut self) -> Result<bool> {
-        let row = self
-            .client
-            .query_one(sql::PG_MIGRATION_TABLE_EXISTS, &[])
-            .driver()?;
+        let stmt = self.sql(sql::PG_MIGRATION_TABLE_EXISTS);
+        let row = self.client.query_one(&*stmt, &[]).driver()?;
         Ok(row.get(0))
     }
 
     pub(crate) fn setup_migration_table(&mut self) -> Result<TableSetup> {
         if !self.migration_table_exists()? {
-            self.client.execute(sql::PG_CREATE_TABLE, &[]).driver()?;
+            let stmt = self.sql(sql::PG_CREATE_TABLE);
+            self.client.execute(&*stmt, &[]).driver()?;
             return Ok(TableSetup::Created);
         }
         if missing_columns(&self.table_columns()?).is_empty() {
@@ -60,7 +72,8 @@ impl PgConn {
     }
 
     fn table_columns(&mut self) -> Result<Vec<String>> {
-        let rows = self.client.query(sql::PG_TABLE_COLUMNS, &[]).driver()?;
+        let stmt = self.sql(sql::PG_TABLE_COLUMNS);
+        let rows = self.client.query(&*stmt, &[]).driver()?;
         Ok(rows.iter().map(|row| row.get(0)).collect())
     }
 
@@ -68,24 +81,26 @@ impl PgConn {
     /// the caller's transaction. The table lock makes a concurrent setup wait
     /// and then find nothing left to do.
     fn upgrade_table(&mut self) -> Result<TableSetup> {
-        self.client
-            .batch_execute("lock table __migrant_migrations in access exclusive mode")
-            .driver()?;
+        let lock = self.sql("lock table __migrant_migrations in access exclusive mode");
+        self.client.batch_execute(&lock).driver()?;
         let missing = missing_columns(&self.table_columns()?);
         if missing.is_empty() {
             return Ok(TableSetup::Current);
         }
         for (column, stmt) in sql::PG_ADD_COLUMNS {
             if missing.contains(&column) {
-                self.client.batch_execute(stmt).driver()?;
+                let stmt = self.sql(stmt);
+                self.client.batch_execute(&stmt).driver()?;
             }
         }
-        self.client.batch_execute(sql::PG_TIGHTEN_TAG).driver()?;
+        let tighten = self.sql(sql::PG_TIGHTEN_TAG);
+        self.client.batch_execute(&tighten).driver()?;
         Ok(TableSetup::Upgraded)
     }
 
     pub(crate) fn applied_records(&mut self) -> Result<Vec<AppliedRecord>> {
-        let rows = self.client.query(sql::GET_MIGRATIONS_PG, &[]).driver()?;
+        let stmt = self.sql(sql::GET_MIGRATIONS_PG);
+        let rows = self.client.query(&*stmt, &[]).driver()?;
         Ok(rows
             .iter()
             .map(|row| AppliedRecord {
@@ -103,33 +118,28 @@ impl PgConn {
         checksum: Option<&str>,
         repeatable: bool,
     ) -> Result<()> {
+        let stmt = self.sql(sql::INSERT_MIGRATION_PG_SQLITE);
         self.client
-            .execute(
-                sql::INSERT_MIGRATION_PG_SQLITE,
-                &[&tag, &checksum, &repeatable],
-            )
+            .execute(&*stmt, &[&tag, &checksum, &repeatable])
             .driver()?;
         Ok(())
     }
 
     pub(crate) fn update_tag(&mut self, tag: &str, checksum: Option<&str>) -> Result<()> {
-        self.client
-            .execute(sql::UPDATE_MIGRATION_PG, &[&checksum, &tag])
-            .driver()?;
+        let stmt = self.sql(sql::UPDATE_MIGRATION_PG);
+        self.client.execute(&*stmt, &[&checksum, &tag]).driver()?;
         Ok(())
     }
 
     pub(crate) fn rename_tag(&mut self, from: &str, to: &str) -> Result<()> {
-        self.client
-            .execute(sql::RENAME_TAG_PG_SQLITE, &[&to, &from])
-            .driver()?;
+        let stmt = self.sql(sql::RENAME_TAG_PG_SQLITE);
+        self.client.execute(&*stmt, &[&to, &from]).driver()?;
         Ok(())
     }
 
     pub(crate) fn remove_tag(&mut self, tag: &str) -> Result<()> {
-        self.client
-            .execute(sql::REMOVE_MIGRATION_PG_SQLITE, &[&tag])
-            .driver()?;
+        let stmt = self.sql(sql::REMOVE_MIGRATION_PG_SQLITE);
+        self.client.execute(&*stmt, &[&tag]).driver()?;
         Ok(())
     }
 

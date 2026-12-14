@@ -1763,6 +1763,70 @@ fn abc_config() -> Config {
     config
 }
 
+fn abc_with_table(table: &str) -> Config {
+    let settings = Settings::configure_sqlite()
+        .memory()
+        .migrations_table(table)
+        .build()
+        .unwrap();
+    Config::with_settings(settings)
+        .use_migrations(&[
+            EmbeddedMigration::with_tag("a").up("select 1;").boxed(),
+            EmbeddedMigration::with_tag("b").up("select 1;").boxed(),
+            EmbeddedMigration::with_tag("c").up("select 1;").boxed(),
+        ])
+        .unwrap()
+}
+
+#[test]
+fn a_custom_migrations_table_holds_the_bookkeeping() {
+    let config = abc_with_table("schema_history");
+    assert_eq!(config.migrations_table(), "schema_history");
+
+    let report = Migrator::with_config(&config).apply().unwrap();
+    assert_eq!(report.tags(), ["a", "b", "c"]);
+    assert!(table_exists(&config, "schema_history"));
+    assert!(!table_exists(&config, "__migrant_migrations"));
+    assert_eq!(applied_tags(&config), ["a", "b", "c"]);
+
+    let report = Migrator::with_config(&config)
+        .direction(Direction::Down)
+        .apply()
+        .unwrap();
+    assert_eq!(report.tags(), ["c"]);
+    assert_eq!(applied_tags(&config), ["a", "b"]);
+}
+
+#[test]
+fn setup_upgrades_a_legacy_custom_migrations_table() {
+    let config = abc_with_table("schema_history");
+    {
+        let handle = config.sqlite_connection().unwrap();
+        let conn = handle.lock().unwrap();
+        conn.execute_batch(
+            "create table schema_history(tag text unique);
+             insert into schema_history (tag) values ('a');",
+        )
+        .unwrap();
+    }
+    config.setup().unwrap();
+    assert!(!table_exists(&config, "schema_history_old"));
+    assert!(!table_exists(&config, "__migrant_migrations"));
+
+    let report = Migrator::with_config(&config).apply().unwrap();
+    assert_eq!(report.tags(), ["b", "c"]);
+}
+
+#[test]
+fn an_invalid_migrations_table_is_a_config_error() {
+    let err = Settings::configure_sqlite()
+        .memory()
+        .migrations_table("users; drop table users")
+        .build()
+        .unwrap_err();
+    assert!(err.is_config(), "{err:?}");
+}
+
 #[test]
 fn default_run_applies_every_pending_up_and_reverts_one_down() {
     let config = abc_config();

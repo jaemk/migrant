@@ -17,6 +17,9 @@ Keys:
   `database_host`, `database_port`.
 - `database_params`: a table of extra connection parameters.
 - `ssl_cert_file` (PostgreSQL): path to a custom SSL certificate.
+- `migrations_table`: the table that records applied migrations. Default
+  `__migrant_migrations`. Lowercase letters, digits, and `_`; on PostgreSQL it
+  may be `schema.table` (the schema must already exist).
 
 ### SQLite
 
@@ -61,7 +64,8 @@ migration_location = "migrations"
 
 The user, password, and database name are percent-decoded; other query
 parameters become `database_params`. Only `migration_location`,
-`ssl_cert_file`, and a matching `database_type` may be set alongside it.
+`ssl_cert_file`, `migrations_table`, and a matching `database_type` may be set
+alongside it.
 
 ## Environment variables
 

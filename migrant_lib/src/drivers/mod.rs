@@ -6,6 +6,7 @@ connection. All migration-table operations go through [`DbConnection`],
 which is lazily established by [`Config`](crate::Config) and kept alive
 for the life of the config (and all of its clones).
 */
+use std::borrow::Cow;
 use std::fmt;
 
 use crate::config::Config;
@@ -104,6 +105,21 @@ pub(crate) mod sql {
         "delete from __migrant_migrations where tag is null;",
         "alter table __migrant_migrations modify column tag varchar(512) not null;",
     ];
+}
+
+/// The bookkeeping table's default name. The statements in [`sql`] are
+/// written against it and [`render`]ed with the configured name.
+pub(crate) const DEFAULT_TABLE: &str = "__migrant_migrations";
+
+/// A [`sql`] statement with the bookkeeping table renamed to `table`, which
+/// settings validation limits to `[a-z0-9_]` identifiers (optionally
+/// `schema.table` on postgres), so it is safe to splice in.
+pub(crate) fn render<'a>(statement: &'a str, table: &str) -> Cow<'a, str> {
+    if table == DEFAULT_TABLE {
+        Cow::Borrowed(statement)
+    } else {
+        Cow::Owned(statement.replace(DEFAULT_TABLE, table))
+    }
 }
 
 /// Every column of the current `__migrant_migrations` schema
@@ -229,12 +245,15 @@ macro_rules! dispatch {
 impl DbConnection {
     /// Open a new connection for the given config
     pub(crate) fn connect(config: &Config) -> Result<Self> {
+        let table = config.migrations_table().to_owned();
         match config.database_type() {
             DbKind::Sqlite => {
                 #[cfg(feature = "sqlite")]
                 {
                     let path = config.database_path_string()?;
-                    Ok(DbConnection::Sqlite(sqlite::SqliteConn::open(&path)?))
+                    Ok(DbConnection::Sqlite(
+                        sqlite::SqliteConn::open(&path)?.with_table(table),
+                    ))
                 }
                 #[cfg(not(feature = "sqlite"))]
                 Err(Error::FeatureRequired("sqlite"))
@@ -244,10 +263,9 @@ impl DbConnection {
                 {
                     let conn_str = config.connect_string()?;
                     let cert = config.ssl_cert_file();
-                    Ok(DbConnection::Postgres(Box::new(pg::PgConn::connect(
-                        &conn_str,
-                        cert.as_deref(),
-                    )?)))
+                    Ok(DbConnection::Postgres(Box::new(
+                        pg::PgConn::connect(&conn_str, cert.as_deref())?.with_table(table),
+                    )))
                 }
                 #[cfg(not(feature = "postgres"))]
                 Err(Error::FeatureRequired("postgres"))
@@ -256,9 +274,9 @@ impl DbConnection {
                 #[cfg(feature = "mysql")]
                 {
                     let conn_str = config.connect_string()?;
-                    Ok(DbConnection::MySql(Box::new(mysql::MySqlConn::connect(
-                        &conn_str,
-                    )?)))
+                    Ok(DbConnection::MySql(Box::new(
+                        mysql::MySqlConn::connect(&conn_str)?.with_table(table),
+                    )))
                 }
                 #[cfg(not(feature = "mysql"))]
                 Err(Error::FeatureRequired("mysql"))
@@ -348,7 +366,25 @@ impl DbConnection {
 
 #[cfg(test)]
 mod tests {
-    use super::sql;
+    use super::{render, sql, DEFAULT_TABLE};
+
+    #[test]
+    fn render_renames_the_bookkeeping_table() {
+        assert!(matches!(
+            render(sql::GET_MIGRATIONS_PG, DEFAULT_TABLE),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        let pg = render(sql::PG_MIGRATION_TABLE_EXISTS, "ops.schema_history");
+        assert_eq!(pg, "select to_regclass('ops.schema_history') is not null;");
+        let rebuilt = render(
+            "alter table __migrant_migrations rename to __migrant_migrations_old;",
+            "schema_history",
+        );
+        assert_eq!(
+            rebuilt,
+            "alter table schema_history rename to schema_history_old;"
+        );
+    }
 
     /// Regression guard for F2: the mysql migration-table-exists check must be
     /// scoped to the current database via `table_schema = database()`, otherwise

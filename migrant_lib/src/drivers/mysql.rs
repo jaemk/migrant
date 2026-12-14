@@ -1,9 +1,11 @@
 /*!
 MySQL driver
 */
+use std::borrow::Cow;
+
 use mysql::{prelude::Queryable, Conn, Opts};
 
-use super::{missing_columns, sql, AppliedRecord, TableSetup};
+use super::{missing_columns, render, sql, AppliedRecord, TableSetup, DEFAULT_TABLE};
 use crate::errors::*;
 use crate::macros::{bail, err};
 
@@ -17,6 +19,7 @@ const ADVISORY_LOCK_NAME: &str = "__migrant_migrations";
 /// A live mysql connection
 pub(crate) struct MySqlConn {
     pub(crate) conn: Conn,
+    table: String,
 }
 
 impl MySqlConn {
@@ -24,14 +27,25 @@ impl MySqlConn {
         let opts = Opts::from_url(conn_str)
             .map_err(|e| err!(Config, "Error parsing mysql connection string: {}", e))?;
         let conn = Conn::new(opts).driver()?;
-        Ok(Self { conn })
+        Ok(Self {
+            conn,
+            table: DEFAULT_TABLE.to_owned(),
+        })
+    }
+
+    /// Keep bookkeeping in `table` instead of the default
+    pub(crate) fn with_table(mut self, table: String) -> Self {
+        self.table = table;
+        self
+    }
+
+    fn sql<'a>(&self, statement: &'a str) -> Cow<'a, str> {
+        render(statement, &self.table)
     }
 
     pub(crate) fn migration_table_exists(&mut self) -> Result<bool> {
-        let rows: Vec<u32> = self
-            .conn
-            .query(sql::MYSQL_MIGRATION_TABLE_EXISTS)
-            .driver()?;
+        let stmt = self.sql(sql::MYSQL_MIGRATION_TABLE_EXISTS);
+        let rows: Vec<u32> = self.conn.query(&*stmt).driver()?;
         if rows.len() != 1 {
             bail!(
                 Migration,
@@ -44,7 +58,8 @@ impl MySqlConn {
 
     pub(crate) fn setup_migration_table(&mut self) -> Result<TableSetup> {
         if !self.migration_table_exists()? {
-            self.conn.query_drop(sql::MYSQL_CREATE_TABLE).driver()?;
+            let stmt = self.sql(sql::MYSQL_CREATE_TABLE);
+            self.conn.query_drop(&*stmt).driver()?;
             return Ok(TableSetup::Created);
         }
         if missing_columns(&self.table_columns()?).is_empty() {
@@ -60,7 +75,8 @@ impl MySqlConn {
     }
 
     fn table_columns(&mut self) -> Result<Vec<String>> {
-        self.conn.query(sql::MYSQL_TABLE_COLUMNS).driver()
+        let stmt = self.sql(sql::MYSQL_TABLE_COLUMNS);
+        self.conn.query(&*stmt).driver()
     }
 
     /// Add the columns missing from a table created by an older version
@@ -71,11 +87,13 @@ impl MySqlConn {
         }
         for (column, stmt) in sql::MYSQL_ADD_COLUMNS {
             if missing.contains(&column) {
-                self.conn.query_drop(stmt).driver()?;
+                let stmt = self.sql(stmt);
+                self.conn.query_drop(&*stmt).driver()?;
             }
         }
         for stmt in sql::MYSQL_TIGHTEN_TAG {
-            self.conn.query_drop(stmt).driver()?;
+            let stmt = self.sql(stmt);
+            self.conn.query_drop(&*stmt).driver()?;
         }
         Ok(TableSetup::Upgraded)
     }
@@ -83,8 +101,9 @@ impl MySqlConn {
     pub(crate) fn applied_records(&mut self) -> Result<Vec<AppliedRecord>> {
         // `is_repeatable` is a mysql `boolean`, i.e. `tinyint(1)`, which the
         // driver decodes into `bool`.
+        let stmt = self.sql(sql::GET_MIGRATIONS_MYSQL);
         let rows: Vec<(String, Option<String>, bool, Option<i64>)> =
-            self.conn.query(sql::GET_MIGRATIONS_MYSQL).driver()?;
+            self.conn.query(&*stmt).driver()?;
         Ok(rows
             .into_iter()
             .map(|(tag, checksum, repeatable, applied_at)| AppliedRecord {
@@ -102,30 +121,28 @@ impl MySqlConn {
         checksum: Option<&str>,
         repeatable: bool,
     ) -> Result<()> {
+        let stmt = self.sql(sql::INSERT_MIGRATION_MYSQL);
         self.conn
-            .exec_drop(sql::INSERT_MIGRATION_MYSQL, (tag, checksum, repeatable))
+            .exec_drop(&*stmt, (tag, checksum, repeatable))
             .driver()?;
         Ok(())
     }
 
     pub(crate) fn update_tag(&mut self, tag: &str, checksum: Option<&str>) -> Result<()> {
-        self.conn
-            .exec_drop(sql::UPDATE_MIGRATION_MYSQL, (checksum, tag))
-            .driver()?;
+        let stmt = self.sql(sql::UPDATE_MIGRATION_MYSQL);
+        self.conn.exec_drop(&*stmt, (checksum, tag)).driver()?;
         Ok(())
     }
 
     pub(crate) fn rename_tag(&mut self, from: &str, to: &str) -> Result<()> {
-        self.conn
-            .exec_drop(sql::RENAME_TAG_MYSQL, (to, from))
-            .driver()?;
+        let stmt = self.sql(sql::RENAME_TAG_MYSQL);
+        self.conn.exec_drop(&*stmt, (to, from)).driver()?;
         Ok(())
     }
 
     pub(crate) fn remove_tag(&mut self, tag: &str) -> Result<()> {
-        self.conn
-            .exec_drop(sql::REMOVE_MIGRATION_MYSQL, (tag,))
-            .driver()?;
+        let stmt = self.sql(sql::REMOVE_MIGRATION_MYSQL);
+        self.conn.exec_drop(&*stmt, (tag,)).driver()?;
         Ok(())
     }
 

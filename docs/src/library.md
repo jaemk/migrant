@@ -70,6 +70,10 @@ let settings = Settings::from_url(&std::env::var("DATABASE_URL")?)?;
 
 See [Configuration](configuration.md#database_url) for the URL forms.
 
+Every builder takes `migrations_table(name)` to record applied migrations in a
+table other than `__migrant_migrations` (`schema.table` on postgres). An invalid
+name is an `Error::Config` from `build()`.
+
 Or load from a file: `Config::from_settings_file("Migrant.toml")`.
 
 Relative paths (`migration_location`, a sqlite `database_path`) resolve against

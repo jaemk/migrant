@@ -308,6 +308,42 @@ fn postgres_end_to_end() {
     // the same database through `Settings::from_url`
     apply_and_unapply(&Settings::from_url(&conn_str).unwrap());
     drop_pg_migration_table(&conn_str);
+    // a schema-qualified `migrations_table`, also against the same database
+    assert_pg_custom_migrations_table(&conn_str, &parts);
+}
+
+/// With `migrations_table("migrant_ops.schema_history")` the bookkeeping lands
+/// in that schema and `__migrant_migrations` is never created.
+#[cfg(feature = "postgres")]
+fn assert_pg_custom_migrations_table(conn_str: &str, parts: &ConnParts) {
+    let mut client = postgres::Client::connect(conn_str, postgres::NoTls).unwrap();
+    client
+        .batch_execute(
+            "drop schema if exists migrant_ops cascade;
+             create schema migrant_ops;",
+        )
+        .unwrap();
+    let settings = Settings::configure_postgres()
+        .database_name(&parts.name)
+        .database_user(&parts.user)
+        .database_password(&parts.password)
+        .database_host(&parts.host)
+        .database_port(parts.port)
+        .migrations_table("migrant_ops.schema_history")
+        .build()
+        .unwrap();
+    apply_and_unapply(&settings);
+    let exists = |client: &mut postgres::Client, name: &str| -> bool {
+        client
+            .query_one("select to_regclass($1) is not null", &[&name])
+            .unwrap()
+            .get(0)
+    };
+    assert!(exists(&mut client, "migrant_ops.schema_history"));
+    assert!(!exists(&mut client, "__migrant_migrations"));
+    client
+        .batch_execute("drop schema migrant_ops cascade;")
+        .unwrap();
 }
 
 /// `ConnConfig::with_postgres_client` hands an `in_transaction()` function
@@ -676,6 +712,38 @@ fn mysql_end_to_end() {
     // the same database through `Settings::from_url`
     apply_and_unapply(&Settings::from_url(&conn_str).unwrap());
     drop_mysql_migration_table(&conn_str);
+    // a custom `migrations_table`, also against the same database
+    assert_mysql_custom_migrations_table(&conn_str, &parts);
+}
+
+/// With `migrations_table("schema_history")` the bookkeeping lands in that
+/// table and `__migrant_migrations` is never created.
+#[cfg(feature = "mysql")]
+fn assert_mysql_custom_migrations_table(conn_str: &str, parts: &ConnParts) {
+    use mysql::prelude::Queryable;
+    let mut client = mysql::Conn::new(mysql::Opts::from_url(conn_str).unwrap()).unwrap();
+    client
+        .query_drop("drop table if exists schema_history;")
+        .unwrap();
+    let settings = Settings::configure_mysql()
+        .database_name(&parts.name)
+        .database_user(&parts.user)
+        .database_password(&parts.password)
+        .database_host(&parts.host)
+        .database_port(parts.port)
+        .migrations_table("schema_history")
+        .build()
+        .unwrap();
+    apply_and_unapply(&settings);
+    let tables: Vec<String> = client
+        .query(
+            "select table_name from information_schema.tables \
+             where table_schema = database() \
+             and table_name in ('schema_history', '__migrant_migrations')",
+        )
+        .unwrap();
+    assert_eq!(tables, ["schema_history"]);
+    client.query_drop("drop table schema_history;").unwrap();
 }
 
 /// `ConnConfig::with_mysql_conn` hands a function migration the migrator's own

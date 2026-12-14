@@ -74,6 +74,8 @@ where
 pub(crate) struct SqliteSettings {
     pub(crate) database_path: String,
     pub(crate) migration_location: Option<String>,
+    #[serde(default)]
+    pub(crate) migrations_table: Option<String>,
 }
 
 impl SqliteSettings {
@@ -85,8 +87,40 @@ impl SqliteSettings {
         Ok(Self {
             database_path: resolve_env(&self.database_path)?,
             migration_location: resolve_env_opt(&self.migration_location)?,
+            migrations_table: resolve_env_opt(&self.migrations_table)?,
         })
     }
+}
+
+/// Check a `migrations_table` name: lowercase letters, digits, and `_`, not
+/// starting with a digit, and on postgres optionally `schema.table`. The name
+/// is spliced into the bookkeeping SQL, so nothing else is allowed.
+pub(crate) fn check_migrations_table(name: &str, kind: DbKind) -> Result<()> {
+    let part = |p: &str| {
+        !p.is_empty()
+            && p.len() <= 63
+            && !p.starts_with(|c: char| c.is_ascii_digit())
+            && p.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    };
+    let valid = match name.split_once('.') {
+        None => part(name),
+        Some((schema, table)) => kind == DbKind::Postgres && part(schema) && part(table),
+    };
+    if !valid {
+        let schema = if kind == DbKind::Postgres {
+            ", optionally prefixed by `schema.`"
+        } else {
+            ""
+        };
+        bail!(
+            Config,
+            "Invalid `migrations_table` {:?}: use lowercase letters, digits, and `_`{}",
+            name,
+            schema
+        );
+    }
+    Ok(())
 }
 
 /// Connection settings for server-based databases (postgres, mysql)
@@ -101,6 +135,8 @@ pub(crate) struct ServerSettings {
     pub(crate) database_params: Option<BTreeMap<String, String>>,
     pub(crate) ssl_cert_file: Option<PathBuf>,
     pub(crate) migration_location: Option<String>,
+    #[serde(default)]
+    pub(crate) migrations_table: Option<String>,
 }
 
 impl ServerSettings {
@@ -168,6 +204,7 @@ impl ServerSettings {
             database_params,
             ssl_cert_file: resolve_env_path_opt(&self.ssl_cert_file)?,
             migration_location: resolve_env_opt(&self.migration_location)?,
+            migrations_table: resolve_env_opt(&self.migrations_table)?,
         })
     }
 }
@@ -231,6 +268,21 @@ impl DbSettings {
             _ => None,
         }
     }
+
+    /// The bookkeeping table's name, `__migrant_migrations` unless set
+    pub(crate) fn migrations_table(&self) -> &str {
+        let table = match self {
+            DbSettings::Sqlite(s) => &s.migrations_table,
+            DbSettings::Postgres(s) | DbSettings::MySql(s) => &s.migrations_table,
+        };
+        table.as_deref().unwrap_or(crate::drivers::DEFAULT_TABLE)
+    }
+
+    /// Validate the values every way of building settings shares
+    pub(crate) fn check(self) -> Result<Self> {
+        check_migrations_table(self.migrations_table(), self.db_kind())?;
+        Ok(self)
+    }
 }
 
 /// A settings file that connects through `database_url`. The individual
@@ -242,6 +294,7 @@ struct UrlFile {
     database_url: String,
     migration_location: Option<String>,
     ssl_cert_file: Option<PathBuf>,
+    migrations_table: Option<String>,
 }
 
 impl UrlFile {
@@ -259,21 +312,24 @@ impl UrlFile {
         }
         let migration_location = resolve_env_opt(&self.migration_location)?;
         let ssl_cert_file = resolve_env_path_opt(&self.ssl_cert_file)?;
+        let migrations_table = resolve_env_opt(&self.migrations_table)?;
         match inner {
             DbSettings::Sqlite(ref mut s) => {
                 if ssl_cert_file.is_some() {
                     bail!(Config, "`ssl_cert_file` does not apply to sqlite");
                 }
                 s.migration_location = migration_location;
+                s.migrations_table = migrations_table;
             }
             DbSettings::Postgres(ref mut s) | DbSettings::MySql(ref mut s) => {
                 s.migration_location = migration_location;
+                s.migrations_table = migrations_table;
                 if ssl_cert_file.is_some() {
                     s.ssl_cert_file = ssl_cert_file;
                 }
             }
         }
-        Ok(Settings::new(inner))
+        Ok(Settings::new(inner.check()?))
     }
 }
 
@@ -327,7 +383,9 @@ impl Settings {
             }
             t => bail!(Config, "Invalid database_type: {:?}", t),
         };
-        Ok(Self { inner })
+        Ok(Self {
+            inner: inner.check()?,
+        })
     }
 
     /// Initialize from a connection URL. The scheme selects the database:
@@ -387,6 +445,7 @@ mod tests {
             database_params: None,
             ssl_cert_file: None,
             migration_location: None,
+            migrations_table: None,
         }
     }
 
@@ -532,6 +591,62 @@ mod tests {
         let err = settings_file("database_url = \"sqlite:app.db\"\nssl_cert_file = \"ca.pem\"\n")
             .unwrap_err();
         assert!(err.is_config(), "{err:?}");
+    }
+
+    #[test]
+    fn migrations_table_names_are_checked() {
+        for ok in ["migrations", "app_migrations_2", "_m"] {
+            for kind in [DbKind::Sqlite, DbKind::Postgres, DbKind::MySql] {
+                check_migrations_table(ok, kind).unwrap();
+            }
+        }
+        check_migrations_table("ops.migrations", DbKind::Postgres).unwrap();
+        for kind in [DbKind::Sqlite, DbKind::MySql] {
+            let err = check_migrations_table("ops.migrations", kind).unwrap_err();
+            assert!(err.is_config(), "{err:?}");
+        }
+        let too_long = "a".repeat(64);
+        for bad in [
+            "",
+            "Migrations",
+            "1migrations",
+            "migrations; drop table users",
+            "mig-rations",
+            "a.b.c",
+            ".migrations",
+            too_long.as_str(),
+        ] {
+            let err = check_migrations_table(bad, DbKind::Postgres).unwrap_err();
+            assert!(err.is_config(), "{bad:?}: {err:?}");
+        }
+    }
+
+    #[test]
+    fn from_file_reads_and_checks_migrations_table() {
+        let settings = settings_file(
+            "database_type = \"sqlite\"\ndatabase_path = \"app.db\"\n\
+             migrations_table = \"schema_history\"\n",
+        )
+        .unwrap();
+        assert_eq!(settings.inner.migrations_table(), "schema_history");
+
+        let settings = settings_file(
+            "database_url = \"postgres://me@localhost/app\"\n\
+             migrations_table = \"ops.schema_history\"\n",
+        )
+        .unwrap();
+        assert_eq!(settings.inner.migrations_table(), "ops.schema_history");
+
+        let err = settings_file(
+            "database_type = \"mysql\"\ndatabase_name = \"app\"\ndatabase_user = \"me\"\n\
+             database_password = \"pw\"\nmigrations_table = \"ops.schema_history\"\n",
+        )
+        .unwrap_err();
+        assert!(err.is_config(), "{err:?}");
+
+        let settings =
+            settings_file("database_type = \"sqlite\"\ndatabase_path = \"app.db\"\n").unwrap();
+        assert_eq!(settings.inner.migrations_table(), "__migrant_migrations");
     }
 
     #[test]

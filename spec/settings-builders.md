@@ -76,9 +76,21 @@ message includes the URL.
 connection fields from a URL at `build()`. A value set by another builder method overrides the
 URL's regardless of call order, and a URL for a different backend is `Error::Config`.
 
+## SETTIN-9
+
+Every settings builder takes `migrations_table(name)`, and `Migrant.toml` the
+`migrations_table` key; the default is `__migrant_migrations`. Each bookkeeping statement
+(create, upgrade, read, insert, update, delete, lock) targets that table, and
+`Config::migrations_table()` returns it. The name is one or more of `[a-z0-9_]`, at most 63
+characters, not starting with a digit; postgres also accepts `schema.table` with both parts in
+that form. Any other name is `Error::Config` from `build()` or `Settings::from_file`. The
+advisory lock key does not depend on the table name.
+
 Coverage: `migrant_lib/tests/server_dbs.rs`, `sqlite.rs`; unit tests in
 `migrant_lib/src/config/builders.rs`. SETTIN-8: unit tests in
 `migrant_lib/src/config/database_url.rs` and `builders.rs`; `server_dbs.rs` runs
-`apply_and_unapply` through `Settings::from_url`. SETTIN-7: `migrant_lib/tests/pg_tls.rs` against a TLS
+`apply_and_unapply` through `Settings::from_url`. SETTIN-9: `sqlite.rs`
+(`a_custom_migrations_table_holds_the_bookkeeping` and neighbors), the custom-table phases of
+`server_dbs.rs`, and unit tests in `settings.rs` and `drivers/mod.rs`. SETTIN-7: `migrant_lib/tests/pg_tls.rs` against a TLS
 server from `migrant_lib/tls-postgres.sh` (both backends, and `postgres` without TLS), and unit
 tests in `migrant_lib/src/drivers/pg_tls.rs`.
