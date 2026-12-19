@@ -1,14 +1,13 @@
 /*!
 File-based migration management operations, compatible with the `migrant` CLI tool
 */
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use log::warn;
-use walkdir::WalkDir;
 
 use crate::config::Config;
 use crate::errors::*;
@@ -36,8 +35,10 @@ pub fn search_for_settings_file<T: AsRef<Path>>(base: T) -> Option<PathBuf> {
 /// `migrant` CLI and a [`Config`] without explicit migrations do, sorted by tag
 /// (which is chronological).
 ///
-/// Migration directories are named `<14-digit-timestamp>_<tag>` and contain an
-/// `up.sql` file. A `down.sql` is optional: a migration without one is a no-op
+/// Migration directories are directly in `dir`, are named
+/// `<14-digit-timestamp>_<tag>`, and contain an `up.sql` file. A `.sql` file
+/// anywhere else under `dir` is an error; a `dir` that doesn't exist holds no
+/// migrations. A `down.sql` is optional: a migration without one is a no-op
 /// in the down direction (reverting it removes its bookkeeping row without
 /// running SQL), which is the shape repeatable migrations require. The result
 /// can be passed to [`Config::use_migrations`] after boxing each one.
@@ -46,87 +47,139 @@ pub fn discover_migrations<T: AsRef<Path>>(dir: T) -> Result<Vec<FileMigration>>
 }
 
 pub(crate) fn search_for_migrations(mig_root: &Path) -> Result<Vec<FileMigration>> {
-    // collect any .sql files into a Map<parent-dir, Vec<up&down files>>
-    let mut files: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
-    for entry in WalkDir::new(mig_root).into_iter().filter_map(|e| e.ok()) {
-        let path = entry.path();
-        if path.extension() != Some(OsStr::new("sql")) {
-            continue;
-        }
-        let Some(parent) = path.parent() else {
-            continue;
-        };
-        files
-            .entry(parent.to_path_buf())
-            .or_default()
-            .push(path.to_path_buf());
-    }
-
-    // transform up&down files into a Vec<FileMigration>
     let mut migrations = vec![];
-    for (dir, migs) in &files {
-        let full_name = dir
-            .file_name()
-            .and_then(OsStr::to_str)
-            .ok_or_else(|| err!(Path, "Error extracting file-name from: {:?}", dir))?;
-        if !tags::is_valid_full_tag(full_name) {
-            return Err(Error::tag_error(
-                full_name,
-                format!(
-                    "migration directory {} must be named `[0-9]{{14}}_[a-z0-9_-]+`",
-                    dir.display()
-                ),
-            ));
-        }
-        let (stamp, _) = full_name
-            .split_once('_')
-            .ok_or_else(|| Error::tag_error(full_name, "must follow `<timestamp>_<tag>`"))?;
-        if !stamp::is_valid(stamp) {
-            return Err(Error::tag_error(
-                full_name,
-                format!(
-                    "timestamp `{}` must be a valid UTC date-time `YYYYMMDDhhmmss`",
-                    stamp
-                ),
-            ));
-        }
-
-        let mut up = None;
-        let mut down = None;
-        for mig in migs {
-            match mig.file_stem().and_then(OsStr::to_str) {
-                Some("up") => up = Some(mig.clone()),
-                Some("down") => down = Some(mig.clone()),
-                _ => warn!("Ignoring unexpected sql file: {:?}", mig),
+    // A project with no migrations yet may not have the directory.
+    if mig_root.try_exists()? {
+        for path in list_dir(mig_root)? {
+            if path.is_dir() {
+                migrations.extend(read_migration_dir(mig_root, &path)?);
+            } else if is_sql_file(&path) {
+                bail!(
+                    Migration,
+                    "{} is not in a migration directory. A migration is a directory in {} named \
+                     `<timestamp>_<name>` with an up.sql; `migrant new` creates one",
+                    path.display(),
+                    mig_root.display()
+                )
             }
         }
-        if up.is_none() {
-            bail!(
-                Migration,
-                "Migration directory {} has no up.sql",
-                dir.display()
-            )
-        }
-        // A missing `down.sql` is allowed: the migration simply has no down
-        // direction to run. Repeatable migrations must have none at all.
-        migrations.push(FileMigration {
-            up,
-            down,
-            tag: full_name.to_owned(),
-            no_transaction: false,
-            repeatable: false,
-        });
     }
 
     // Order chronologically: the 14-digit stamp prefix is fixed width, so the
     // full tag's string order is chronological, and same-second migrations are
     // ordered by name. That makes the result a total, deterministic order
-    // independent of the HashMap iteration order above. Without the tiebreak,
-    // migrations sharing a stamp second would keep the random HashMap order,
-    // and the migrator's strict ordering check (which treats discovery order
-    // as authoritative) would spuriously flag them as out-of-order.
+    // independent of the directory listing order above. The migrator's strict
+    // ordering check treats discovery order as authoritative, so it would
+    // spuriously flag migrations whose order changed between runs.
     migrations.sort_by(|a, b| a.tag.cmp(&b.tag));
     Ok(migrations)
+}
+
+/// Read the migration in `dir`, a direct child of `mig_root`. `None` if there
+/// are no `.sql` files in it.
+fn read_migration_dir(mig_root: &Path, dir: &Path) -> Result<Option<FileMigration>> {
+    let mut up = None;
+    let mut down = None;
+    let mut has_sql = false;
+    for path in list_dir(dir)? {
+        if path.is_dir() {
+            if let Some(nested) = find_sql_file(&path)? {
+                bail!(
+                    Migration,
+                    "{} is nested too deep: only directories directly in {} are migrations",
+                    nested.display(),
+                    mig_root.display()
+                )
+            }
+        } else if is_sql_file(&path) {
+            has_sql = true;
+            match path.file_stem().and_then(OsStr::to_str) {
+                Some("up") => up = Some(path),
+                Some("down") => down = Some(path),
+                _ => warn!("Ignoring unexpected sql file: {}", path.display()),
+            }
+        }
+    }
+    if !has_sql {
+        return Ok(None);
+    }
+
+    let full_name = dir
+        .file_name()
+        .and_then(OsStr::to_str)
+        .ok_or_else(|| err!(Path, "Error extracting file-name from: {:?}", dir))?;
+    if !tags::is_valid_full_tag(full_name) {
+        return Err(Error::tag_error(
+            full_name,
+            format!(
+                "migration directory {} must be named `[0-9]{{14}}_[a-z0-9_-]+`",
+                dir.display()
+            ),
+        ));
+    }
+    let (stamp, _) = full_name
+        .split_once('_')
+        .ok_or_else(|| Error::tag_error(full_name, "must follow `<timestamp>_<tag>`"))?;
+    if !stamp::is_valid(stamp) {
+        return Err(Error::tag_error(
+            full_name,
+            format!(
+                "timestamp `{}` must be a valid UTC date-time `YYYYMMDDhhmmss`",
+                stamp
+            ),
+        ));
+    }
+    if up.is_none() {
+        bail!(
+            Migration,
+            "Migration directory {} has no up.sql",
+            dir.display()
+        )
+    }
+    // A missing `down.sql` is allowed: the migration simply has no down
+    // direction to run. Repeatable migrations must have none at all.
+    Ok(Some(FileMigration {
+        up,
+        down,
+        tag: full_name.to_owned(),
+        no_transaction: false,
+        repeatable: false,
+    }))
+}
+
+fn is_sql_file(path: &Path) -> bool {
+    path.extension() == Some(OsStr::new("sql"))
+}
+
+/// The paths in `dir`, sorted so that errors don't depend on listing order
+fn list_dir(dir: &Path) -> Result<Vec<PathBuf>> {
+    let list = || {
+        let mut paths = fs::read_dir(dir)?
+            .map(|entry| Ok(entry?.path()))
+            .collect::<std::io::Result<Vec<_>>>()?;
+        paths.sort();
+        Ok(paths)
+    };
+    list().map_err(|e: std::io::Error| {
+        let msg = format!("cannot read directory {}: {}", dir.display(), e);
+        std::io::Error::new(e.kind(), msg).into()
+    })
+}
+
+/// The first `.sql` file at any depth in `dir`, not following symlinks, which
+/// could form a cycle
+fn find_sql_file(dir: &Path) -> Result<Option<PathBuf>> {
+    for path in list_dir(dir)? {
+        if is_sql_file(&path) {
+            return Ok(Some(path));
+        }
+        if path.is_dir() && !path.is_symlink() {
+            if let Some(found) = find_sql_file(&path)? {
+                return Ok(Some(found));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// The status of a single migration
@@ -503,8 +556,17 @@ fn create_migration_dir(config: &Config, tag: &str) -> Result<(PathBuf, PathBuf)
     }
     let folder = format!("{stamp}_{tag}", stamp = stamp::now(), tag = tag);
 
-    let mig_dir = config.migration_location()?.join(folder);
-    fs::create_dir_all(&mig_dir)?;
+    let location = config.migration_location()?;
+    fs::create_dir_all(&location)?;
+    let mig_dir = location.join(folder);
+    // Fails if it exists (the same tag twice in one second), so the files
+    // created in it can't truncate another migration's.
+    fs::create_dir(&mig_dir).map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => {
+            err!(Migration, "{} already exists", mig_dir.display())
+        }
+        _ => e.into(),
+    })?;
 
     let up = mig_dir.join("up.sql");
     fs::File::create(&up)?;
@@ -747,6 +809,81 @@ mod tests {
         assert!(err.is_tag(), "expected tag error, got: {:?}", err);
         assert_eq!(err.tag(), Some("20191301000000_first"));
         assert!(err.to_string().contains("20191301000000"), "{}", err);
+    }
+
+    fn write(root: &Path, rel: &str) {
+        let path = root.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "select 1;").unwrap();
+    }
+
+    // MIGTYPE-12
+    #[test]
+    fn migration_search_reads_only_direct_children() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert!(
+            search_for_migrations(&root.join("missing"))
+                .unwrap()
+                .is_empty(),
+            "a missing directory holds no migrations"
+        );
+
+        write(root, "20190101000000_first/up.sql");
+        write(root, "20190101000000_first/notes/README.md");
+        write(root, "README.md");
+        // Switching branches leaves empty directories behind.
+        fs::create_dir_all(root.join("20190101000001_empty")).unwrap();
+        assert_eq!(search_for_migrations(root).unwrap().len(), 1);
+
+        write(root, "archive/old/20180101000000_old/up.sql");
+        let err = search_for_migrations(root).unwrap_err();
+        assert!(err.is_migration(), "{err:?}");
+        let msg = err.to_string();
+        assert!(msg.contains("20180101000000_old"), "{msg}");
+        assert!(msg.contains("nested too deep"), "{msg}");
+    }
+
+    // MIGTYPE-12
+    #[test]
+    fn migration_search_rejects_a_stray_sql_file() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "schema.sql");
+        let err = search_for_migrations(dir.path()).unwrap_err();
+        assert!(err.is_migration(), "{err:?}");
+        let msg = err.to_string();
+        assert!(msg.contains("schema.sql"), "{msg}");
+        assert!(msg.contains("not in a migration directory"), "{msg}");
+    }
+
+    // LIBRAR-7
+    #[test]
+    fn create_migration_does_not_overwrite_an_existing_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = crate::config::Settings::configure_sqlite()
+            .database_path("/abs/some.db")
+            .migration_location(dir.path())
+            .build()
+            .unwrap();
+        let config = Config::with_settings(settings);
+        // The stamp has second resolution, so two calls in one second collide.
+        let collision = (0..10).find_map(|_| {
+            let first = create_migration(&config, "twice").unwrap();
+            fs::write(first.up_path(), "select 1;").unwrap();
+            let second = create_migration(&config, "twice");
+            assert_eq!(fs::read_to_string(first.up_path()).unwrap(), "select 1;");
+            match second {
+                Err(e) => Some(e),
+                Ok(_) => {
+                    // The clock ticked between the calls.
+                    std::thread::sleep(Duration::from_millis(1010));
+                    None
+                }
+            }
+        });
+        let err = collision.expect("two calls in one second");
+        assert!(err.is_migration(), "{err:?}");
+        assert!(err.to_string().contains("already exists"), "{err}");
     }
 
     // REPEAT-3, REPEAT-10

@@ -38,21 +38,28 @@ fn open_in_editor(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The full tags of the migrations called `name`, i.e. `<timestamp>_<name>`,
+/// or only `name` itself when it is a migration's full tag
+pub fn tags_named(config: &Config, name: &str) -> Result<Vec<String>> {
+    let migrations = migrant_lib::discover_migrations(config.migration_location()?)?;
+    let tags: Vec<&str> = migrations.iter().map(FileMigration::tag).collect();
+    if tags.contains(&name) {
+        return Ok(vec![name.to_owned()]);
+    }
+    Ok(tags
+        .into_iter()
+        .filter(|tag| tag.split_once('_').is_some_and(|(_, n)| n == name))
+        .map(str::to_owned)
+        .collect())
+}
+
 /// Resolve an `apply --to` argument to a migration tag: a full tag, or the
 /// name after a timestamp when exactly one migration has that name. Anything
 /// else is passed through for the migrator to reject.
 pub fn resolve_tag(config: &Config, arg: &str) -> Result<String> {
-    let migrations = migrant_lib::discover_migrations(config.migration_location()?)?;
-    let tags: Vec<&str> = migrations.iter().map(FileMigration::tag).collect();
-    if tags.contains(&arg) {
-        return Ok(arg.to_owned());
-    }
-    let named: Vec<&str> = tags
-        .into_iter()
-        .filter(|tag| tag.split_once('_').is_some_and(|(_, name)| name == arg))
-        .collect();
+    let named = tags_named(config, arg)?;
     match named.as_slice() {
-        [tag] => Ok((*tag).to_owned()),
+        [tag] => Ok(tag.clone()),
         [] => Ok(arg.to_owned()),
         _ => Err(format!(
             "`{}` names more than one migration: {}",
@@ -61,6 +68,19 @@ pub fn resolve_tag(config: &Config, arg: &str) -> Result<String> {
         )
         .into()),
     }
+}
+
+/// Warn when the migrations directory doesn't exist, since a misconfigured
+/// `migration_location` otherwise looks like a project with no migrations
+pub fn warn_missing_migrations_dir(config: &Config) -> Result<()> {
+    let location = config.migration_location()?;
+    if !location.try_exists()? {
+        eprintln!(
+            "Warning: migrations directory {} does not exist",
+            location.display()
+        );
+    }
+    Ok(())
 }
 
 /// Print an `apply --dry-run` plan

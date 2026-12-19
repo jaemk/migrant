@@ -70,10 +70,3 @@ fn embedded_directives_and_optional_down_apply() {
         discover_migrations("tests/embed_migrations").unwrap()[0].checksum()
     );
 }
-
-#[test]
-fn a_subdirectory_embeds_only_its_migrations() {
-    let migrations = embed_migrations!("tests/embed_migrations/nested");
-    assert_eq!(migrations.len(), 1);
-    assert_eq!(migrations[0].tag(), "20240102000000_users_name_index");
-}

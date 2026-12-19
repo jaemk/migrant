@@ -45,6 +45,9 @@ missing table.
 - A migration whose SQL has its own `commit` or `rollback` fails on SQLite and
   PostgreSQL. Remove it, or add a `-- migrant:no-transaction` comment line. This
   applies to pending migrations only.
+- Migrations must be directly in the migrations directory. A nested one (e.g.
+  `migrations/archive/<timestamp>_<tag>/`) was found before and is now an error.
+  Move it up a level, or out of the migrations directory if it was never applied.
 - `down.sql` is optional. A migration without one removes only its bookkeeping
   row when reverted.
 - `--force` takes a mode: `accept-failures` (bare `--force`) or
