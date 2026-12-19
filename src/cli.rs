@@ -102,6 +102,20 @@ fn allow_empty_down_arg() -> Arg {
         )
 }
 
+const RUN_FORMAT_HELP: &str =
+    "Output format. `json` prints only what the run did, once it ends, including when it fails";
+
+/// `--format <text|json>`
+fn format_arg(help: &'static str) -> Arg {
+    Arg::new("format")
+        .long("format")
+        .short('f')
+        .value_parser(["text", "json"])
+        .default_value("text")
+        .value_name("format")
+        .help(help)
+}
+
 pub fn build_cli() -> Command {
     Command::new("migrant")
         .version(env!("CARGO_PKG_VERSION"))
@@ -228,15 +242,7 @@ pub fn build_cli() -> Command {
         .subcommand(
             Command::new("status")
                 .about("Report the applied/pending status of every managed migration")
-                .arg(
-                    Arg::new("format")
-                        .long("format")
-                        .short('f')
-                        .value_parser(["text", "json"])
-                        .default_value("text")
-                        .value_name("format")
-                        .help("Output format: `text` (default) or `json`"),
-                )
+                .arg(format_arg("Output format"))
                 .arg(
                     Arg::new("check")
                         .long("check")
@@ -245,6 +251,22 @@ pub fn build_cli() -> Command {
                             "Exit with status 3 when a migration is pending, changed since it \
                              was applied, applied out of order, or applied but not in the \
                              migrations directory",
+                        ),
+                ),
+        )
+        .subcommand(
+            Command::new("check")
+                .about(
+                    "Check the migration files without connecting to a database: names, missing \
+                     or blank files, and the rules for repeatable migrations",
+                )
+                .arg(
+                    Arg::new("dir")
+                        .value_name("DIR")
+                        .value_parser(clap::value_parser!(std::path::PathBuf))
+                        .help(
+                            "Migrations directory to check, without reading a settings file. \
+                             Defaults to the `migration_location` of the settings file",
                         ),
                 ),
         )
@@ -311,6 +333,7 @@ pub fn build_cli() -> Command {
                              running or recording them",
                         ),
                 )
+                .arg(format_arg(RUN_FORMAT_HELP))
                 .arg(no_sync_arg())
                 .arg(lock_timeout_arg())
                 .arg(rerun_repeatable_arg())
@@ -329,6 +352,7 @@ pub fn build_cli() -> Command {
                         .action(ArgAction::SetTrue)
                         .help("Re-applies (down, then up) all applied migrations instead of only the latest"),
                 )
+                .arg(format_arg(RUN_FORMAT_HELP))
                 .arg(force_arg())
                 .arg(no_sync_arg())
                 .arg(lock_timeout_arg())
