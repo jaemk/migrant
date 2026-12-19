@@ -124,7 +124,8 @@ in that direction (no down SQL or function, or blank SQL).
 
 `ForceMode` controls failed-migration handling: `Off` (default) aborts the run,
 `AcceptFailures` continues and records the failed migration as applied,
-`SkipFailures` continues without recording it so the next run retries it.
+`SkipFailures` continues without recording it so the next run retries it. That
+applies later migrations ahead of it, so it requires `.allow_out_of_order(true)`.
 
 The returned `Report` has the changed tags (`tags()`), the skipped failures
 (`skipped_tags()`), the run's wall time (`duration()`), and an entry per

@@ -47,7 +47,8 @@ recorded order, not by scanning the defined migration list.
   recorded as applied anyway, so it is not retried on later runs.
 - `ForceMode::SkipFailures`: the run continues without recording the failed
   migration; it is skipped for the remainder of the run (so an `all` run
-  terminates) and retried on the next run.
+  terminates) and retried on the next run. Later migrations are applied ahead of it, so `apply`
+  and `plan` return `Error::Config` in either direction unless `allow_out_of_order(true)` is set.
 
 `ForceMode` parses from `off` / `accept-failures` / `skip-failures`
 (`FromStr`). `fake(bool)` updates the tracking table without executing
