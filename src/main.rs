@@ -75,6 +75,10 @@ fn hint(err: &migrant_lib::Error) -> Option<String> {
             "write its down.sql (a comment is enough if there is nothing to undo), or pass \
              `--allow-empty-down` to only remove its record",
         ),
+        Error::EmptyUp { .. } => Some(
+            "write its up.sql (a comment is enough if there is nothing to run), or pass \
+             `--allow-empty-up` to only record it",
+        ),
         _ => None,
     };
     hint.map(str::to_owned)
@@ -266,6 +270,7 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
                 .allow_unknown_tags(allow_unknown_tags)
                 .allow_out_of_order(allow_out_of_order)
                 .allow_checksum_mismatch(allow_checksum_mismatch)
+                .allow_empty_up(matches.get_flag("allow-empty-up"))
                 .allow_empty_down(matches.get_flag("allow-empty-down"));
             if let Some(&step) = matches.get_one::<u64>("step") {
                 migrator = migrator.step(usize::try_from(step).unwrap_or(usize::MAX));
@@ -348,7 +353,8 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
                 .rerun_repeatable(rerun_repeatable)
                 .allow_unknown_tags(allow_unknown_tags)
                 .allow_out_of_order(allow_out_of_order)
-                .allow_checksum_mismatch(allow_checksum_mismatch);
+                .allow_checksum_mismatch(allow_checksum_mismatch)
+                .allow_empty_up(matches.get_flag("allow-empty-up"));
             let up = if all {
                 up.all()
             } else {

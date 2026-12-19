@@ -2322,23 +2322,41 @@ fn check_validates_migration_files_without_a_database() {
 
 // CLIMIG-17
 #[test]
-fn applying_a_blank_up_file_warns() {
+fn applying_a_blank_up_file_needs_the_flag() {
     let dir = sqlite_project();
-    raw_migration(dir.path(), "20200101000000", "blank", "\n", "");
-    raw_migration(dir.path(), "20200102000000", "comment", "-- none\n", "");
-    migrant()
-        .current_dir(dir.path())
-        .arg("apply")
-        .assert()
+    raw_migration(dir.path(), "20200101000000", "comment", "-- none\n", "");
+    raw_migration(dir.path(), "20200102000000", "blank", "\n", "");
+    let run = |args: &[&str]| migrant().current_dir(dir.path()).args(args).assert();
+    for args in [&["apply", "--dry-run"][..], &["apply"]] {
+        run(args).code(1).stderr(
+            contains("EmptyUp: `20200102000000_blank`")
+                .and(contains("hint: write its up.sql"))
+                .and(contains("`--allow-empty-up`")),
+        );
+    }
+    run(&["list"]).success().stdout(contains(
+        "[✓] 20200101000000_comment\n -> [ ] 20200102000000_blank\n",
+    ));
+
+    // Written before it was applied, it is an ordinary migration.
+    let up = "create table blank (x integer);";
+    raw_migration(
+        dir.path(),
+        "20200102000000",
+        "blank",
+        up,
+        "drop table blank;",
+    );
+    run(&["apply"]).success();
+    run(&["redo"]).success();
+
+    raw_migration(dir.path(), "20200103000000", "marker", "", "");
+    run(&["apply", "--allow-empty-up"])
         .success()
         .stdout(predicates::str::starts_with(
-            "Applying: 20200101000000_blank\n20200101000000_blank  ✓\n\
-             Applying: 20200102000000_comment  ✓\n",
-        ))
-        .stderr(contains(
-            "Warning: `20200101000000_blank` has blank up SQL, so applying it runs nothing\n",
-        ))
-        .stderr(contains("_comment").not());
+            "Applying: 20200103000000_marker  ✓\n",
+        ));
+    run(&["redo", "--allow-empty-up", "--allow-empty-down"]).success();
 }
 
 /// Run SQL on the project's database, outside of migrant

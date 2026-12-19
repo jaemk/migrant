@@ -26,7 +26,8 @@ are `.sql` files in a migration directory besides `up.sql` and `down.sql`.
 `up.sql` moves the schema forward; `down.sql` reverses it. Keep them inverses so
 `apply --down` cleanly undoes `apply`.
 
-`down.sql` is optional until the migration is reverted: `apply --down` fails at a
+`apply` fails at a migration whose `up.sql` is blank, since it is likely
+unfinished. `down.sql` is optional until the migration is reverted: `apply --down` fails at a
 migration whose `down.sql` is missing or blank, since its changes would stay in
 place. If there is nothing to undo, say so in a comment:
 
@@ -34,8 +35,8 @@ place. If there is nothing to undo, say so in a comment:
 -- nothing to undo
 ```
 
-`apply --down --allow-empty-down` reverts such a migration anyway, removing its
-tracking-table row without running any SQL.
+`apply --allow-empty-up` and `apply --down --allow-empty-down` go on past such a
+migration, only adding or removing its tracking-table row.
 
 ```sql
 -- 20260714101500_add-users-email/up.sql

@@ -154,6 +154,19 @@ pub trait Migratable: MigratableClone + Send + Sync {
         false
     }
 
+    /// Whether this migration has something to run in the up direction.
+    ///
+    /// Defaults to `true`. An `Up` run fails with
+    /// [`Error::EmptyUp`](crate::Error::EmptyUp) at a migration that returns
+    /// `false`, unless [`allow_empty_up`](crate::Migrator::allow_empty_up) is
+    /// set. [`FileMigration`](crate::FileMigration),
+    /// [`EmbeddedMigration`](crate::EmbeddedMigration), and
+    /// [`FnMigration`](crate::FnMigration) decide it as they do
+    /// [`defines_down`](Migratable::defines_down).
+    fn defines_up(&self) -> bool {
+        true
+    }
+
     /// Whether this migration has something to run in the down direction.
     ///
     /// Defaults to `false`, so return `true` when implementing

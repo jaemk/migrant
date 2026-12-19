@@ -102,6 +102,14 @@ fn allow_empty_down_arg() -> Arg {
         )
 }
 
+/// `--allow-empty-up`: apply a migration that has nothing to run.
+fn allow_empty_up_arg() -> Arg {
+    Arg::new("allow-empty-up")
+        .long("allow-empty-up")
+        .action(ArgAction::SetTrue)
+        .help("Apply a migration whose up.sql is blank by only recording it, instead of aborting")
+}
+
 const RUN_FORMAT_HELP: &str =
     "Output format. `json` prints only what the run did, once it ends, including when it fails";
 
@@ -340,6 +348,7 @@ pub fn build_cli() -> Command {
                 .arg(allow_unknown_tags_arg())
                 .arg(allow_out_of_order_arg())
                 .arg(allow_checksum_mismatch_arg())
+                .arg(allow_empty_up_arg())
                 .arg(allow_empty_down_arg()),
         )
         .subcommand(
@@ -360,6 +369,7 @@ pub fn build_cli() -> Command {
                 .arg(allow_unknown_tags_arg())
                 .arg(allow_out_of_order_arg())
                 .arg(allow_checksum_mismatch_arg())
+                .arg(allow_empty_up_arg())
                 .arg(allow_empty_down_arg()),
         )
         .subcommand(

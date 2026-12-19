@@ -124,9 +124,10 @@ run when it is the latest applied one. `.only(["add-email"])` runs just the name
 migrations, also out of order. `.plan()` in place of `.apply()` returns
 the `Report` the run would produce without running or recording anything.
 
-A `Down` run fails with `Error::EmptyDown` at a migration that has nothing to run
-in that direction (no down SQL or function, or blank SQL).
-`.allow_empty_down(true)` removes its record instead.
+A run fails with `Error::EmptyUp` or `Error::EmptyDown` at a migration that has
+nothing to run in its direction (no SQL or function, or blank SQL).
+`.allow_empty_up(true)` and `.allow_empty_down(true)` only add or remove its
+record instead.
 
 `ForceMode` controls failed-migration handling: `Off` (default) aborts the run,
 `AcceptFailures` continues and records the failed migration as applied,

@@ -73,18 +73,16 @@ pub(crate) fn sql_checksum(sql: &[u8]) -> String {
     out
 }
 
-/// Whether `sql` is only whitespace, like the `down.sql` that `migrant new`
-/// creates
+/// Whether `sql` is only whitespace, like the files that `migrant new` creates
 fn is_blank(sql: &str) -> bool {
     strip_bom(sql).trim().is_empty()
 }
 
-/// Warn that the migration `tag` is recorded as applied without doing anything,
-/// e.g. because its `up.sql` from `migrant new` was never written
-fn warn_if_blank(tag: &str, up_sql: &str) {
-    if is_blank(up_sql) {
-        log::warn!("`{}` has blank up SQL, so applying it runs nothing", tag);
-    }
+/// Whether the file at `path` has SQL to run. One that can't be read counts, so
+/// that applying it reports why.
+fn file_defines(path: &Option<PathBuf>) -> bool {
+    path.as_ref()
+        .is_some_and(|path| std::fs::read_to_string(path).map_or(true, |sql| !is_blank(&sql)))
 }
 
 /// Return `true` if `sql` carries `directive` on a comment line. It is matched
@@ -142,7 +140,9 @@ fn file_declares(path: &Option<PathBuf>, directive: &str) -> bool {
 /// *Note:* The down direction is optional, but a `Down` run fails with
 /// [`Error::EmptyDown`](crate::Error::EmptyDown) at a migration whose down file
 /// is missing or blank, unless
-/// [`allow_empty_down`](crate::Migrator::allow_empty_down) is set. A down file
+/// [`allow_empty_down`](crate::Migrator::allow_empty_down) is set. An `Up` run
+/// fails with [`Error::EmptyUp`](crate::Error::EmptyUp) at a blank up file,
+/// unless [`allow_empty_up`](crate::Migrator::allow_empty_up) is set. A file
 /// holding a comment runs, changing nothing.
 #[derive(Clone, Debug)]
 pub struct FileMigration {
@@ -241,9 +241,7 @@ impl FileMigration {
 impl Migratable for FileMigration {
     fn apply_up(&self, conn: ConnConfig<'_>) -> std::result::Result<(), BoxError> {
         if let Some(ref up) = self.up {
-            let sql = std::fs::read_to_string(up)?;
-            warn_if_blank(&self.tag, &sql);
-            conn.execute(&sql)?;
+            conn.execute(&std::fs::read_to_string(up)?)?;
         }
         Ok(())
     }
@@ -298,11 +296,12 @@ impl Migratable for FileMigration {
         file_declares(&self.up, REPEATABLE_DIRECTIVE) || self.repeatable
     }
 
+    fn defines_up(&self) -> bool {
+        file_defines(&self.up)
+    }
+
     fn defines_down(&self) -> bool {
-        // A file that can't be read counts, so that applying it reports why.
-        self.down
-            .as_ref()
-            .is_some_and(|down| std::fs::read_to_string(down).map_or(true, |sql| !is_blank(&sql)))
+        file_defines(&self.down)
     }
 }
 
@@ -425,7 +424,6 @@ impl EmbeddedMigration {
 impl Migratable for EmbeddedMigration {
     fn apply_up(&self, conn: ConnConfig<'_>) -> std::result::Result<(), BoxError> {
         if let Some(ref up) = self.up {
-            warn_if_blank(&self.tag, up);
             conn.execute(up.as_ref())?;
         }
         Ok(())
@@ -470,6 +468,10 @@ impl Migratable for EmbeddedMigration {
             None => false,
         };
         declared || self.repeatable
+    }
+
+    fn defines_up(&self) -> bool {
+        self.up.as_ref().is_some_and(|up| !is_blank(up))
     }
 
     fn defines_down(&self) -> bool {
@@ -520,8 +522,10 @@ where
 ///
 /// `FnMigration`s are provided a [`ConnConfig`] and given free rein to do as they please.
 ///
-/// Note, `up` and `down` are each optional. A missing `up` is a silent no-op. A `Down` run fails
-/// with [`Error::EmptyDown`](crate::Error::EmptyDown) at a migration with no `down`, unless
+/// Note, `up` and `down` are each optional, but a run fails with
+/// [`Error::EmptyUp`](crate::Error::EmptyUp) or [`Error::EmptyDown`](crate::Error::EmptyDown) at a
+/// migration without the one it needs, unless
+/// [`allow_empty_up`](crate::Migrator::allow_empty_up) or
 /// [`allow_empty_down`](crate::Migrator::allow_empty_down) is set. Pass the noop function
 /// (`migrant_lib::migration::noop`) for a direction that has nothing to do.
 ///
@@ -665,6 +669,10 @@ impl Migratable for FnMigration {
     /// would not cover.
     fn use_transaction(&self, _direction: Direction) -> bool {
         self.transaction
+    }
+
+    fn defines_up(&self) -> bool {
+        self.up.is_some()
     }
 
     fn defines_down(&self) -> bool {
@@ -934,10 +942,12 @@ mod tests {
             ("\u{feff}\n", false),
             ("-- nothing to undo\n", true),
         ] {
-            let embedded = EmbeddedMigration::with_tag("m").down(sql);
+            let embedded = EmbeddedMigration::with_tag("m").up(sql).down(sql);
+            assert_eq!(embedded.defines_up(), defined, "{sql:?}");
             assert_eq!(embedded.defines_down(), defined, "{sql:?}");
             std::fs::write(&down, sql).unwrap();
-            let file = FileMigration::with_tag("m").down(&down);
+            let file = FileMigration::with_tag("m").up(&down).down(&down);
+            assert_eq!(file.defines_up(), defined, "{sql:?}");
             assert_eq!(file.defines_down(), defined, "{sql:?}");
         }
         assert!(
@@ -955,7 +965,8 @@ mod tests {
             .defines_down());
         // An up-only function migration needs no type annotations.
         let no_down = FnMigration::with_tag("f").up(noop);
-        assert!(!no_down.defines_down());
+        assert!(no_down.defines_up() && !no_down.defines_down());
+        assert!(!FnMigration::with_tag("f").defines_up());
     }
 
     #[test]

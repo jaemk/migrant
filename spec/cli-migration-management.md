@@ -147,8 +147,9 @@ rejected (REPEAT-7). A blank `down.sql` is a warning. Coverage:
 
 ## CLIMIG-17
 
-Applying a migration whose `up.sql` is blank succeeds with a warning (MIGTYPE-15). Coverage:
-`applying_a_blank_up_file_warns`.
+`apply` and `redo` accept `--allow-empty-up`, which sets `Migrator::allow_empty_up` (MIGRATOR-15)
+for the up run. Without it, `Error::EmptyUp` is followed by a `hint:` line naming the flag and the
+alternative of writing the `up.sql`. Coverage: `applying_a_blank_up_file_needs_the_flag`.
 
 ## CLIMIG-12
 

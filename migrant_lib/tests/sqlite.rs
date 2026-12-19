@@ -2261,6 +2261,36 @@ fn a_removed_repeatable_migration_is_missing_but_consistent() {
 
 // MIGRATOR-13
 #[test]
+fn an_up_run_stops_at_a_migration_with_nothing_to_run() {
+    for empty in [
+        EmbeddedMigration::with_tag("b").up(" \n").boxed(),
+        EmbeddedMigration::with_tag("b").boxed(),
+        FnMigration::with_tag("b").boxed(),
+    ] {
+        let settings = Settings::configure_sqlite().memory().build().unwrap();
+        let config = Config::with_settings(settings)
+            .use_migrations([
+                EmbeddedMigration::with_tag("a").up("-- nothing").boxed(),
+                empty,
+                FnMigration::with_tag("c").up(migrant_lib::noop).boxed(),
+            ])
+            .unwrap();
+        let up = || Migrator::with_config(&config);
+
+        let err = up().plan().unwrap_err();
+        assert!(err.is_empty_up(), "{err:?}");
+        let err = up().force(ForceMode::AcceptFailures).apply().unwrap_err();
+        assert!(err.is_empty_up(), "{err:?}");
+        assert_eq!(err.tag(), Some("b"));
+        assert_eq!(applied_tags(&config), ["a"]);
+
+        let report = up().allow_empty_up(true).apply().unwrap();
+        assert_eq!(report.tags(), ["b", "c"]);
+    }
+}
+
+// MIGRATOR-13
+#[test]
 fn a_down_run_stops_at_a_migration_with_nothing_to_run() {
     let config = || {
         let settings = Settings::configure_sqlite().memory().build().unwrap();
