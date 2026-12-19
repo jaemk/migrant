@@ -3,6 +3,7 @@ Migration application
 */
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::panic::{self, AssertUnwindSafe};
 use std::time::{Duration, Instant};
 
 use log::{info, warn};
@@ -10,7 +11,7 @@ use log::{info, warn};
 use crate::config::Config;
 use crate::connection::ConnConfig;
 use crate::errors::*;
-use crate::macros::bail;
+use crate::macros::{bail, err};
 use crate::migratable::{validate_migrations, BoxError, Migratable};
 use crate::ops;
 use crate::util::print_flush;
@@ -1181,26 +1182,34 @@ impl Migrator {
         // Wrap the migration's SQL and its bookkeeping row in one transaction so
         // they commit or roll back together, per direction (see
         // `Migratable::use_transaction`).
-        let transactional = next.use_transaction(self.direction);
-        if transactional {
-            config.begin_transaction()?;
-        }
+        let transaction = if next.use_transaction(self.direction) {
+            Some(config.begin_transaction()?)
+        } else {
+            None
+        };
+        // A panic resumes once the transaction is rolled back, so it can't leave
+        // it open on the connection this `Config` shares with its clones.
+        let applied = panic::catch_unwind(AssertUnwindSafe(|| {
+            self.apply_and_record(config, next, &record, transaction)
+        }));
+        let applied = match applied {
+            Ok(applied) => applied,
+            Err(payload) => {
+                config.rollback_transaction();
+                panic::resume_unwind(payload)
+            }
+        };
 
-        match self.apply_and_record(config, next, &record) {
+        match applied {
             Ok(()) => {
-                if transactional {
-                    config.commit_transaction()?;
-                }
+                self.note_record(config, &record);
                 self.println("  ✓");
                 Ok(entry(tag, MigrationOutcome::Applied, None))
             }
             Err(source) => {
-                if transactional {
-                    // `with_conn` already rolled the connection back in place on
-                    // the error (preserving the session and its advisory lock);
-                    // this explicit rollback is a harmless best-effort backstop.
-                    config.rollback_transaction();
-                }
+                // Also ends a transaction a migration opened itself. This keeps
+                // the session, and the advisory lock it holds.
+                config.rollback_transaction();
                 self.println("");
                 let msg = source.to_string();
                 match self.force {
@@ -1239,34 +1248,56 @@ impl Migrator {
         }
     }
 
-    /// Apply the migration in the current direction and record its bookkeeping
-    /// row. Runs inside the caller's transaction (when one is active) so the two
-    /// are atomic.
+    /// Apply the migration in the current direction and write its bookkeeping
+    /// row, then commit the `transaction` the caller opened for both, if any (the
+    /// id from [`Config::begin_transaction`]). On an error the caller rolls back.
     fn apply_and_record(
         &self,
-        config: &mut Config,
+        config: &Config,
         next: &dyn Migratable,
         record: &Record<'_>,
+        transaction: Option<Option<i64>>,
     ) -> std::result::Result<(), BoxError> {
         let conn = ConnConfig::new(config);
         match self.direction {
             Direction::Up => next.apply_up(conn),
             Direction::Down => next.apply_down(conn),
         }?;
-        self.record_tag(config, record)?;
+        if let Some(id) = transaction {
+            if config.transaction_id()? != id {
+                return Err(err!(
+                    Migration,
+                    "the migration ended the transaction it runs in, so its changes may \
+                     already be committed. Remove its `commit` or `rollback`, or run it \
+                     outside a transaction with a `-- migrant:no-transaction` comment line"
+                )
+                .into());
+            }
+        }
+        self.write_record(config, record)?;
+        if transaction.is_some() {
+            config.commit_transaction()?;
+        }
+        Ok(())
+    }
+
+    /// Record the migration outside a transaction, in the table and in
+    /// `config`'s applied state
+    fn record_tag(&self, config: &mut Config, record: &Record<'_>) -> Result<()> {
+        self.write_record(config, record)?;
+        self.note_record(config, record);
         Ok(())
     }
 
     /// Record the migration as applied (`Up`) or un-applied (`Down`) in the
-    /// `__migrant_migrations` table, and in `config`'s applied state so later
-    /// steps of the run see it without re-reading the table. An `Up` record
-    /// carries the migration's checksum (`None` for programmatic migrations,
-    /// stored as NULL) and whether it is repeatable.
+    /// `__migrant_migrations` table. An `Up` record carries the migration's
+    /// checksum (`None` for programmatic migrations, stored as NULL) and whether
+    /// it is repeatable.
     ///
     /// A repeatable migration that already has a row is updated in place rather
     /// than inserted again, so it keeps one row (and its recorded application
     /// order) across re-runs.
-    fn record_tag(&self, config: &mut Config, record: &Record<'_>) -> Result<()> {
+    fn write_record(&self, config: &Config, record: &Record<'_>) -> Result<()> {
         let Record {
             tag,
             checksum,
@@ -1274,19 +1305,20 @@ impl Migrator {
         } = *record;
         match self.direction {
             Direction::Up if repeatable && config.recorded_checksums.contains_key(tag) => {
-                config.update_migration_tag(tag, checksum)?;
-                config.note_applied(tag, checksum, repeatable);
+                config.update_migration_tag(tag, checksum)
             }
-            Direction::Up => {
-                config.insert_migration_tag(tag, checksum, repeatable)?;
-                config.note_applied(tag, checksum, repeatable);
-            }
-            Direction::Down => {
-                config.delete_migration_tag(tag)?;
-                config.note_reverted(tag);
-            }
+            Direction::Up => config.insert_migration_tag(tag, checksum, repeatable),
+            Direction::Down => config.delete_migration_tag(tag),
         }
-        Ok(())
+    }
+
+    /// Reflect a written (and committed) record in `config`'s applied state, so
+    /// later steps of the run see it without re-reading the table
+    fn note_record(&self, config: &mut Config, record: &Record<'_>) {
+        match self.direction {
+            Direction::Up => config.note_applied(record.tag, record.checksum, record.repeatable),
+            Direction::Down => config.note_reverted(record.tag),
+        }
     }
 
     fn emit(&self, progress: &Progress<'_>) {

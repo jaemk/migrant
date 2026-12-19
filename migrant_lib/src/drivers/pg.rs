@@ -165,6 +165,16 @@ impl PgConn {
         self.client.batch_execute("begin").driver()
     }
 
+    /// The current transaction's id. Outside a transaction block each statement
+    /// is its own transaction, so it never matches an earlier one's.
+    pub(crate) fn transaction_id(&mut self) -> Result<Option<i64>> {
+        self.client
+            .query_one("select txid_current()", &[])
+            .driver()?
+            .try_get(0)
+            .driver()
+    }
+
     pub(crate) fn commit(&mut self) -> Result<()> {
         self.client.batch_execute("commit").driver()
     }

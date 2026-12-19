@@ -9,8 +9,18 @@
   server, or a postgres database with different `migrations_table`s, don't wait for each other.
   A run on mysql, or on postgres with a custom `migrations_table`, does not wait for one from
   an earlier release candidate
+- On sqlite and postgres, a migration that ends the migrator's transaction with its own `commit`
+  or `rollback` fails and is not recorded. Run it with `no_transaction()` or the
+  `-- migrant:no-transaction` directive
+- A transaction that fails to commit (e.g. a deferred constraint) is reported as
+  `Error::MigrationFailed`, and `force` modes apply to it. It was returned as `Error::Driver`
 
 ### Fixed
+- Calling a `ConnConfig` method inside `with_sqlite_connection`, `with_postgres_client`, or
+  `with_mysql_conn` returns `Error::Config` instead of hanging
+- A panic in a migration rolls its transaction back. It stayed open, and the next `apply` failed
+- An `in_transaction()` function migration that handles a failed `execute` keeps its transaction.
+  It was rolled back, losing the function's earlier work, and the migration was still recorded
 - Runs work on MariaDB, which failed with `could not acquire mysql advisory lock`
 - A leading byte-order mark is dropped before SQL runs, and no longer hides a
   `-- migrant:no-transaction` or `-- migrant:repeatable` directive on the first line

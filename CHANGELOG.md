@@ -8,6 +8,10 @@
 - Projects sharing a mysql server, or a postgres database with different `migrations_table`s,
   don't wait for each other's runs. A run on mysql, or on postgres with a custom
   `migrations_table`, does not wait for one from an earlier release candidate
+- On sqlite and postgres, a migration with its own `commit` or `rollback` fails and is not
+  recorded. Remove it, or add a `-- migrant:no-transaction` comment line
+- A migration that fails at commit (e.g. a deferred constraint) is reported with its tag, and
+  `--force` applies to it
 
 ### Fixed
 - `apply` and `redo` work on MariaDB, where they failed with `could not acquire mysql advisory

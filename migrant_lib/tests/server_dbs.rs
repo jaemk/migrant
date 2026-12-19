@@ -320,6 +320,11 @@ fn postgres_end_to_end() {
     // driver-handle phase, also against the same database
     assert_pg_client_runs_in_the_migrators_transaction(&conn_str, &settings);
     drop_pg_migration_table(&conn_str);
+    // transaction-safety phases, also against the same database
+    assert_pg_ended_transaction_fails(&conn_str, &settings);
+    drop_pg_migration_table(&conn_str);
+    assert_nested_use_and_handled_errors(&settings);
+    drop_pg_migration_table(&conn_str);
     // the same database through `Settings::from_url`
     apply_and_unapply(&Settings::from_url(&conn_str).unwrap());
     drop_pg_migration_table(&conn_str);
@@ -416,6 +421,109 @@ fn assert_pg_client_runs_in_the_migrators_transaction(conn_str: &str, settings: 
     assert!(table_exists(&mut client));
 
     client.batch_execute("drop table pg_handle;").unwrap();
+}
+
+/// TXN-6, TXN-9: a migration that ends the migrator's transaction fails and
+/// isn't recorded, even if it opens another, and one that fails at commit is a
+/// failed migration. `reset all` doesn't disturb the check.
+#[cfg(feature = "postgres")]
+fn assert_pg_ended_transaction_fails(conn_str: &str, settings: &Settings) {
+    let mut client = postgres::Client::connect(conn_str, postgres::NoTls).unwrap();
+    let drop_tables = "drop table if exists txn_child; drop table if exists txn_parent;";
+    client.batch_execute(drop_tables).unwrap();
+    let config = |sql: &'static str| {
+        Config::with_settings(settings.clone())
+            .use_migrations(&[EmbeddedMigration::with_tag("txn").up(sql).boxed()])
+            .unwrap()
+    };
+    for sql in ["select 1; commit;", "select 1; commit; begin; select 2;"] {
+        let config = config(sql);
+        let err = Migrator::with_config(&config).apply().unwrap_err();
+        assert_eq!(err.tag(), Some("txn"), "{err:?}");
+        assert!(err.to_string().contains("migrant:no-transaction"), "{err}");
+        assert!(!config.migration_statuses().unwrap()[0].applied());
+    }
+
+    let orphan = config(
+        "create table txn_parent (id integer primary key);
+         create table txn_child (id integer references txn_parent (id)
+             deferrable initially deferred);
+         insert into txn_child values (1);",
+    );
+    let err = Migrator::with_config(&orphan).apply().unwrap_err();
+    assert!(err.is_migration_failed(), "{err:?}");
+    assert!(err.driver_error().is_some());
+    assert!(!orphan.migration_statuses().unwrap()[0].applied());
+
+    let report = Migrator::with_config(&config("reset all; select 1;"))
+        .apply()
+        .unwrap();
+    assert_eq!(report.tags(), ["txn"]);
+    client.batch_execute(drop_tables).unwrap();
+}
+
+/// MIGTYPE-11, TXN-8: inside a driver closure another `ConnConfig` call is an
+/// error instead of a deadlock, and a statement error the function handles
+/// leaves its transaction open. Postgres refuses further statements in that
+/// transaction, so only mysql continues.
+fn assert_nested_use_and_handled_errors(settings: &Settings) {
+    use migrant_lib::{BoxError, ConnConfig, FnMigration};
+
+    fn nested(conn: ConnConfig) -> Result<(), BoxError> {
+        let nested = || Ok(conn.execute("select 1;")?);
+        match conn.database_type() {
+            #[cfg(feature = "postgres")]
+            migrant_lib::DbKind::Postgres => conn.with_postgres_client(|_| nested()),
+            #[cfg(feature = "mysql")]
+            migrant_lib::DbKind::MySql => conn.with_mysql_conn(|_| nested()),
+            other => panic!("unexpected database: {other}"),
+        }
+    }
+    fn handled(conn: ConnConfig) -> Result<(), BoxError> {
+        conn.execute("insert into handled_errors values (1);")?;
+        conn.execute("insert into does_not_exist values (1);")
+            .unwrap_err();
+        conn.execute("insert into handled_errors values (2);")?;
+        Err("boom".into())
+    }
+    fn count_rows(conn: ConnConfig) -> Result<(), BoxError> {
+        // Fails on a duplicate key if `handled` left its first row behind.
+        conn.execute("insert into handled_errors values (1);")?;
+        conn.execute("drop table handled_errors;")?;
+        Ok(())
+    }
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let nested_settings = settings.clone();
+    std::thread::spawn(move || {
+        let config = Config::with_settings(nested_settings)
+            .use_migrations(&[FnMigration::with_tag("nested").up(nested).boxed()])
+            .unwrap();
+        tx.send(Migrator::with_config(&config).apply()).unwrap();
+    });
+    let err = rx
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("a nested use must not hang")
+        .unwrap_err();
+    assert!(err.to_string().contains("already in use"), "{err}");
+
+    let create = EmbeddedMigration::with_tag("create-handled")
+        .up("create table handled_errors (x integer primary key);")
+        .boxed();
+    let config = |up: fn(ConnConfig) -> Result<(), BoxError>| {
+        Config::with_settings(settings.clone())
+            .use_migrations(&[
+                create.clone(),
+                FnMigration::with_tag("handled")
+                    .up(up)
+                    .in_transaction()
+                    .boxed(),
+            ])
+            .unwrap()
+    };
+    Migrator::with_config(&config(handled)).apply().unwrap_err();
+    let report = Migrator::with_config(&config(count_rows)).apply().unwrap();
+    assert_eq!(report.tags(), ["handled"]);
 }
 
 /// A `__migrant_migrations` table in another schema (one not on the session's
@@ -811,6 +919,9 @@ fn mysql_end_to_end() {
     drop_mysql_migration_table(&conn_str);
     // driver-handle phase, also against the same database
     assert_mysql_conn_is_the_migrators_connection(&conn_str, &settings);
+    drop_mysql_migration_table(&conn_str);
+    // transaction-safety phase, also against the same database
+    assert_nested_use_and_handled_errors(&settings);
     drop_mysql_migration_table(&conn_str);
     // the same database through `Settings::from_url`
     apply_and_unapply(&Settings::from_url(&conn_str).unwrap());

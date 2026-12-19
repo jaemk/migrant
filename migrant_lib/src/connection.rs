@@ -26,8 +26,8 @@ use crate::{Config, DbKind};
 /// separate connection, which runs outside the migrator's transaction.
 ///
 /// *Note:* the `with_*` methods hold the connection for the duration of the
-/// closure, so don't call other `ConnConfig` methods from inside it: use the
-/// connection the closure is given.
+/// closure. Use the connection the closure is given: calling `execute` or another
+/// `with_*` method from inside it returns [`Error::Config`].
 #[derive(Debug, Clone, Copy)]
 pub struct ConnConfig<'a> {
     config: &'a Config,
@@ -77,6 +77,10 @@ impl<'a> ConnConfig<'a> {
     ///
     /// This is the same connection used to apply migrations, so it works for
     /// in-memory (`:memory:`) databases as well as file-backed ones.
+    ///
+    /// Unlock it before calling another `ConnConfig` method, which waits for it.
+    /// [`with_sqlite_connection`](ConnConfig::with_sqlite_connection) returns an
+    /// error there instead.
     #[cfg(feature = "sqlite")]
     pub fn sqlite_connection(
         &self,
@@ -99,11 +103,17 @@ impl<'a> ConnConfig<'a> {
         &self,
         f: impl FnOnce(&rusqlite::Connection) -> std::result::Result<T, BoxError>,
     ) -> std::result::Result<T, BoxError> {
-        let handle = self.config.sqlite_connection()?;
-        let conn = handle
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        f(&conn)
+        self.config.with_raw_conn(|conn| match conn {
+            crate::drivers::DbConnection::Sqlite(sqlite) => {
+                let handle = sqlite.handle();
+                let conn = handle
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                f(&conn)
+            }
+            #[allow(unreachable_patterns)]
+            _ => Err(self.wrong_backend("sqlite").into()),
+        })
     }
 
     /// Run `f` with the migrator's postgres client.
@@ -154,7 +164,7 @@ impl<'a> ConnConfig<'a> {
         })
     }
 
-    #[cfg(any(feature = "postgres", feature = "mysql"))]
+    #[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
     fn wrong_backend(&self, wanted: &str) -> Error {
         Error::Config(format!(
             "Cannot get a {} connection for database-type: {}",

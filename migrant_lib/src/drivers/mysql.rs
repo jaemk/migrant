@@ -171,6 +171,11 @@ impl MySqlConn {
         self.conn.query_drop("begin").driver()
     }
 
+    /// MySQL DDL ends the transaction by design, so this never reports a change
+    pub(crate) fn transaction_id(&mut self) -> Result<Option<i64>> {
+        Ok(None)
+    }
+
     pub(crate) fn commit(&mut self) -> Result<()> {
         self.conn.query_drop("commit").driver()
     }
