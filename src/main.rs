@@ -1,6 +1,6 @@
 use std::env;
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use migrant_lib::{Config, DbKind, Direction, ForceMode, Migrator};
@@ -55,10 +55,12 @@ fn main() {
     }
 }
 
-/// The CLI flag that opts out of a failed strict check.
-fn hint(err: &migrant_lib::Error) -> Option<&'static str> {
+/// What to do about an error: for a failed strict check, the CLI flag that opts
+/// out of it.
+fn hint(err: &migrant_lib::Error) -> Option<String> {
     use migrant_lib::Error;
-    match err {
+    let hint = match err {
+        Error::FeatureRequired(feature) => return Some(feature_hint(feature)),
         Error::MigrationNotFound {
             direction: Direction::Up,
             ..
@@ -75,7 +77,35 @@ fn hint(err: &migrant_lib::Error) -> Option<&'static str> {
              `--allow-empty-down` to only remove its record",
         ),
         _ => None,
-    }
+    };
+    hint.map(str::to_owned)
+}
+
+/// How to get a binary with `feature`, keeping the features this one has.
+fn feature_hint(feature: &str) -> String {
+    let mut features: Vec<&str> = [
+        ("sqlite", cfg!(feature = "sqlite")),
+        ("postgres", cfg!(feature = "postgres")),
+        ("postgres-rustls", cfg!(feature = "postgres-rustls")),
+        ("mysql", cfg!(feature = "mysql")),
+        ("mysql-rustls", cfg!(feature = "mysql-rustls")),
+        ("update", cfg!(feature = "update")),
+        ("vendored-openssl", cfg!(feature = "vendored-openssl")),
+    ]
+    .into_iter()
+    .filter_map(|(name, enabled)| enabled.then_some(name))
+    .collect();
+    let built_with = match features.as_slice() {
+        [] => "no features".to_string(),
+        features => format!("only: {}", features.join(", ")),
+    };
+    features.push(feature);
+    format!(
+        "this `migrant` was built with {}. Use a release binary, which supports every database, \
+         or run `cargo install migrant --features '{}'`",
+        built_with,
+        features.join(" ")
+    )
 }
 
 fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
@@ -94,6 +124,7 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
         return commands::init(
             &dir,
             init_matches.get_one::<String>("type").map(String::as_str),
+            init_matches.get_one::<String>("url").map(String::as_str),
             init_matches.get_flag("default-from-env"),
             !init_matches.get_flag("no-confirm"),
         );
@@ -320,9 +351,7 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
         Some(("tui", _)) => {
             tui::run(&config)?;
         }
-        _ => {
-            println!("migrant: see `--help`");
-        }
+        _ => unreachable!("clap requires a subcommand"),
     };
     Ok(())
 }
@@ -399,34 +428,7 @@ fn run_self(self_matches: &clap::ArgMatches) -> Result<()> {
         return Ok(());
     }
 
-    if let Some(compl_matches) = self_matches.subcommand_matches("bash-completions") {
-        let mut out: Box<dyn io::Write> = {
-            if let Some(install_matches) = compl_matches.subcommand_matches("install") {
-                let install_path = install_matches
-                    .get_one::<String>("path")
-                    .expect("arg has a default");
-                let prompt = format!(
-                    "** Completion file will be installed at: `{}`\n** Is this Ok? [Y/n] ",
-                    install_path
-                );
-                confirm(&prompt)?;
-                let file = fs::File::create(install_path)?;
-                Box::new(file)
-            } else {
-                Box::new(io::stdout())
-            }
-        };
-        clap_complete::generate(
-            clap_complete::Shell::Bash,
-            &mut cli::build_cli(),
-            "migrant",
-            &mut out,
-        );
-        eprintln!("** Success!");
-        return Ok(());
-    }
-    println!("migrant: see `--help`");
-    Ok(())
+    unreachable!("clap requires a subcommand")
 }
 
 /// Find the greatest `cli-v<version>` release among a set of release tags,
@@ -548,18 +550,4 @@ mod update_tests {
         let latest = latest_cli_release(versions, "cli-v").unwrap();
         assert_eq!(latest, Some("0.14.0"));
     }
-}
-
-/// Get confirmation on a prompt
-/// Returns `Ok` for 'yes' and `Err` for anything else
-fn confirm(s: &str) -> Result<()> {
-    print!("{}", s);
-    io::stdout().flush()?;
-    let mut s = String::new();
-    io::stdin().read_line(&mut s)?;
-    let s = s.trim().to_lowercase();
-    if !s.is_empty() && s != "y" {
-        return Err("Unable to confirm...".into());
-    }
-    Ok(())
 }
