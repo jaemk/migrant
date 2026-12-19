@@ -7,7 +7,21 @@ init, setup, which-config, and connect-string subcommands for bootstrapping a pr
 `migrant init` creates a `Migrant.toml` config file. Flags: `--type <sqlite|postgres|mysql>`
 selects the database type, `--location <dir>` initializes in a specific directory,
 `--default-from-env` seeds values as `env:VAR_NAME` references, `--no-confirm` disables
-interactive prompts.
+interactive prompts. When the directory already has a `Migrant.toml` it is left alone, and `init`
+is an error. A prompt with stdin closed is an error, here and in `edit`. Coverage:
+`init_does_not_overwrite_a_settings_file`.
+
+## CLIPRO-7
+
+`migrant init --url <URL>` writes a file with that `database_url` (LIBRAR-6). The database type
+comes from the URL, and a `--type` that disagrees is an error. `env:VAR` is written as it is and
+needs `--type` (or the prompt for it), whether or not VAR is set. Interactively the editor is
+skipped and `setup` runs. Coverage: `init_with_a_url`.
+
+## CLIPRO-8
+
+`migrant` and `migrant self` without a command print their help to stderr and exit with status 2.
+Coverage: `no_command_prints_the_help`.
 
 ## CLIPRO-2
 
@@ -37,7 +51,7 @@ Coverage: `tests/migrant.rs` `config_flag_and_env_select_the_settings_file`.
 
 `migrant self completions <shell>` prints a completion script for `bash`, `zsh`, `fish`,
 `elvish`, or `powershell` to stdout, or with `--path <path>` writes it to that file. Any other
-shell is a usage error. The hidden `self bash-completions [install [--path]]` keeps working.
+shell is a usage error. It replaces `self bash-completions` ([bash-completions.md](bash-completions.md)).
 Coverage: `tests/migrant.rs` `self_completions_cover_each_shell`.
 
 ## CLIPRO-4

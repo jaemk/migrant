@@ -18,6 +18,10 @@
   `mysql-rustls` build feature is an alternative to `mysql` that uses rustls
 - `shell` passes `ssl_cert_file` on to `psql` and the mysql clients, and `ssl-mode` to the latter
 - `status --format json` has a `schema_version`, now 1. Adding a field doesn't change it
+- `init --url <URL>` writes a `database_url` instead of a template. `--url env:VAR` needs `--type`
+- `edit` uses `$VISUAL` before `$EDITOR`, and either can have arguments, e.g. `code --wait`
+- The error for a database this binary was built without says which features it has and how to
+  install one with the missing feature
 
 ### Changed
 - Postgres and mysql connections use TLS when the server offers it, without verifying the
@@ -39,8 +43,14 @@
 - A failed postgres migration is reported with the server's message, detail, hint, context, and the
   line of the SQL it failed at. It was only `db error`. A failed connection is reported with its
   cause
-- An invalid tag is reported as ``TagError: `<tag>`: <reason>``, so that `apply --to` with an unknown
-  tag no longer calls it invalid
+- `init` is an error when the directory already has a `Migrant.toml`. It was overwritten
+- `migrant` and `migrant self` without a command print the help and exit with status 2. They printed
+  a line pointing at `--help` and exited with 0
+- Removed `self bash-completions`. Use `self completions bash`, with `--path` to write a file
+- `edit <tag>` opens the migration with exactly that tag or name, if there is one. It asked which to
+  open when other tags contain it
+- `apply --to` with an unknown tag lists the tags that contain it, instead of calling it invalid. An
+  invalid tag is reported as ``TagError: `<tag>`: <reason>``
 - `apply --down` and `redo` fail at a migration whose `down.sql` is missing or blank. They removed
   its record and left its changes in place, so the next `apply` failed. A `down.sql` holding a
   comment is enough to say there is nothing to undo
@@ -67,6 +77,10 @@
 ### Fixed
 - The error for an invalid `Migrant.toml` no longer quotes the line, which could hold the password
 - An empty `MIGRANT_CONFIG` is ignored. It was an error
+- `init` and `edit` fail when they prompt and stdin is closed. Choosing a migration to edit looped
+  forever, and the other prompts took it as a yes
+- `init --default-from-env` without `--type` writes `migration_location` in `env:VAR` form too
+- `shell` finds `mysqlsh.exe` on Windows
 - `new` run twice with one name in the same second no longer empties the first migration's files
 - A `.sql` file directly in the migrations directory is reported by its path, not as an invalid
   tag `migrations`

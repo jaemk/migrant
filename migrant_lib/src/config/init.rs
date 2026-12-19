@@ -3,6 +3,7 @@ Settings file initialization
 */
 use std::path::{Path, PathBuf};
 
+use crate::drivers::DEFAULT_TABLE;
 use crate::errors::*;
 use crate::macros::{bail, err};
 use crate::util::write_to_path;
@@ -99,8 +100,13 @@ fn render_common(
             "migrations"
         )
     );
-    if let Some(table) = migrations_table {
-        content.push_str(&format!("migrations_table = {}\n", quote(table)));
+    match migrations_table {
+        Some(table) => content.push_str(&format!("migrations_table = {}\n", quote(table))),
+        None => content.push_str(&format!(
+            "\n# Optional name of the table that records applied migrations\n\
+             # migrations_table = {}\n",
+            quote(DEFAULT_TABLE)
+        )),
     }
     Ok(content)
 }
@@ -461,6 +467,10 @@ mod tests {
         assert!(
             written.contains(r#"migration_location = "migrations""#),
             "omitted migration_location uses its default: {written}"
+        );
+        assert!(
+            written.contains(r#"# migrations_table = "__migrant_migrations""#),
+            "{written}"
         );
     }
 

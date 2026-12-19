@@ -65,7 +65,8 @@ cargo install migrant --features 'postgres sqlite mysql update'
 
 ### Simple Usage
 
-`migrant init [--type <database-type>, --location <project-dir>, --default-from-env, --no-confirm]` - Initialize project by creating a `Migrant.toml` file with db info/credentials.
+`migrant init [--type <database-type>, --url <database-url>, --location <project-dir>, --default-from-env, --no-confirm]` - Initialize project by creating a `Migrant.toml` file with db info/credentials.
+`--url` writes a `database_url` instead of a template to fill in; `env:VAR` reads it from an environment variable and needs `--type`.
 When run interactively (without `--no-confirm`), `setup` will be run automatically.
 `--default-from-env` seeds all settings values as `env:VAR` references instead of literal values.
 
@@ -73,7 +74,7 @@ When run interactively (without `--no-confirm`), `setup` will be run automatical
 
 `migrant new <tag> [--repeatable]` - Generate new up & down files with the given `<tag>` under the specified `migration_location`. `--repeatable` generates only an `up.sql`, carrying the `-- migrant:repeatable` directive, for a migration that re-runs whenever its SQL changes.
 
-`migrant edit <tag> [--down]` - Edit the `up` [or `down`] migration file with the given `<tag>`.
+`migrant edit <tag> [--down]` - Edit the `up` [or `down`] migration file with the given `<tag>` in `$VISUAL` or `$EDITOR`.
 
 `migrant list` - Display all available .sql files and mark those applied.
 

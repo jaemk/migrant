@@ -13,8 +13,14 @@ same name after their timestamp, it warns on stderr naming each, since `apply --
 
 ## CLIMIG-2
 
-`migrant edit <tag>` opens the migration's up file in `$EDITOR`; `--down` selects the down
-file instead.
+`migrant edit <tag>` opens the migration's up file in the editor; `--down` selects the down
+file instead. The argument is looked up as for `apply --to` (CLIMIG-9), and when that finds nothing,
+as a part of a tag. Several matches are a prompt to choose one, and none is an error.
+
+The editor is the first of `$VISUAL` and `$EDITOR` that is not blank, else `vim` (`notepad` on
+Windows). The value is split into a program and arguments at whitespace outside of quotes, with no
+other shell syntax, unless it is the path of an existing file. Coverage:
+`edit_opens_the_named_migration`, `editor_commands_split_into_arguments`.
 
 ## CLIMIG-3
 
@@ -41,7 +47,8 @@ default. `--all` conflicts with `--step` and has no short form.
 
 `migrant apply --to TAG` runs `Migrator::target` (MIGRATOR-11). TAG is a full tag, or the name
 after the timestamp when exactly one migration has it; a name shared by several migrations is
-an error listing them. `--to` conflicts with `--all` and combines with `--step` and `--down`.
+an error listing them, and one that no migration has is an error listing the tags that contain it.
+`--to` conflicts with `--all` and combines with `--step` and `--down`.
 Coverage: `tests/migrant.rs` `apply_to_stops_at_the_named_migration`.
 
 ## CLIMIG-10
