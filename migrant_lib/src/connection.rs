@@ -60,7 +60,8 @@ impl<'a> ConnConfig<'a> {
         self.config.database_path()
     }
 
-    /// Execute a batch of SQL statements on the migrator's connection.
+    /// Execute a batch of SQL statements on the migrator's connection. A leading
+    /// UTF-8 byte-order mark is dropped.
     ///
     /// ```rust,no_run
     /// fn add_index(conn: migrant_lib::ConnConfig) -> Result<(), migrant_lib::BoxError> {

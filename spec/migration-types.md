@@ -53,7 +53,9 @@ transaction only when built with `in_transaction()`. See
 `Migratable::checksum()` returns a sha256 checksum of a migration's up-SQL, recorded in the
 bookkeeping table when the migration is applied. `FileMigration` and `EmbeddedMigration`
 compute it from their up-SQL; `FnMigration` (a programmatic migration with no SQL) returns
-`None`, recorded as a null checksum.
+`None`, recorded as a null checksum. The hash covers the SQL with `\r\n` as `\n` and without a
+leading UTF-8 byte-order mark. The byte-order mark is also dropped before the SQL runs
+(`ConnConfig::execute`) and before directives are read.
 
 ## MIGTYPE-7
 

@@ -18,7 +18,7 @@ use crate::DbKind;
 pub(crate) mod sql {
     // The bookkeeping table carries, besides the migration `tag`: a surrogate
     // `id` whose ascending order is the authoritative recorded application
-    // order, an optional `checksum` (lowercase hex sha256 of the raw up-direction
+    // order, an optional `checksum` (lowercase hex sha256 of the up-direction
     // SQL, NULL for programmatic migrations that have no SQL to hash), an
     // `applied_at` timestamp populated by the column default, and `is_repeatable`
     // marking rows that record a repeatable migration (re-run on every checksum

@@ -1882,7 +1882,7 @@ mod tests {
             }) => {
                 assert_eq!(tag, "a");
                 assert_eq!(recorded, "stale-checksum");
-                assert_eq!(current, crate::migration::sha256_hex(b"select 1;"));
+                assert_eq!(current, crate::migration::sql_checksum(b"select 1;"));
             }
             other => panic!("expected ChecksumMismatch, got: {other:?}"),
         }
