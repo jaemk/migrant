@@ -70,6 +70,9 @@ Release binaries include it; `cargo install migrant --features postgres` (for
 example) does not. Reinstall from a [release](https://github.com/jaemk/migrant/releases)
 or add the `update` feature.
 
+Release candidates through 1.0.0-rc.7 fail with `Archive extension 'tar' not
+supported`. Replace such a binary by hand once.
+
 ## `migrant shell` cannot find the client
 
 `shell` runs the database's own client: `sqlite3`, `psql`, or for mysql
