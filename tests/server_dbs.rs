@@ -1,0 +1,165 @@
+//! CLI integration tests against server databases
+//!
+//! These run the compiled `migrant` binary, and are skipped unless the
+//! connection string is provided: `POSTGRES_TEST_CONN_STR` (e.g.
+//! `postgres://user:pass@localhost:5432/db`) and `MYSQL_TEST_CONN_STR` (e.g.
+//! `mysql://user:pass@localhost:3306/db`). `migrant_lib/test.sh` provides both:
+//!
+//! ```text
+//! cargo test --features postgres,mysql,integration_tests --test server_dbs
+//! ```
+#![cfg(all(
+    feature = "integration_tests",
+    any(
+        feature = "postgres",
+        feature = "postgres-rustls",
+        feature = "mysql",
+        feature = "mysql-rustls"
+    )
+))]
+
+use assert_cmd::assert::Assert;
+use assert_cmd::Command;
+use predicates::str::contains;
+
+struct Project {
+    dir: tempfile::TempDir,
+    url: String,
+}
+
+impl Project {
+    /// A project that connects to `url` and has two migrations. It shares the
+    /// database with the library's tests, so it has its own table names.
+    fn new(kind: &str, url: &str) -> Project {
+        let project = Project {
+            dir: tempfile::tempdir().expect("create tempdir"),
+            url: url.to_owned(),
+        };
+        project
+            .run(&[
+                "init",
+                "--type",
+                kind,
+                "--url",
+                "env:CLI_TEST_URL",
+                "--no-confirm",
+            ])
+            .success();
+        let path = project.dir.path().join("Migrant.toml");
+        let mut settings = std::fs::read_to_string(&path).expect("read Migrant.toml");
+        settings.push_str("migrations_table = \"cli_test_migrations\"\n");
+        std::fs::write(&path, settings).expect("write Migrant.toml");
+
+        project.migration(
+            "20260101000000_users",
+            "create table cli_test_users (name varchar(64));",
+            "drop table cli_test_users;",
+        );
+        project.migration(
+            "20260102000000_seed",
+            "insert into cli_test_users (name) values ('james');",
+            "delete from cli_test_users;",
+        );
+        project
+    }
+
+    fn migration(&self, tag: &str, up: &str, down: &str) {
+        let dir = self.dir.path().join("migrations").join(tag);
+        std::fs::create_dir_all(&dir).expect("create migration dir");
+        std::fs::write(dir.join("up.sql"), up).expect("write up.sql");
+        std::fs::write(dir.join("down.sql"), down).expect("write down.sql");
+    }
+
+    fn run(&self, args: &[&str]) -> Assert {
+        Command::cargo_bin("migrant")
+            .expect("binary built")
+            .env_remove("MIGRANT_CONFIG")
+            .env("CLI_TEST_URL", &self.url)
+            .current_dir(self.dir.path())
+            .args(args)
+            .assert()
+    }
+}
+
+/// `failure` is what the database says about inserting into a missing column.
+fn end_to_end(kind: &str, url: &str, failure: &[&str]) {
+    let project = Project::new(kind, url);
+
+    // Reset what a failed run left behind.
+    project.run(&["apply", "--down", "--all"]).success();
+
+    project
+        .run(&["setup"])
+        .success()
+        .stdout(contains("`cli_test_migrations`"));
+    project
+        .run(&["status", "--check"])
+        .code(3)
+        .stdout(contains("2 pending"));
+    project
+        .run(&["apply", "--lock-timeout", "30"])
+        .success()
+        .stdout(contains("Applying: 20260101000000_users  ✓"))
+        .stdout(contains("Applying: 20260102000000_seed  ✓"));
+    project.run(&["status", "--check"]).success();
+    project
+        .run(&["redo"])
+        .success()
+        .stdout(contains("Reverting: 20260102000000_seed  ✓"))
+        .stdout(contains("Applying: 20260102000000_seed  ✓"));
+
+    project.migration(
+        "20260103000000_broken",
+        "insert into cli_test_users\n    (nme) values ('james');",
+        "",
+    );
+    let mut failed = project
+        .run(&["apply"])
+        .code(1)
+        .stdout(contains("Applying: 20260103000000_broken  ✗"))
+        .stderr(contains("20260103000000_broken"));
+    for message in failure {
+        failed = failed.stderr(contains(*message));
+    }
+    project
+        .run(&["list"])
+        .success()
+        .stdout(contains("[✓] 20260102000000_seed"))
+        .stdout(contains("[ ] 20260103000000_broken"));
+
+    project
+        .run(&["apply", "--down", "--all"])
+        .success()
+        .stdout(contains("Reverting: 20260101000000_users  ✓"));
+    project
+        .run(&["status", "--check"])
+        .code(3)
+        .stdout(contains("3 pending"));
+}
+
+#[cfg(any(feature = "postgres", feature = "postgres-rustls"))]
+#[test]
+fn postgres_end_to_end() {
+    let Ok(url) = std::env::var("POSTGRES_TEST_CONN_STR") else {
+        eprintln!("skipping: POSTGRES_TEST_CONN_STR is not set");
+        return;
+    };
+    end_to_end(
+        "postgres",
+        &url,
+        &[
+            "column \"nme\" of relation \"cli_test_users\" does not exist",
+            "line 2",
+        ],
+    );
+}
+
+#[cfg(any(feature = "mysql", feature = "mysql-rustls"))]
+#[test]
+fn mysql_end_to_end() {
+    let Ok(url) = std::env::var("MYSQL_TEST_CONN_STR") else {
+        eprintln!("skipping: MYSQL_TEST_CONN_STR is not set");
+        return;
+    };
+    end_to_end("mysql", &url, &["Unknown column 'nme'"]);
+}

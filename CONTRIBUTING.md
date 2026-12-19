@@ -33,6 +33,11 @@ gitignored. It is a scratch playground: delete it any time, and `migrant setup` 
 Nothing in the test suite reads it, so a stale one cannot break a run.
 
 Library tests live in `migrant_lib/` (see its CONTRIBUTING for postgres/mysql setup).
+`make test` runs them, and the CLI tests in `tests/server_dbs.rs`, against throwaway docker
+databases.
+
+The minimum supported Rust version is `rust-version` in the manifests, which CI builds with.
+Changing it also means changing the `msrv` job in `.github/workflows/ci.yml`.
 
 
 ## Submitting Changes
