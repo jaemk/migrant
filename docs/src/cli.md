@@ -19,7 +19,7 @@ command.
 `migrant init [--type <sqlite|postgres|mysql>] [--url <URL>] [--location <dir>] [--default-from-env] [--no-confirm]`
 : Create a `Migrant.toml`, unless there is one already. Run interactively
   (without `--no-confirm`) it opens the file in your editor and then runs
-  `setup`. `--url` writes a `database_url` instead of a template to fill in, so
+  `setup`. For SQLite the file works as written, with the database in `app.db`. `--url` writes a `database_url` instead of a template to fill in, so
   there is nothing to edit. Keep a password out of the file and your shell
   history with `--type postgres --url env:DATABASE_URL`, which reads the variable
   whenever the file is used. `--default-from-env` seeds every value as an
@@ -35,7 +35,7 @@ command.
   to the full tag. An ambiguous truncated tag is left as is.
 
 `migrant which-config`
-: Print the path of the active `Migrant.toml`.
+: Print the path of the active `Migrant.toml`, without reading it.
 
 `migrant connect-string`
 : Print the connection string (server databases) or the database file path
@@ -43,13 +43,14 @@ command.
 
 ## Migrations
 
-`migrant new <tag> [--repeatable]`
+`migrant new <tag> [--repeatable] [--edit]`
 : Generate a timestamped `<stamp>_<tag>/` directory with empty `up.sql` and
   `down.sql`. Tags may contain `[a-z0-9-]`. `--repeatable` instead writes only an
   `up.sql`, seeded with the `-- migrant:repeatable` directive, for a migration
   that re-runs whenever its SQL changes (see
   [Writing migrations](migrations.md)). Warns when another migration has the
-  same name, since `apply --to` then needs the full tag.
+  same name, since `apply --to` then needs the full tag. `--edit` (`-e`) opens
+  the `up.sql` in your editor.
 
 `migrant edit <tag> [--down]`
 : Open the `up.sql` (or `down.sql` with `--down`) of a migration in `$VISUAL`,

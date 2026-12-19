@@ -11,6 +11,9 @@
 ### Changed
 - An `Up` run fails with `Error::EmptyUp` at a migration with no up SQL or function, or blank SQL,
   instead of recording it. `allow_empty_up(true)` restores that. `fake` runs are unaffected
+- `connect_string()` doesn't percent-encode `.`, `-`, `_`, and `~`
+- `Config::init_in` writes `database_path = "app.db"` for sqlite when no path is set, instead of an
+  empty one
 
 ## [1.0.0-rc.7]
 ### Added

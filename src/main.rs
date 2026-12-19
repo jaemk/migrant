@@ -3,7 +3,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use migrant_lib::{Config, DbKind, Direction, ForceMode, Migrator};
+use migrant_lib::{DbKind, Direction, ForceMode, Migrator};
 
 mod cli;
 mod commands;
@@ -87,9 +87,29 @@ fn hint(err: &migrant_lib::Error) -> Option<String> {
             "write its up.sql (a comment is enough if there is nothing to run), or pass \
              `--allow-empty-up` to only record it",
         ),
+        err if err.driver_error().is_some() => database_hint(&err.to_string()),
         _ => None,
     };
     hint.map(str::to_owned)
+}
+
+/// What to do about an error from the database, by its message
+fn database_hint(message: &str) -> Option<&'static str> {
+    if message.contains("inside a transaction") || message.contains("within a transaction") {
+        Some(
+            "each migration runs in a transaction. Put the comment line \
+             `-- migrant:no-transaction` in the file to run it without one",
+        )
+    } else if message.contains("Unknown database")
+        || (message.contains("FATAL: database ") && message.contains("does not exist"))
+    {
+        Some(
+            "create the database, e.g. with `createdb <name>` or `mysql -e 'create database \
+             <name>'`. migrant only creates its migrations table",
+        )
+    } else {
+        None
+    }
 }
 
 /// How to get a binary with `feature`, keeping the features this one has.
@@ -180,7 +200,15 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             }
         },
     };
-    let config = Config::from_settings_file(&config_path)?.use_cli_compatible_tags(true);
+    // Useful for finding out why the file can't be used, so it isn't read.
+    if matches.subcommand_matches("which-config").is_some() {
+        let path = config_path
+            .to_str()
+            .ok_or_else(|| format!("PathError: Invalid utf8: {:?}", config_path))?;
+        println!("{}", path);
+        return Ok(());
+    }
+    let config = commands::load_config(&config_path)?.use_cli_compatible_tags(true);
 
     if let Some("list" | "status" | "apply" | "redo" | "repair") = matches.subcommand_name() {
         commands::warn_missing_migrations_dir(&config)?;
@@ -224,9 +252,6 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             }
         }
         Some(("new", matches)) => {
-            // load applied migrations from the database
-            let config = config.reload()?;
-
             let tag = matches.get_one::<String>("tag").expect("required arg");
             for existing in commands::tags_named(&config, tag)? {
                 log::warn!(
@@ -243,8 +268,8 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             if let Some(down) = new_migration.down_path() {
                 println!("Created: {}", down.display());
             }
-            if !quiet {
-                commands::list(&config)?;
+            if matches.get_flag("edit") {
+                commands::open_in_editor(new_migration.up_path())?;
             }
         }
         Some(("check", _)) => {
@@ -412,12 +437,6 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             };
             commands::edit(&config, tag, up_down)?;
         }
-        Some(("which-config", _)) => {
-            let path = config_path
-                .to_str()
-                .ok_or_else(|| format!("PathError: Invalid utf8: {:?}", config_path))?;
-            println!("{}", path);
-        }
         Some(("tui", _)) => {
             tui::run(&config)?;
         }
@@ -516,4 +535,33 @@ fn update(matches: &clap::ArgMatches) -> Result<()> {
 #[cfg(not(feature = "update"))]
 fn update(_: &clap::ArgMatches) -> Result<()> {
     Err("This executable was not compiled with `self_update` features enabled via `--features update`".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::database_hint;
+
+    #[test]
+    fn database_errors_have_hints() {
+        let transaction = Some("no-transaction");
+        let create = Some("createdb");
+        for (message, hint) in [
+            (
+                "ERROR: VACUUM cannot run inside a transaction block",
+                transaction,
+            ),
+            ("cannot VACUUM from within a transaction", transaction),
+            ("FATAL: database \"app\" does not exist", create),
+            (
+                "MySqlError { ERROR 1049 (42000): Unknown database 'app' }",
+                create,
+            ),
+            ("ERROR: relation \"users\" does not exist", None),
+            ("ERROR: schema \"database \" does not exist", None),
+        ] {
+            let found = database_hint(message);
+            assert_eq!(found.is_some(), hint.is_some(), "{message}");
+            assert!(found.unwrap_or_default().contains(hint.unwrap_or_default()));
+        }
+    }
 }

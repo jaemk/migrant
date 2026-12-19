@@ -8,8 +8,13 @@ init, setup, which-config, and connect-string subcommands for bootstrapping a pr
 selects the database type, `--location <dir>` initializes in a specific directory,
 `--default-from-env` seeds values as `env:VAR_NAME` references, `--no-confirm` disables
 interactive prompts. When the directory already has a `Migrant.toml` it is left alone, and `init`
-is an error. A prompt with stdin closed is an error, here and in `edit`. Coverage:
-`init_does_not_overwrite_a_settings_file`.
+is an error. A prompt with stdin closed is an error, here and in `edit`.
+
+The sqlite template is ready to use as written, with `database_path = "app.db"`. Interactively the
+template opens in the editor (CLIMIG-2) and then `setup` runs. When that fails, `init` says that the
+file was written and to run `setup` after editing it. Coverage:
+`init_does_not_overwrite_a_settings_file`, `init_non_interactive_creates_config`,
+`init_opens_the_template_and_runs_setup`.
 
 ## CLIPRO-7
 
@@ -37,7 +42,9 @@ prints the name of the table, and logs whether it was created or upgraded (CLIMI
 `migrant which-config` prints the path of the active `Migrant.toml`. The active config is
 found by searching upward from the current directory. When no config is found, every
 subcommand except `init` (and `self`) errors with a pointer to `migrant init` rather than
-starting the interactive config-creation flow.
+starting the interactive config-creation flow. `which-config` doesn't read the file, so it works for
+one that is invalid or refers to an unset variable. An error about the file's contents names it.
+Coverage: `which_config_does_not_read_the_file`.
 
 ## CLIPRO-5
 
@@ -57,7 +64,7 @@ Coverage: `tests/migrant.rs` `self_completions_cover_each_shell`.
 ## CLIPRO-4
 
 `migrant connect-string` prints the database connection string (postgres/mysql), or the
-database file path for SQLite.
+database file path for SQLite. Only characters that a URL reserves are percent-encoded.
 
 Coverage: `tests/migrant.rs` (kitchen_sink, no_config_errors_and_points_at_init,
 init_non_interactive_creates_config, init_rejects_invalid_database_type,

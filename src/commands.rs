@@ -69,12 +69,22 @@ fn split_command(command: &str) -> Vec<String> {
     words
 }
 
+/// Load the settings file at `path`, which an error about its contents names
+pub fn load_config(path: &Path) -> Result<Config> {
+    Config::from_settings_file(path).map_err(|e| {
+        if e.is_config() && !e.to_string().contains(&*path.to_string_lossy()) {
+            format!("{} (in {})", e, path.display()).into()
+        } else {
+            e.into()
+        }
+    })
+}
+
 /// Open `path` in the user's editor and wait for it to exit
-fn open_in_editor(path: &Path) -> Result<()> {
+pub fn open_in_editor(path: &Path) -> Result<()> {
     let command = editor_command();
     let editor = command.join(" ");
     println!("* Running: `{} {}`", editor, path.display());
-    prompt(" -- Press [ENTER] to open now or [CTRL+C] to exit and edit manually")?;
     let status = Command::new(&command[0])
         .args(&command[1..])
         .arg(path)
@@ -424,18 +434,31 @@ pub fn init(
     initializer.initialize()?;
     if url.is_none() {
         println!(
-            "\n ** Please update `{}` with your database credentials and run `setup`\n",
-            CONFIG_FILE
+            "\n ** Please update `{}` with your database {} and run `setup`\n",
+            CONFIG_FILE,
+            if db_kind == DbKind::Sqlite {
+                "path"
+            } else {
+                "credentials"
+            }
         );
     }
 
     if interactive {
         if url.is_none() {
             println!(" -- After editing, the `setup` command will be run for you");
+            prompt(" -- Press [ENTER] to open now or [CTRL+C] to exit and edit manually")?;
             open_in_editor(&path)?;
             println!();
         }
-        setup(&Config::from_settings_file(&path)?, false)?;
+        load_config(&path)
+            .and_then(|config| setup(&config, false))
+            .inspect_err(|_| {
+                eprintln!(
+                    "`{}` was written. Edit it, then run `migrant setup`",
+                    path.display()
+                );
+            })?;
     }
     Ok(())
 }

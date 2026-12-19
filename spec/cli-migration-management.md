@@ -9,7 +9,9 @@ migration location. `--repeatable` instead generates only an `up.sql`, seeded wi
 `-- migrant:repeatable` directive (see
 [repeatable-migrations.md](repeatable-migrations.md) REPEAT-10). When other migrations have the
 same name after their timestamp, it warns on stderr naming each, since `apply --to <name>`
-(CLIMIG-9) is then ambiguous.
+(CLIMIG-9) is then ambiguous. It doesn't connect to the database. `--edit` (`-e`) opens the new
+`up.sql` in the editor (CLIMIG-2). Coverage: `new_needs_no_database`,
+`edit_opens_the_named_migration`.
 
 ## CLIMIG-2
 
@@ -176,7 +178,10 @@ database has an applied tag not present in the defined migration set, instead of
 erroring. `--allow-checksum-mismatch` permits a run when an already-applied migration's SQL has
 changed since it was recorded (see [checksum-drift-detection.md](checksum-drift-detection.md)),
 instead of erroring. When a run fails one of these checks, the CLI prints a `hint:` line after the
-error saying how to resolve it, and naming the flag that opts out.
+error saying how to resolve it, and naming the flag that opts out. So do a database error for SQL
+that can't run in a transaction, naming the `-- migrant:no-transaction` directive, and one for a
+database that doesn't exist (`sql_that_needs_no_transaction_has_a_hint`,
+`database_errors_have_hints`).
 
 Coverage: `tests/migrant.rs` (kitchen_sink, new_rejects_invalid_tag,
 apply_fake_records_without_running, force_modes_through_the_cli, status_reports_text_and_json),
