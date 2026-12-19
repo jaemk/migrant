@@ -190,6 +190,8 @@ migration's transaction. `with_sqlite_connection`, `with_postgres_client`, and
   }
   ```
 
+- `Error::ShellCommand` and `Error::UrlParse` are removed. A bad connection
+  string is `Error::Config`.
 - `Error::TagError` is `Error::Tag` (`is_tag()`), and `Error::PathError` is
   `Error::Path`.
 - A bad settings file is `Error::Config` (was `Error::TomlDe`).

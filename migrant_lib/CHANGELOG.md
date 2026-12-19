@@ -10,6 +10,14 @@
 - `Migrator::allow_empty_down(bool)`, `Error::EmptyDown { tag }`, and `is_empty_down()`
 
 ### Changed
+- `Error::Driver` is a struct variant, `Driver { error, line }`. For a postgres error it displays the
+  server's message, detail, hint, and context, and the line of the SQL from `line`, where it was only
+  `db error`. `Error::MigrationFailed` and `ReportEntry::error()` do the same for a
+  `postgres::Error` that a function migration returns
+- `Error::Tag` displays as ``TagError: `<tag>`: <reason>``, without "invalid tag"
+- A connection string that can't be parsed is `Error::Config`
+- Removed `Error::UrlParse` and its `From<url::ParseError>` impl, and `Error::ShellCommand` and
+  `is_shell_command()`, which nothing returned
 - A `Down` run fails with `Error::EmptyDown` at a migration with nothing to run in the down
   direction, instead of only removing its record. `allow_empty_down(true)` restores that. `fake`
   runs are not affected

@@ -940,17 +940,14 @@ impl Migrator {
         target: &str,
     ) -> Result<()> {
         match available.position(target) {
-            None => Err(Error::tag_error(
-                target,
-                "the target is not an available migration",
-            )),
+            None => Err(Error::tag_error(target, "not an available migration")),
             Some(i) if available.repeatable[i] => Err(Error::tag_error(
                 target,
-                "the target is a repeatable migration",
+                "a run can't stop at a repeatable migration",
             )),
-            Some(_) if direction == Direction::Down && !applied.iter().any(|t| t == target) => {
-                Err(Error::tag_error(target, "the down target is not applied"))
-            }
+            Some(_) if direction == Direction::Down && !applied.iter().any(|t| t == target) => Err(
+                Error::tag_error(target, "not applied, so a down run can't stop at it"),
+            ),
             Some(_) => Ok(()),
         }
     }
@@ -1271,7 +1268,7 @@ impl Migrator {
                 // the session, and the advisory lock it holds.
                 config.rollback_transaction();
                 self.println("");
-                let msg = source.to_string();
+                let msg = message(source.as_ref());
                 match self.force {
                     ForceMode::Off => Err(Error::MigrationFailed {
                         tag,
