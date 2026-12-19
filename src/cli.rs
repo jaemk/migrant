@@ -212,8 +212,9 @@ pub fn build_cli() -> Command {
                         .long("check")
                         .action(ArgAction::SetTrue)
                         .help(
-                            "Exit with status 2 when a migration is pending or changed since \
-                             it was applied",
+                            "Exit with status 2 when a migration is pending, changed since it \
+                             was applied, applied out of order, or applied but not in the \
+                             migrations directory",
                         ),
                 ),
         )

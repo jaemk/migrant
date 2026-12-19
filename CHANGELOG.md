@@ -1,7 +1,14 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+- `status`, `list`, and `tui` show applied migrations that are not in the migrations directory,
+  marked `[!]`, and annotate ones applied out of order. `status --format json` has `missing` and
+  `out_of_order`, per row and as counts
+
 ### Changed
+- `status --check` exits with status 2 for an applied migration that is not in the migrations
+  directory, which makes `apply` fail. It reported such a database as up to date
 - A migration whose only change is its line endings (`\r\n` or `\n`) or a leading byte-order mark
   is no longer a checksum mismatch. See the upgrading guide for migrations an earlier release
   candidate applied from such files

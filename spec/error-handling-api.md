@@ -75,10 +75,13 @@ expressions on either enum must include a wildcard arm.
 
 `MigrationStatus`'s fields are private, accessed via `tag(&self) -> &str`,
 `applied(&self) -> bool`, `repeatable(&self) -> bool`, `pending(&self) -> bool`,
-`drifted(&self) -> bool`, `applied_at(&self) -> Option<SystemTime>`, `checksum(&self)` and
+`drifted(&self) -> bool`, `missing(&self) -> bool`, `out_of_order(&self) -> bool`,
+`applied_at(&self) -> Option<SystemTime>`, `checksum(&self)` and
 `recorded_checksum(&self)` (`Option<&str>`), so fields can be added without a breaking change
-(see [repeatable-migrations.md](repeatable-migrations.md) REPEAT-8 and
-[checksum-drift-detection.md](checksum-drift-detection.md) DRIFT-7).
+(see [repeatable-migrations.md](repeatable-migrations.md) REPEAT-8,
+[checksum-drift-detection.md](checksum-drift-detection.md) DRIFT-7, and
+[library-config-api.md](library-config-api.md) LIBRAR-15). `AppliedMigration`'s are private for
+the same reason.
 
 ## ERRORH-5
 

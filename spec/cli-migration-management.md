@@ -16,7 +16,8 @@ file instead.
 
 ## CLIMIG-3
 
-`migrant list` displays all managed migrations with their applied status.
+`migrant list` displays all managed migrations, and applied ones that are missing, with the
+marks and annotations of `status` (CLIMIG-6).
 
 ## CLIMIG-4
 
@@ -58,19 +59,25 @@ when it will not revert applied repeatable migrations (see
 ## CLIMIG-6
 
 `migrant status` reports every managed migration with its applied/pending state plus summary
-counts (total, applied, pending, drifted). `pending`, per row and in the summary, means the
+counts (total, applied, pending, drifted, missing, out_of_order). `pending`, per row and in the summary, means the
 next `apply` runs it: a migration with no row yet, or an applied repeatable migration whose
 SQL changed (counted in both `applied` and `pending`). `--format text` (the default) prints a
 summary line followed by a `[✓]`/`[ ]` row per migration; a repeatable migration is annotated
 `(repeatable)` and, when due to re-run, marked `[~]` with `(repeatable, will re-run)`. A
-drifted migration (DRIFT-7) is annotated `(changed since applied)`, and the summary line
-reports the drifted count only when it is non-zero. `--format json` prints the same data as
+drifted migration (DRIFT-7) is annotated `(changed since applied)`, and one applied while an
+earlier migration is not `(applied out of order)`. An applied migration that is not among the
+managed ones (LIBRAR-15) is listed after them, marked `[!]` with
+`(applied, not in migrations)`. The summary line reports the drifted, missing, and
+out-of-order counts only when they are non-zero. `--format json` prints the same data as
 pretty-printed JSON
-(`{ total, applied, pending, drifted, migrations: [{ tag, applied, repeatable, pending,
-drifted, applied_at, checksum, recorded_checksum }] }`, `applied_at` in unix seconds) for
-scripting. `--check` prints the report as usual, then exits with status 2 (and no error
-message) when `pending` or `drifted` is non-zero; other failures still exit 1. Coverage:
-`status_check_exits_2_when_out_of_date`.
+(`{ total, applied, pending, drifted, missing, out_of_order, migrations: [{ tag, applied,
+repeatable, pending, drifted, missing, out_of_order, applied_at, checksum,
+recorded_checksum }] }`, `applied_at` in unix seconds) for scripting. `--check` prints the
+report as usual, then exits with status 2 (and no error message) when a migration is pending,
+drifted, out of order, or missing, except a missing repeatable one, which runs ignore
+(REPEAT-5); other failures still exit 1. `status`, `list`, and `tui` render rows through
+`StatusRow`. Coverage: `status_check_exits_2_when_out_of_date`,
+`status_and_list_show_an_applied_migration_that_is_missing`.
 
 ## CLIMIG-7
 

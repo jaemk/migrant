@@ -83,9 +83,22 @@ directory with `Config::with_settings` (no file on disk).
 ## Inspecting status
 
 `config.migration_statuses()` returns every managed migration with an `applied`
-flag; `config.pending_migrations()` returns just the un-applied tags, in the
-order they would run. Both query the database on each call, so they reflect a
+flag, followed by any applied migration the config does not manage (`missing()`).
+`config.pending_migrations()` returns just the tags that would run, in order.
+`config.applied_migrations()` returns what the database records, in the order it
+was applied. `config.check()` fails with the error an `Up` run's consistency
+checks would return: an applied migration that is missing, out of order, or
+changed. All of them query the database on each call, so they reflect a
 `Migrator` run on the same config without a `reload()`.
+
+```rust
+// Refuse to start against a database this build doesn't match.
+config.check()?;
+let pending = config.pending_migrations()?;
+if !pending.is_empty() {
+    return Err(format!("pending migrations: {}", pending.join(", ")).into());
+}
+```
 
 ## The Migrator
 

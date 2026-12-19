@@ -1,7 +1,16 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+- `Config::applied_migrations()` returns the migrations the database records as applied, in the
+  order they were applied, as `AppliedMigration`s (`tag()`, `applied_at()`, `checksum()`,
+  `repeatable()`, and `known()`, whether the config manages it)
+- `Config::check()` runs an `Up` run's consistency checks without planning or applying
+- `MigrationStatus::missing()` and `out_of_order()`
+
 ### Changed
+- `Config::migration_statuses` also returns applied migrations the config does not manage, after
+  the managed ones, with `missing()` set
 - Migration checksums hash `\r\n` as `\n` and leave out a leading UTF-8 byte-order mark, so the
   same file checked out with other line endings is not a `ChecksumMismatch`. A checksum an
   earlier release candidate recorded from such a file no longer matches; see the upgrading guide

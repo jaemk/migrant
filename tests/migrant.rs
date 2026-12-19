@@ -1850,6 +1850,46 @@ fn status_check_exits_2_when_out_of_date() {
         .success();
 }
 
+// CLIMIG-3, CLIMIG-6: an applied migration whose files are gone fails
+// `status --check`, as it fails `apply`, and is shown by `status` and `list`.
+#[test]
+fn status_and_list_show_an_applied_migration_that_is_missing() {
+    let dir = sqlite_project();
+    new_migration(
+        dir.path(),
+        "gone",
+        "create table gone (x integer);",
+        "drop table gone;",
+    );
+    migrant()
+        .current_dir(dir.path())
+        .arg("apply")
+        .assert()
+        .success();
+    std::fs::remove_dir_all(dir.path().join("migrations")).expect("remove migrations");
+
+    migrant()
+        .current_dir(dir.path())
+        .arg("apply")
+        .assert()
+        .failure();
+    let row = predicates::str::is_match(r"\[!\] \d{14}_gone  \(applied, not in migrations\)")
+        .expect("valid regex");
+    migrant()
+        .current_dir(dir.path())
+        .args(["status", "--check"])
+        .assert()
+        .code(2)
+        .stdout(contains("1 not in migrations"))
+        .stdout(row.clone());
+    migrant()
+        .current_dir(dir.path())
+        .arg("list")
+        .assert()
+        .success()
+        .stdout(row);
+}
+
 // CLIMIG: `--config` and `MIGRANT_CONFIG` name the settings file instead of
 // searching from the working directory.
 #[test]
