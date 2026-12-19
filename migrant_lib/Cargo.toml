@@ -64,13 +64,19 @@ postgres-rustls = [
     "dep:rustls-native-certs",
     "dep:tokio-postgres-rustls",
 ]
+# mysql without TLS
 mysql = ["dep:mysql"]
+# mysql TLS through the platform library. The `mysql` crate builds with one TLS
+# backend at most, so this can't be combined with `mysql-rustls`
+mysql-native-tls = ["mysql", "mysql/native-tls", "dep:native-tls"]
+# mysql TLS through rustls
+mysql-rustls = ["mysql", "mysql/rustls-tls", "dep:rustls"]
 # `Migrator::apply_async` and `Config::setup_async`, which run on tokio's
 # blocking thread pool
 tokio = ["dep:tokio"]
 # `embed_migrations!`, which embeds a directory of CLI migrations at compile time
 embed = ["dep:migrant_macros"]
-all =["sqlite", "postgres-native-tls", "mysql"]
+all =["sqlite", "postgres-native-tls", "mysql-native-tls"]
 vendored-openssl = ["native-tls?/vendored"]
 
 [package.metadata.docs.rs]

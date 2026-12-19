@@ -14,13 +14,13 @@ invalid values (e.g. an empty path) surface as an error from `build()`, not from
 
 `Settings::configure_postgres()` returns a `PostgresSettingsBuilder` with
 `database_name`/`database_user`/`database_password`/`database_host`/`database_port`,
-`ssl_cert_file` for a custom SSL certificate, and `database_params` for extra connection
+`ssl_cert_file` for root certificates to verify the server with, and `database_params` for extra connection
 parameters.
 
 ## SETTIN-3
 
 `Settings::configure_mysql()` returns a `MySqlSettingsBuilder` with the same
-name/user/password/host/port and `database_params` options.
+name/user/password/host/port, `ssl_cert_file`, and `database_params` options.
 
 For both server databases only the name and user are required. Without a password the
 connection string has none. The builders come from the `Settings::configure_*` functions or
@@ -56,9 +56,11 @@ Validation of their values (e.g. an empty path) is deferred to `build()`, which 
 
 ## SETTIN-7
 
-A postgres `sslmode` in `database_params` follows libpq. Absent or `disable` connects without
-TLS, except that an absent `sslmode` with `ssl_cert_file` set acts as `verify-full`. `prefer`
-uses TLS when the server offers it and verifies nothing. `require` verifies nothing, or the
+A postgres `sslmode` in `database_params` follows libpq. `disable` connects without
+TLS. `prefer` uses TLS when the server offers it and verifies nothing; when the handshake fails,
+or the server rejects the user with SQLSTATE 28000 (a `pg_hba.conf` rule), it connects again
+without TLS. An absent `sslmode` acts as `verify-full` with `ssl_cert_file` set, otherwise as
+`prefer`, or as `disable` when no TLS backend is compiled in. `require` verifies nothing, or the
 chain when `ssl_cert_file` is set. `verify-ca` verifies the chain and `verify-full` the chain
 and the hostname. The chain is checked against `ssl_cert_file` when set (and only it), otherwise
 the system roots. Any other value is `Error::Config`. TLS comes from the `postgres-native-tls`
@@ -73,7 +75,7 @@ feature errors unchanged rather than as a connection failure.
 `sqlite:///abs/path` / `sqlite::memory:`. The user, password, database name, and host are
 percent-decoded; a server URL needs a user and a database name, and a missing password is an
 empty one. Query parameters become `database_params`, except postgres `sslrootcert`, which sets
-`ssl_cert_file`. A sqlite URL takes no parameters. Every failure is `Error::Config` and no error
+`ssl_cert_file`, and mysql `ssl-ca`, which does the same. A sqlite URL takes no parameters. Every failure is `Error::Config` and no error
 message includes the URL.
 
 `database_url` on each settings builder fills the
@@ -103,6 +105,24 @@ as set), `database_name()`, `database_user()`, `database_host()` and `database_p
 the default when unset), `migration_location()` (as set), and `migrations_table()`. One that
 does not apply to the database is `None`. `Config::settings()` returns the settings.
 
+## SETTIN-12
+
+A mysql `ssl-mode` in `database_params` (also spelled `sslmode`, `ssl_mode`, or `sslMode`; values in
+any case) is `DISABLED`, `PREFERRED`, `REQUIRED`, `VERIFY_CA`, or `VERIFY_IDENTITY`, which act as
+postgres `disable`, `prefer`, `require`, `verify-ca`, and `verify-full` do (SETTIN-7), with the same
+defaults. Any other value is `Error::Config`. `PREFERRED` connects without TLS when the server does
+not offer it or the handshake fails. The chain is checked against `ssl_cert_file` and the backend's
+own roots. TLS comes from the `mysql-native-tls` or `mysql-rustls` feature, which can't be combined;
+with neither, a mode that asks for TLS is `Error::FeatureRequired`. The driver's own TLS parameters
+are passed through, and used as they are when there is neither an `ssl-mode` nor an
+`ssl_cert_file`. An `ssl_cert_file` that can't be read or has no PEM certificate is
+`Error::Config`.
+
+## SETTIN-13
+
+A relative `ssl_cert_file` resolves as `migration_location` does (SETTIN-1), and
+`Config::ssl_cert_file()` returns the resolved path.
+
 Coverage: `migrant_lib/tests/server_dbs.rs`, `sqlite.rs`; unit tests in
 `migrant_lib/src/config/builders.rs`. SETTIN-8: unit tests in
 `migrant_lib/src/config/database_url.rs` and `builders.rs`; `server_dbs.rs` runs
@@ -111,4 +131,7 @@ Coverage: `migrant_lib/tests/server_dbs.rs`, `sqlite.rs`; unit tests in
 `server_dbs.rs`, and unit tests in `settings.rs` and `drivers/mod.rs`. SETTIN-7: `migrant_lib/tests/pg_tls.rs` against a TLS
 server from `migrant_lib/tls-postgres.sh` (both backends, and `postgres` without TLS), and unit
 tests in `migrant_lib/src/drivers/pg_tls.rs`. SETTIN-10 and SETTIN-11: unit tests in `settings.rs`
-and `builders.rs`, and `migrant_lib/tests/consumer_api.rs`.
+and `builders.rs`, and `migrant_lib/tests/consumer_api.rs`. SETTIN-12: `migrant_lib/tests/mysql_tls.rs`
+against a TLS server from `migrant_lib/tls-mysql.sh` (both backends, and `mysql` without TLS), and
+unit tests in `migrant_lib/src/drivers/mysql_tls.rs`. SETTIN-13: `consumer_api.rs`
+`a_relative_ssl_cert_file_resolves_against_the_settings_file`.

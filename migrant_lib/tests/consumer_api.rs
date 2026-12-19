@@ -61,6 +61,26 @@ fn a_config_exposes_its_settings() {
 }
 
 #[test]
+fn a_relative_ssl_cert_file_resolves_against_the_settings_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Migrant.toml");
+    let absolute = dir.path().join("abs.pem");
+    for (cert, expected) in [
+        ("certs/ca.pem", dir.path().join("certs/ca.pem")),
+        (absolute.to_str().unwrap(), absolute.clone()),
+    ] {
+        // a literal string, for the backslashes in a Windows path
+        std::fs::write(
+            &path,
+            format!("database_url = \"mysql://me@db/app\"\nssl_cert_file = '{cert}'\n"),
+        )
+        .unwrap();
+        let config = Config::from_settings_file(&path).unwrap();
+        assert_eq!(config.ssl_cert_file(), Some(expected));
+    }
+}
+
+#[test]
 fn directions_parse_and_print() {
     for direction in [Direction::Up, Direction::Down] {
         assert_eq!(
