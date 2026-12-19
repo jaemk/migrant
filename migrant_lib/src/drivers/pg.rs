@@ -6,7 +6,7 @@ use std::path::Path;
 
 use postgres::Client;
 
-use super::{lock_digest, missing_columns, render, sql, AppliedRecord, TableSetup, DEFAULT_TABLE};
+use super::{lock_digest, render, sql, AppliedRecord, TableSetup, TableState, DEFAULT_TABLE};
 use crate::errors::*;
 
 /// Session-level advisory lock key for the default migrations table.
@@ -24,6 +24,13 @@ fn lock_key(table: &str) -> i64 {
         return ADVISORY_LOCK_KEY;
     }
     let digest = lock_digest(&format!("migrant\0{}", table));
+    i64::from_be_bytes(digest[..8].try_into().expect("8 of 32 bytes"))
+}
+
+/// Key of the advisory lock that serializes creating or upgrading `table`. It
+/// is not [`lock_key`], so that `setup` doesn't wait for another process's run.
+fn setup_lock_key(table: &str) -> i64 {
+    let digest = lock_digest(&format!("migrant-setup\0{}", table));
     i64::from_be_bytes(digest[..8].try_into().expect("8 of 32 bytes"))
 }
 
@@ -54,23 +61,17 @@ impl PgConn {
         render(statement, &self.table)
     }
 
-    pub(crate) fn migration_table_exists(&mut self) -> Result<bool> {
-        let stmt = self.sql(sql::PG_MIGRATION_TABLE_EXISTS);
-        let row = self.client.query_one(&*stmt, &[]).driver()?;
-        Ok(row.get(0))
+    pub(crate) fn table_state(&mut self) -> Result<TableState> {
+        let columns = self.table_columns()?;
+        TableState::of(&self.table, &columns)
     }
 
     pub(crate) fn setup_migration_table(&mut self) -> Result<TableSetup> {
-        if !self.migration_table_exists()? {
-            let stmt = self.sql(sql::PG_CREATE_TABLE);
-            self.client.execute(&*stmt, &[]).driver()?;
-            return Ok(TableSetup::Created);
-        }
-        if missing_columns(&self.table_columns()?).is_empty() {
+        if self.table_state()? == TableState::Current {
             return Ok(TableSetup::Current);
         }
         self.begin()?;
-        match self.upgrade_table() {
+        match self.create_or_upgrade_table() {
             Ok(outcome) => {
                 self.commit()?;
                 Ok(outcome)
@@ -88,16 +89,26 @@ impl PgConn {
         Ok(rows.iter().map(|row| row.get(0)).collect())
     }
 
-    /// Add the columns missing from a table created by an older version, inside
-    /// the caller's transaction. The table lock makes a concurrent setup wait
-    /// and then find nothing left to do.
-    fn upgrade_table(&mut self) -> Result<TableSetup> {
+    /// Create a missing table, or add the columns missing from one created by an
+    /// older version, inside the caller's transaction. The setup lock makes a
+    /// concurrent setup wait and then find nothing left to do; `create table if
+    /// not exists` alone fails when two sessions create at the same time.
+    fn create_or_upgrade_table(&mut self) -> Result<TableSetup> {
+        let key = setup_lock_key(&self.table);
+        self.client
+            .execute("select pg_advisory_xact_lock($1)", &[&key])
+            .driver()?;
+        let missing = match self.table_state()? {
+            TableState::Missing => {
+                let stmt = self.sql(sql::PG_CREATE_TABLE);
+                self.client.batch_execute(&stmt).driver()?;
+                return Ok(TableSetup::Created);
+            }
+            TableState::Current => return Ok(TableSetup::Current),
+            TableState::Outdated(missing) => missing,
+        };
         let lock = self.sql("lock table __migrant_migrations in access exclusive mode");
         self.client.batch_execute(&lock).driver()?;
-        let missing = missing_columns(&self.table_columns()?);
-        if missing.is_empty() {
-            return Ok(TableSetup::Current);
-        }
         for (column, stmt) in sql::PG_ADD_COLUMNS {
             if missing.contains(&column) {
                 let stmt = self.sql(stmt);
@@ -243,17 +254,14 @@ mod tests {
         conn.execute_batch("drop table if exists __migrant_migrations;")
             .unwrap();
 
-        assert!(
-            !conn.migration_table_exists().unwrap(),
-            "no table before setup"
-        );
+        assert_eq!(TableState::Missing, conn.table_state().unwrap());
         assert_eq!(TableSetup::Created, conn.setup_migration_table().unwrap());
         assert_eq!(
             TableSetup::Current,
             conn.setup_migration_table().unwrap(),
             "setup idempotent"
         );
-        assert!(conn.migration_table_exists().unwrap(), "table exists");
+        assert_eq!(TableState::Current, conn.table_state().unwrap());
 
         conn.insert_tag("initial", Some("abc123"), false).unwrap();
         conn.insert_tag("alter1", None, false).unwrap();

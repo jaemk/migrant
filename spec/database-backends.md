@@ -51,7 +51,9 @@ databases).
 Setup upgrades an existing `__migrant_migrations` table that lacks any BACKEND-6 column
 (0.x through 1.0.0-rc.2 created a single nullable `tag` column):
 
-- postgres adds the missing columns in a transaction holding an exclusive table lock.
+- postgres adds the missing columns in a transaction holding a setup advisory lock (separate
+  from the run's lock, LOCK-9) and an exclusive table lock. A missing table is created under
+  the same setup lock, so concurrent setups don't fail.
 - mysql adds the missing columns while holding the migration advisory lock, since its DDL
   commits implicitly.
 - sqlite rebuilds the table in a `begin immediate` transaction (it cannot add a primary key
@@ -98,3 +100,26 @@ create it.
 Coverage: `migrant_lib/tests/sqlite.rs` reading_a_missing_database_file_does_not_create_it,
 setup_creates_a_missing_database_directory; `tests/migrant.rs`
 a_missing_database_directory_is_created_by_concurrent_applies.
+
+## BACKEND-10
+
+The migrations table stays usable across 1.x versions in both directions:
+
+- A later version only adds columns, each nullable or with a default. It doesn't remove,
+  rename, or change the type of a column.
+- Statements name their columns, so a version ignores the columns a later one added and its
+  inserts succeed.
+- A run in either direction upgrades an older table as setup does (BACKEND-7), under the
+  migration lock. A run creates a missing table only in the `Up` direction (MIGRATOR-10).
+- Reads (status queries, `Config::reload`, `Migrator::plan`) don't change the table. On one
+  that lacks a column they return `Error::Migration` naming the ways to upgrade it.
+
+A table with no `tag` column, or one lacking a current column while having an unknown one, was
+not created by migrant. Every operation on it is `Error::Config`, so a `migrations_table` that
+names an application's table doesn't change it.
+
+Coverage: `drivers::tests` table_state_tells_older_newer_and_unrelated_tables_apart;
+`migrant_lib/tests/sqlite.rs` a_run_upgrades_a_table_from_an_older_version,
+a_table_with_columns_from_a_newer_version_works,
+a_migrations_table_naming_another_table_is_an_error; `server_dbs.rs` `assert_table_versions`;
+`tests/migrant.rs` apply_upgrades_legacy_migrations_table.

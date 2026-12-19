@@ -14,6 +14,11 @@
   `-- migrant:no-transaction` directive
 - A transaction that fails to commit (e.g. a deferred constraint) is reported as
   `Error::MigrationFailed`, and `force` modes apply to it. It was returned as `Error::Driver`
+- A `Migrator` run upgrades a migrations table created by 0.x through 1.0.0-rc.2, as
+  `Config::setup` does. `migration_statuses`, `reload`, and `plan` return an `Error::Migration`
+  naming the fix on such a table instead of a driver error
+- A `migrations_table` naming a table migrant didn't create is `Error::Config`. `setup` added its
+  columns to it, and on sqlite dropped the table's other columns
 - On sqlite, a migration's transaction holds the database's write lock from its start
   (`begin immediate`), so a second connection can't write to the database until it ends
 - `Migrator::lock_timeout` applies to sqlite, where it bounds each wait for another connection's
@@ -23,7 +28,7 @@
 - Concurrent runs on one sqlite file apply each migration once. Each checks the migrations table
   again under the write lock; before, all but one could fail with `table ... already exists`. A
   migration without a transaction is not covered
-- Concurrent `Config::setup` calls on a new sqlite file no longer fail, or truncate a database
+- Concurrent `Config::setup` calls on a new database no longer fail, or on sqlite truncate a file
   another process just created
 - A sqlite database in a missing directory works with an `Up` run and `Config::sqlite_connection`,
   which create the directory. `reload`, `migration_statuses`, `pending_migrations`, `plan`, and a

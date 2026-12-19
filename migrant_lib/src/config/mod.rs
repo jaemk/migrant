@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use log::{debug, error, info, warn};
 
-use crate::drivers::{self, AppliedRecord, DbConnection, TableSetup};
+use crate::drivers::{self, AppliedRecord, DbConnection, TableSetup, TableState};
 use crate::errors::*;
 use crate::macros::{bail, err};
 use crate::migratable::{validate_migrations, Migratable};
@@ -583,8 +583,16 @@ impl Config {
     /// the column is NULL (programmatic migrations, or legacy rows). A database
     /// without a migrations table has nothing applied.
     pub(crate) fn load_applied_records(&self) -> Result<Vec<AppliedRecord>> {
-        if !self.migration_table_exists()? {
-            return Ok(Vec::new());
+        match self.table_state()? {
+            TableState::Missing => return Ok(Vec::new()),
+            TableState::Outdated(missing) => bail!(
+                Migration,
+                "the `{}` table was created by an older version of migrant (it has no {}). \
+                 Upgrade it with `migrant setup`, `Config::setup`, or by applying migrations",
+                self.migrations_table(),
+                missing.join(", ")
+            ),
+            TableState::Current => {}
         }
 
         let records = self.with_conn(|conn| conn.applied_records())?;
@@ -594,13 +602,14 @@ impl Config {
         Ok(records)
     }
 
-    /// Check if a `__migrant_migrations` table exists. A sqlite database file
-    /// that doesn't exist has none, and is not created by asking.
-    pub(crate) fn migration_table_exists(&self) -> Result<bool> {
+    /// Whether the `__migrant_migrations` table exists and has every column. A
+    /// sqlite database file that doesn't exist has no table, and is not created
+    /// by asking.
+    pub(crate) fn table_state(&self) -> Result<TableState> {
         if self.sqlite_file_missing()? {
-            return Ok(false);
+            return Ok(TableState::Missing);
         }
-        self.with_conn(|conn| conn.migration_table_exists())
+        self.with_conn(|conn| conn.table_state())
     }
 
     /// Whether this is a sqlite database whose file doesn't exist yet.
