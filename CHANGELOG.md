@@ -5,6 +5,7 @@
 - `repair` accepts applied migrations that have changed and forgets ones that were deleted, by
   updating the migrations table without running any SQL
 - `new --edit` opens the new `up.sql` in the editor
+- `apply --dry-run --sql` prints the SQL that the run would execute, as a script
 - Hints for a database that doesn't exist, and for SQL that can't run in a transaction
 
 ### Changed

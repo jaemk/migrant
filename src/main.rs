@@ -324,7 +324,9 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
                 run.print_json()?;
             }
             let run = run.finished()?;
-            if dry_run && !json {
+            if matches.get_flag("sql") {
+                commands::print_plan_sql(&config, &run)?;
+            } else if dry_run && !json {
                 commands::print_plan(&run);
             } else if !(dry_run || json || quiet) {
                 commands::list(&config.reload()?)?;

@@ -98,6 +98,7 @@ command.
 | `--all` | run every remaining migration. `--down --all` reverts everything |
 | `--to TAG` | stop at a migration, given by its full tag or its name without the timestamp. Going up, apply through TAG and skip repeatable migrations. With `--down`, revert everything applied after TAG |
 | `--dry-run` | print what would run, and change nothing |
+| `--dry-run --sql` | print the SQL that would run, as a script. It doesn't record the migrations, see [Have someone else run the SQL](recipes.md#have-someone-else-run-the-sql) |
 | `--format json` | print one document when the run ends, see [below](#json-output) |
 | `--fake` | record the migration as applied or reverted without running its SQL |
 | `--force[=MODE]` | continue past a failed migration. `accept-failures` (the default) records it as applied. `skip-failures` leaves it to the next run, and needs `--allow-out-of-order`, as does the next run |
