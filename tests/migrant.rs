@@ -1890,6 +1890,51 @@ fn status_and_list_show_an_applied_migration_that_is_missing() {
         .stdout(row);
 }
 
+// CLIMIG-11: a misplaced `.sql` file and a missing migrations directory are
+// reported.
+#[test]
+fn migrations_directory_problems_are_reported() {
+    let dir = sqlite_project();
+    migrant()
+        .current_dir(dir.path())
+        .args(["status", "--format", "json"])
+        .assert()
+        .success()
+        .stdout(predicates::str::starts_with("{"))
+        .stderr(contains("migrations does not exist"));
+
+    let nested = dir.path().join("migrations/archive/20200101000000_old");
+    std::fs::create_dir_all(&nested).expect("create nested");
+    std::fs::write(nested.join("up.sql"), "select 1;").expect("write nested");
+    migrant()
+        .current_dir(dir.path())
+        .arg("apply")
+        .assert()
+        .failure()
+        .stderr(contains("20200101000000_old").and(contains("nested too deep")));
+}
+
+// CLIMIG-1
+#[test]
+fn new_warns_about_a_name_already_in_use() {
+    let dir = sqlite_project();
+    let existing = dir.path().join("migrations/20200101000000_add-users");
+    std::fs::create_dir_all(&existing).expect("create migration");
+    std::fs::write(existing.join("up.sql"), "select 1;").expect("write migration");
+    migrant()
+        .current_dir(dir.path())
+        .args(["new", "add-users"])
+        .assert()
+        .success()
+        .stderr(contains("`20200101000000_add-users` has the same name"));
+    migrant()
+        .current_dir(dir.path())
+        .args(["new", "add-posts"])
+        .assert()
+        .success()
+        .stderr("");
+}
+
 // CLIMIG: `--config` and `MIGRANT_CONFIG` name the settings file instead of
 // searching from the working directory.
 #[test]

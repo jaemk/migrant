@@ -114,6 +114,9 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
     };
     let config = Config::from_settings_file(&config_path)?.use_cli_compatible_tags(true);
 
+    if let Some("list" | "status" | "apply" | "redo") = matches.subcommand_name() {
+        commands::warn_missing_migrations_dir(&config)?;
+    }
     match matches.subcommand() {
         Some(("setup", _)) => {
             config.setup()?;
@@ -156,6 +159,12 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             let config = config.reload()?;
 
             let tag = matches.get_one::<String>("tag").expect("required arg");
+            for existing in commands::tags_named(&config, tag)? {
+                eprintln!(
+                    "Warning: `{}` has the same name. `apply --to` will need the full tag",
+                    existing
+                );
+            }
             let new_migration = if matches.get_flag("repeatable") {
                 config.create_repeatable_migration(tag)?
             } else {

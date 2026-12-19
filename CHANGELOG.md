@@ -5,8 +5,12 @@
 - `status`, `list`, and `tui` show applied migrations that are not in the migrations directory,
   marked `[!]`, and annotate ones applied out of order. `status --format json` has `missing` and
   `out_of_order`, per row and as counts
+- `list`, `status`, `apply`, and `redo` warn when the migrations directory doesn't exist
+- `new` warns when another migration has the same name
 
 ### Changed
+- Only directories directly in the migrations directory are migrations. They were found at any
+  depth; a `.sql` file nested deeper is now an error
 - `status --check` exits with status 2 for an applied migration that is not in the migrations
   directory, which makes `apply` fail. It reported such a database as up to date
 - A migration whose only change is its line endings (`\r\n` or `\n`) or a leading byte-order mark
@@ -26,6 +30,9 @@
 - On sqlite, `--lock-timeout SECS` bounds the wait for another connection's lock on the database
 
 ### Fixed
+- `new` run twice with one name in the same second no longer empties the first migration's files
+- A `.sql` file directly in the migrations directory is reported by its path, not as an invalid
+  tag `migrations`
 - Concurrent `apply` runs on one sqlite file apply each migration once. All but one could fail
   with `table ... already exists` or `database is locked`
 - A sqlite `database_path` in a missing directory works with `apply`. `status`, `list`, `new`, and

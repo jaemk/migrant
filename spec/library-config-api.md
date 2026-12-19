@@ -51,7 +51,8 @@ running `setup` belong to the `migrant init` command.
 `Config::create_migration(tag)` and `Config::create_repeatable_migration(tag)` (replacing the
 0.x free function `migrant_lib::new`) generate a new migration file pair (or a single up file for
 a repeatable migration) and return a `NewMigration`, with `dir()`, `up_path()`, and `down_path()`
-accessors, instead of `()`. Status queries are also `Config` methods:
+accessors, instead of `()`. A migration directory that already exists (the same tag twice in one
+second) is `Error::Migration`, and its files are left alone. Status queries are also `Config` methods:
 `Config::migration_statuses()` and `Config::pending_migrations()`. None of these are free
 functions.
 
@@ -92,12 +93,10 @@ as from `migrant_lib::config`. The server builders' `database_name`, `database_u
 With the `embed` feature, `migrant_lib::embed_migrations!("dir")` (from the `migrant_macros`
 proc-macro crate, released at the same version) reads `dir` relative to the calling crate's
 `CARGO_MANIFEST_DIR` at compile time and expands to a `Vec<Box<dyn Migratable>>` of
-`EmbeddedMigration`s. It finds migrations as `discover_migrations` does (every directory
-holding `.sql` files, at any depth, named `[0-9]{14}_[a-z0-9_-]+`, with an `up.sql` and an
-optional `down.sql`; other `.sql` files are ignored), orders them by tag, and embeds the SQL
-with `include_str!`, so directives and checksums match the same files read at runtime. A
-missing directory, a misnamed migration directory, a missing `up.sql`, or a tag used twice is a
-compile error naming the path.
+`EmbeddedMigration`s. It finds migrations as `discover_migrations` does (MIGTYPE-12), orders
+them by tag, and embeds the SQL with `include_str!`, so directives and checksums match the same
+files read at runtime. A missing directory, a misnamed migration directory, a missing `up.sql`,
+or a `.sql` file outside a migration directory is a compile error naming the path.
 
 ## LIBRAR-15
 
