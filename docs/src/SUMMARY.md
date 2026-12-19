@@ -12,6 +12,7 @@
 - [Concurrency and locking](concurrency.md)
 - [Configuration](configuration.md)
 - [Database backends](backends.md)
+- [Recipes](recipes.md)
 - [Troubleshooting](troubleshooting.md)
 - [Upgrading to 1.0](upgrading.md)
 

@@ -15,6 +15,8 @@ The library also has `all` to enable `sqlite`, `postgres-native-tls`, and
 default; invoking an operation whose feature is disabled returns
 `Error::FeatureRequired` rather than panicking.
 
+CI tests PostgreSQL 13 and 16, MySQL 8, MariaDB 11, and the bundled SQLite.
+
 ## SQLite
 
 File-backed or in-memory. The `sqlite` CLI feature bundles SQLite; the library's
@@ -24,6 +26,32 @@ instead. DDL is transactional, so migrations roll back cleanly on failure.
 Only one rusqlite version can link SQLite in a build, so an application that
 also uses rusqlite must use the same major version as `migrant_lib` (re-exported
 as `migrant_lib::rusqlite`).
+
+Some pragmas have no effect in a transaction, or fail there, so a migration that
+uses them needs the `-- migrant:no-transaction` directive:
+
+- `pragma foreign_keys` is ignored. The bundled SQLite enforces foreign keys by
+  default, so dropping a table to rebuild it deletes the rows that refer to it
+  with `on delete cascade`. Turn enforcement off first, and use a transaction of
+  your own:
+
+  ```sql
+  -- migrant:no-transaction
+  pragma foreign_keys = off;
+  begin;
+  create table new_users (id integer primary key, name text not null);
+  insert into new_users select id, name from users;
+  drop table users;
+  alter table new_users rename to users;
+  commit;
+  pragma foreign_keys = on;
+  ```
+
+- `pragma journal_mode = wal` fails. It only has to run once, since the database
+  file keeps the mode.
+
+Set pragmas that apply to a connection, such as `busy_timeout`, for a library run
+with `Config::with_sqlite_connection` before it.
 
 An in-memory database (`:memory:`) lives entirely in one connection. migrant
 keeps that connection alive for the life of the `Config` and its clones, so
@@ -66,6 +94,18 @@ Connections have the `application_name` `migrant`, which `pg_stat_activity` show
 unless `database_params` or the `database_url` sets another. `connect_timeout`, in
 seconds, is another parameter the driver takes; there is none by default.
 
+To connect over a unix socket, set `database_host` to the socket's directory, e.g.
+`/var/run/postgresql`, percent-encoded in a `database_url`:
+`postgres://user@%2Fvar%2Frun%2Fpostgresql/app`.
+
+The driver doesn't support client certificates (`sslcert`, `sslkey`), or reading
+`.pgpass` and the `PG*` environment variables.
+
+Connect directly, not through a pooler that assigns a connection per transaction
+(pgbouncer's `pool_mode = transaction`). The [advisory lock](concurrency.md) belongs
+to a connection, so it would not be held for the run, and could stay locked after
+it.
+
 ## MySQL / MariaDB
 
 DDL commits implicitly, one statement at a time. A transaction cannot roll back
@@ -101,6 +141,7 @@ which accepts any certificate from a public CA.
 A client certificate is set with the driver's parameters: `pkcs12_path` and
 `pkcs12_pass` with `mysql-native-tls`, or `cert_chain_path` and `priv_key_path`
 with `mysql-rustls`. `tcp_connect_timeout_ms` bounds the wait for a connection.
+`socket` is the path of a unix socket to connect to.
 
 ## Static builds
 

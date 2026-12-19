@@ -45,12 +45,11 @@ drop table users;
 ## 3. Apply
 
 ```sh
-migrant list          # show applied vs available
-migrant apply --all   # apply every pending up migration
+migrant list    # show applied vs available
+migrant apply   # apply every pending migration
 ```
 
-`apply` moves one migration at a time by default; `--all` runs every remaining
-one. To revert, add `--down`:
+`--step N` limits it to N migrations. To revert, add `--down`:
 
 ```sh
 migrant apply --down        # revert the most recent migration
