@@ -127,6 +127,15 @@ pub(crate) fn render<'a>(statement: &'a str, table: &str) -> Cow<'a, str> {
     }
 }
 
+/// Digest that a server's migration advisory lock is named after. It must be the
+/// same in every process migrating the same table, so it is a fixed hash rather
+/// than `std`'s, which can change between Rust releases.
+#[cfg(any(feature = "postgres", feature = "mysql"))]
+pub(crate) fn lock_digest(identity: &str) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(identity.as_bytes()).into()
+}
+
 /// Every column of the current `__migrant_migrations` schema
 #[cfg_attr(
     not(any(feature = "sqlite", feature = "postgres", feature = "mysql")),

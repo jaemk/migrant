@@ -12,8 +12,9 @@ instead of racing.
 ## LOCK-2
 
 For server databases the lock is session-level and held on the run's live
-connection: Postgres `pg_advisory_lock`, MySQL `GET_LOCK` (blocking until the
-lock is available). It is released when the run finishes, and automatically by
+connection: Postgres `pg_advisory_lock`, MySQL and MariaDB `GET_LOCK` (blocking
+until the lock is available, in bounded waits repeated until one takes it, since
+MariaDB returns at once from a negative timeout). It is released when the run finishes, and automatically by
 the database if the connection (session) drops mid-run, so a crashed migrator
 cannot leave a stuck lock.
 
@@ -62,7 +63,18 @@ applied state or applying anything. Without it the run waits as LOCK-2 describes
 effect on sqlite or with `synchronized(false)`. The CLI's `--lock-timeout SECS` on `apply`
 and `redo` sets it and conflicts with `--no-sync`.
 
-Coverage: LOCK-8: the lock-timeout phases of `migrant_lib/tests/server_dbs.rs` (a lock held
+## LOCK-9
+
+The lock guards one migrations table in one database, so projects that share a server but not
+a table migrate independently. Postgres scopes advisory locks to the database and the key
+identifies the table: the default table keeps the fixed key 30796665483397364, another
+`migrations_table` hashes its name as configured (`history` and `public.history` are
+different locks). `GET_LOCK` names cover the whole server, so the name hashes the connected
+database and the table: `__migrant_migrations:` and 32 hex digits.
+
+Coverage: LOCK-9: `lock_key_identifies_the_table` and `lock_is_per_table` in `pg.rs`,
+`lock_name_identifies_the_database_and_table` and `lock_is_per_database_and_table` in
+`mysql.rs`. The mysql tests run against MySQL and MariaDB. LOCK-8: the lock-timeout phases of `migrant_lib/tests/server_dbs.rs` (a lock held
 by another session times out, a free one is taken), `lock_timeout_has_no_effect_on_sqlite`
 in `tests/sqlite.rs`, and `apply_lock_timeout_parses_and_conflicts_with_no_sync` in
 `tests/migrant.rs`. Others: `migrant_lib/src/drivers/pg.rs`, `mysql.rs` (`advisory_lock`, gated on

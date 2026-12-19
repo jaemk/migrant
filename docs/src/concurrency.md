@@ -6,11 +6,16 @@ not race. migrant serializes them with a database advisory lock.
 
 ## What happens
 
-For a run against PostgreSQL or MySQL, migrant takes a session-level advisory
-lock that it holds for the whole run:
+For a run against PostgreSQL, MySQL, or MariaDB, migrant takes a session-level
+advisory lock that it holds for the whole run:
 
 - PostgreSQL: `pg_advisory_lock`.
-- MySQL: `GET_LOCK` (blocks until the lock is available).
+- MySQL and MariaDB: `GET_LOCK`.
+
+The lock covers one migrations table in one database, so projects on the same
+server don't wait for each other unless they share a table. Processes that share
+a custom `migrations_table` must spell it the same way: `history` and
+`public.history` are different locks.
 
 A second migrator blocks until the first finishes, then proceeds. The lock is
 released when the run ends, and automatically by the database if the connection

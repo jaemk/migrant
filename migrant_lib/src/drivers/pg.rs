@@ -6,15 +6,26 @@ use std::path::Path;
 
 use postgres::Client;
 
-use super::{missing_columns, render, sql, AppliedRecord, TableSetup, DEFAULT_TABLE};
+use super::{lock_digest, missing_columns, render, sql, AppliedRecord, TableSetup, DEFAULT_TABLE};
 use crate::errors::*;
 
-/// Session-level advisory lock key that serializes concurrent migration runs.
+/// Session-level advisory lock key for the default migrations table.
 ///
 /// The value is arbitrary but must be identical across every process using
 /// this library so they contend for the same lock. `pg_advisory_lock` takes a
 /// single `bigint`; this constant is stable and namespaced to migrant.
 const ADVISORY_LOCK_KEY: i64 = 30_796_665_483_397_364;
+
+/// Key of the advisory lock that serializes runs recording into `table`.
+/// Postgres scopes advisory locks to the database, so the key only has to tell
+/// its tables apart.
+fn lock_key(table: &str) -> i64 {
+    if table == DEFAULT_TABLE {
+        return ADVISORY_LOCK_KEY;
+    }
+    let digest = lock_digest(&format!("migrant\0{}", table));
+    i64::from_be_bytes(digest[..8].try_into().expect("8 of 32 bytes"))
+}
 
 /// A live postgres connection
 pub(crate) struct PgConn {
@@ -165,24 +176,27 @@ impl PgConn {
     /// Take the session-level advisory lock, blocking until it is available.
     /// Postgres releases it automatically if this connection (session) drops.
     pub(crate) fn acquire_lock(&mut self) -> Result<()> {
+        let key = lock_key(&self.table);
         self.client
-            .execute("select pg_advisory_lock($1)", &[&ADVISORY_LOCK_KEY])
+            .execute("select pg_advisory_lock($1)", &[&key])
             .driver()?;
         Ok(())
     }
 
     /// Take the advisory lock if it is free, returning whether it was taken
     pub(crate) fn try_lock(&mut self) -> Result<bool> {
+        let key = lock_key(&self.table);
         self.client
-            .query_one("select pg_try_advisory_lock($1)", &[&ADVISORY_LOCK_KEY])
+            .query_one("select pg_try_advisory_lock($1)", &[&key])
             .driver()?
             .try_get(0)
             .driver()
     }
 
     pub(crate) fn release_lock(&mut self) -> Result<()> {
+        let key = lock_key(&self.table);
         self.client
-            .execute("select pg_advisory_unlock($1)", &[&ADVISORY_LOCK_KEY])
+            .execute("select pg_advisory_unlock($1)", &[&key])
             .driver()?;
         Ok(())
     }
@@ -352,7 +366,31 @@ mod tests {
             .unwrap();
     }
 
-    /// Advisory-lock behavior. Both scenarios share the one fixed lock key, so
+    // LOCK-9
+    #[test]
+    fn lock_key_identifies_the_table() {
+        // Release candidates lock the default table under this key.
+        assert_eq!(30_796_665_483_397_364, lock_key(DEFAULT_TABLE));
+        let custom = lock_key("ops.schema_history");
+        assert_eq!(custom, lock_key("ops.schema_history"));
+        assert_ne!(custom, lock_key("schema_history"));
+        assert_ne!(custom, lock_key(DEFAULT_TABLE));
+    }
+
+    /// Holding one table's lock leaves another table in the same database free
+    /// to migrate.
+    fn lock_is_per_table(conn_str: &str) {
+        let mut holder = PgConn::connect(conn_str, None).unwrap();
+        holder.acquire_lock().unwrap();
+        let mut other_table = PgConn::connect(conn_str, None)
+            .unwrap()
+            .with_table("schema_history".into());
+        assert!(other_table.try_lock().unwrap());
+        other_table.release_lock().unwrap();
+        holder.release_lock().unwrap();
+    }
+
+    /// Advisory-lock behavior. The scenarios share the one fixed lock key, so
     /// they run as a single test rather than racing each other for it under
     /// cargo's parallel runner. Requires a running postgres instance
     /// (`POSTGRES_TEST_CONN_STR`).
@@ -366,6 +404,7 @@ mod tests {
             }
         };
         lock_is_exclusive(&conn_str);
+        lock_is_per_table(&conn_str);
         lock_survives_in_transaction_error(&conn_str);
     }
 

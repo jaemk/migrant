@@ -5,20 +5,32 @@ use std::borrow::Cow;
 
 use mysql::{prelude::Queryable, Conn, Opts};
 
-use super::{missing_columns, render, sql, AppliedRecord, TableSetup, DEFAULT_TABLE};
+use super::{lock_digest, missing_columns, render, sql, AppliedRecord, TableSetup, DEFAULT_TABLE};
 use crate::errors::*;
 use crate::macros::{bail, err};
 
-/// Named advisory lock that serializes concurrent migration runs.
+/// Seconds one `GET_LOCK` call waits before it is issued again. MySQL waits
+/// forever on a negative timeout, but MariaDB gives up at once.
+const LOCK_WAIT_SECS: u32 = 10;
+
+/// Name of the advisory lock that serializes runs recording into `table` of
+/// `database`.
 ///
-/// MySQL `GET_LOCK`/`RELEASE_LOCK` are keyed by name and scoped to the session,
-/// so the lock is released automatically if this connection drops. The name is
-/// arbitrary but must be identical across every process using this library.
-const ADVISORY_LOCK_NAME: &str = "__migrant_migrations";
+/// `GET_LOCK` names are shared by the whole server, so the name carries the
+/// database. It is hashed to stay within the 64-character limit, and lowercased
+/// first because a server can treat database names case-insensitively.
+fn lock_name(database: &str, table: &str) -> String {
+    let digest = lock_digest(&format!("{}\0{}", database.to_lowercase(), table));
+    let id = u128::from_be_bytes(digest[..16].try_into().expect("16 of 32 bytes"));
+    format!("__migrant_migrations:{:032x}", id)
+}
 
 /// A live mysql connection
 pub(crate) struct MySqlConn {
     pub(crate) conn: Conn,
+    /// The database connected to. Kept from the connection options so a
+    /// migration's `use other_db` doesn't change the lock's name.
+    database: String,
     table: String,
 }
 
@@ -26,9 +38,11 @@ impl MySqlConn {
     pub(crate) fn connect(conn_str: &str) -> Result<Self> {
         let opts = Opts::from_url(conn_str)
             .map_err(|e| err!(Config, "Error parsing mysql connection string: {}", e))?;
+        let database = opts.get_db_name().unwrap_or_default().to_owned();
         let conn = Conn::new(opts).driver()?;
         Ok(Self {
             conn,
+            database,
             table: DEFAULT_TABLE.to_owned(),
         })
     }
@@ -165,37 +179,42 @@ impl MySqlConn {
         self.conn.query_drop("rollback").driver()
     }
 
-    /// Take the named advisory lock, blocking until it is available (a negative
-    /// `GET_LOCK` timeout waits indefinitely). MySQL releases it automatically
-    /// if this connection (session) drops.
+    /// Take the named advisory lock, blocking until it is available. The server
+    /// releases it automatically if this connection (session) drops.
     pub(crate) fn acquire_lock(&mut self) -> Result<()> {
+        while !self.get_lock(LOCK_WAIT_SECS)? {}
+        Ok(())
+    }
+
+    /// Take the named advisory lock if it is free, returning whether it was taken
+    pub(crate) fn try_lock(&mut self) -> Result<bool> {
+        self.get_lock(0)
+    }
+
+    /// Wait up to `wait_secs` for the named advisory lock, returning whether it
+    /// was taken
+    fn get_lock(&mut self, wait_secs: u32) -> Result<bool> {
+        let name = lock_name(&self.database, &self.table);
         let got: Option<Option<i64>> = self
             .conn
-            .query_first(format!("select get_lock('{}', -1)", ADVISORY_LOCK_NAME))
+            .exec_first("select get_lock(?, ?)", (&name, wait_secs))
             .driver()?;
-        match got {
-            Some(Some(1)) => Ok(()),
+        match got.flatten() {
+            Some(1) => Ok(true),
+            Some(0) => Ok(false),
+            // NULL: the server could not take the lock, e.g. the wait was killed
             _ => bail!(
                 Migration,
                 "could not acquire mysql advisory lock `{}`",
-                ADVISORY_LOCK_NAME
+                name
             ),
         }
     }
 
-    /// Take the named advisory lock if it is free (a zero `GET_LOCK` timeout
-    /// returns at once), returning whether it was taken
-    pub(crate) fn try_lock(&mut self) -> Result<bool> {
-        let got: Option<Option<i64>> = self
-            .conn
-            .query_first(format!("select get_lock('{}', 0)", ADVISORY_LOCK_NAME))
-            .driver()?;
-        Ok(got == Some(Some(1)))
-    }
-
     pub(crate) fn release_lock(&mut self) -> Result<()> {
+        let name = lock_name(&self.database, &self.table);
         self.conn
-            .query_drop(format!("select release_lock('{}')", ADVISORY_LOCK_NAME))
+            .exec_drop("select release_lock(?)", (name,))
             .driver()
     }
 }
@@ -348,9 +367,21 @@ mod tests {
             .unwrap();
     }
 
-    /// Advisory-lock behavior. The two scenarios share the one fixed lock
-    /// name, so they run sequentially inside a single `#[test]` rather than
-    /// racing each other under cargo's parallel runner.
+    // LOCK-9
+    #[test]
+    fn lock_name_identifies_the_database_and_table() {
+        let name = lock_name("app", DEFAULT_TABLE);
+        assert_eq!(name, lock_name("app", DEFAULT_TABLE));
+        assert_eq!(name, lock_name("APP", DEFAULT_TABLE));
+        assert_ne!(name, lock_name("other", DEFAULT_TABLE));
+        assert_ne!(name, lock_name("app", "schema_history"));
+        // `GET_LOCK` rejects a name over 64 characters.
+        assert!(lock_name(&"d".repeat(64), &"t".repeat(64)).len() <= 64);
+    }
+
+    /// Advisory-lock behavior. The scenarios share a lock name, so they run
+    /// sequentially inside a single `#[test]` rather than racing each other
+    /// under cargo's parallel runner.
     /// Requires a running mysql instance (`MYSQL_TEST_CONN_STR`).
     #[test]
     fn advisory_lock() {
@@ -362,33 +393,72 @@ mod tests {
             }
         };
         lock_is_exclusive(&conn_str);
+        lock_is_per_database_and_table(&conn_str);
+        acquire_waits_for_a_held_lock(&conn_str);
         lock_survives_in_transaction_error(&conn_str);
     }
 
-    /// `get_lock` with a zero timeout returns immediately: 1 got it, 0 timed out.
-    fn try_lock(c: &mut MySqlConn) -> Option<i64> {
-        c.conn
-            .query_first(format!("select get_lock('{}', 0)", ADVISORY_LOCK_NAME))
+    /// A connection whose lock no other test contends for:
+    /// `migration_table_lifecycle` takes the default table's when it upgrades.
+    fn lock_conn(conn_str: &str) -> MySqlConn {
+        MySqlConn::connect(conn_str)
             .unwrap()
-            .flatten()
+            .with_table("lock_test".into())
+    }
+
+    /// Holding one database's lock leaves another database, and another table
+    /// in the same one, free to migrate.
+    fn lock_is_per_database_and_table(conn_str: &str) {
+        let mut holder = lock_conn(conn_str);
+        holder.acquire_lock().unwrap();
+
+        let mut other_database = lock_conn(conn_str);
+        other_database.database = "another_database".into();
+        assert!(other_database.try_lock().unwrap());
+
+        let mut other_table = MySqlConn::connect(conn_str)
+            .unwrap()
+            .with_table("schema_history".into());
+        assert!(other_table.try_lock().unwrap());
+    }
+
+    /// `acquire_lock` blocks while the lock is held and returns once it is free.
+    /// MariaDB returns from a negative `GET_LOCK` timeout without waiting.
+    fn acquire_waits_for_a_held_lock(conn_str: &str) {
+        let mut holder = lock_conn(conn_str);
+        holder.acquire_lock().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let waiter_conn_str = conn_str.to_owned();
+        let waiter = std::thread::spawn(move || {
+            let mut conn = lock_conn(&waiter_conn_str);
+            tx.send(conn.acquire_lock()).unwrap();
+        });
+        assert!(
+            rx.recv_timeout(std::time::Duration::from_millis(500))
+                .is_err(),
+            "must still be waiting while the lock is held"
+        );
+        holder.release_lock().unwrap();
+        rx.recv_timeout(std::time::Duration::from_secs(30))
+            .expect("must take the released lock")
+            .unwrap();
+        waiter.join().unwrap();
     }
 
     /// While one session holds the lock, another cannot, and it becomes
     /// available again once released.
     fn lock_is_exclusive(conn_str: &str) {
-        let mut holder = MySqlConn::connect(conn_str).unwrap();
-        let mut other = MySqlConn::connect(conn_str).unwrap();
+        let mut holder = lock_conn(conn_str);
+        let mut other = lock_conn(conn_str);
 
         holder.acquire_lock().unwrap();
-        assert_eq!(
-            Some(0),
-            try_lock(&mut other),
+        assert!(
+            !other.try_lock().unwrap(),
             "second session must not acquire a held lock"
         );
         holder.release_lock().unwrap();
-        assert_eq!(
-            Some(1),
-            try_lock(&mut other),
+        assert!(
+            other.try_lock().unwrap(),
             "lock must be available once released"
         );
         other.release_lock().unwrap();
@@ -398,8 +468,8 @@ mod tests {
     /// transaction followed by the in-place rollback recovery `with_conn`
     /// performs on server errors.
     fn lock_survives_in_transaction_error(conn_str: &str) {
-        let mut holder = MySqlConn::connect(conn_str).unwrap();
-        let mut other = MySqlConn::connect(conn_str).unwrap();
+        let mut holder = lock_conn(conn_str);
+        let mut other = lock_conn(conn_str);
 
         holder.acquire_lock().unwrap();
         // Provoke an error inside an explicit transaction.
@@ -411,9 +481,8 @@ mod tests {
         holder.rollback().unwrap();
 
         // The session survived, so it still holds the lock.
-        assert_eq!(
-            Some(0),
-            try_lock(&mut other),
+        assert!(
+            !other.try_lock().unwrap(),
             "advisory lock must survive an in-transaction error"
         );
         // The recovered connection is usable again.

@@ -5,8 +5,13 @@
 - Migration checksums hash `\r\n` as `\n` and leave out a leading UTF-8 byte-order mark, so the
   same file checked out with other line endings is not a `ChecksumMismatch`. A checksum an
   earlier release candidate recorded from such a file no longer matches; see the upgrading guide
+- The advisory lock covers one migrations table in one database, so projects sharing a mysql
+  server, or a postgres database with different `migrations_table`s, don't wait for each other.
+  A run on mysql, or on postgres with a custom `migrations_table`, does not wait for one from
+  an earlier release candidate
 
 ### Fixed
+- Runs work on MariaDB, which failed with `could not acquire mysql advisory lock`
 - A leading byte-order mark is dropped before SQL runs, and no longer hides a
   `-- migrant:no-transaction` or `-- migrant:repeatable` directive on the first line
 
