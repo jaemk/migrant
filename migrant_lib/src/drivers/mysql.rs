@@ -2,12 +2,13 @@
 MySQL driver
 */
 use std::borrow::Cow;
+use std::path::Path;
 
-use mysql::{prelude::Queryable, Conn, Opts};
+use mysql::{prelude::Queryable, Conn};
 
 use super::{lock_digest, render, sql, AppliedRecord, TableSetup, TableState, DEFAULT_TABLE};
 use crate::errors::*;
-use crate::macros::{bail, err};
+use crate::macros::bail;
 
 /// Seconds one `GET_LOCK` call waits before it is issued again. MySQL waits
 /// forever on a negative timeout, but MariaDB gives up at once.
@@ -35,11 +36,8 @@ pub(crate) struct MySqlConn {
 }
 
 impl MySqlConn {
-    pub(crate) fn connect(conn_str: &str) -> Result<Self> {
-        let opts = Opts::from_url(conn_str)
-            .map_err(|e| err!(Config, "Error parsing mysql connection string: {}", e))?;
-        let database = opts.get_db_name().unwrap_or_default().to_owned();
-        let conn = Conn::new(opts).driver()?;
+    pub(crate) fn connect(conn_str: &str, root_cert: Option<&Path>) -> Result<Self> {
+        let (conn, database) = super::mysql_tls::connect(conn_str, root_cert)?;
         Ok(Self {
             conn,
             database,
@@ -241,7 +239,7 @@ mod tests {
                 return;
             }
         };
-        let mut conn = MySqlConn::connect(&conn_str).unwrap();
+        let mut conn = MySqlConn::connect(&conn_str, None).unwrap();
 
         // drop any leftover table from an earlier interrupted run
         conn.execute_batch("drop table if exists __migrant_migrations;")
@@ -395,7 +393,7 @@ mod tests {
     /// A connection whose lock no other test contends for:
     /// `migration_table_lifecycle` takes the default table's when it upgrades.
     fn lock_conn(conn_str: &str) -> MySqlConn {
-        MySqlConn::connect(conn_str)
+        MySqlConn::connect(conn_str, None)
             .unwrap()
             .with_table("lock_test".into())
     }
@@ -410,7 +408,7 @@ mod tests {
         other_database.database = "another_database".into();
         assert!(other_database.try_lock().unwrap());
 
-        let mut other_table = MySqlConn::connect(conn_str)
+        let mut other_table = MySqlConn::connect(conn_str, None)
             .unwrap()
             .with_table("schema_history".into());
         assert!(other_table.try_lock().unwrap());

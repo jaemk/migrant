@@ -347,6 +347,12 @@ fn decode(s: &str) -> Result<String> {
         .into_owned())
 }
 
+/// Whether a connection parameter is the ssl mode, in the spellings
+/// `migrant_lib` accepts
+fn is_ssl_mode(key: &str) -> bool {
+    key.replace(['-', '_'], "").eq_ignore_ascii_case("sslmode")
+}
+
 /// Build the shell invocation for `config` without spawning anything.
 ///
 /// `mysqlsh_available` selects the mysql client: MySQL Shell (`mysqlsh`) when
@@ -377,23 +383,54 @@ fn build_shell_command(config: &Config, mysqlsh_available: bool) -> Result<Shell
         "" => vec![],
         password => vec![(name.to_string(), password.to_string())],
     };
+    let ssl_mode = url
+        .query_pairs()
+        .find(|(key, _)| is_ssl_mode(key))
+        .map(|(_, value)| value.into_owned());
+    let ssl_cert_file = config
+        .ssl_cert_file()
+        .map(|path| path.to_string_lossy().into_owned());
+    // The mysql clients' TLS options. Each defaults to a root certificate
+    // without a mode not being checked, where migrant verifies with it.
+    let mut mysql_tls_args = vec![];
+    if let Some(mode) = ssl_mode
+        .clone()
+        .or(ssl_cert_file.as_ref().map(|_| "VERIFY_IDENTITY".into()))
+    {
+        mysql_tls_args.push(format!("--ssl-mode={}", mode.to_ascii_uppercase()));
+    }
+    if let Some(ref path) = ssl_cert_file {
+        mysql_tls_args.push(format!("--ssl-ca={}", path));
+    }
     match config.database_type() {
         // psql reads the password from `PGPASSWORD`.
-        DbKind::Postgres => Ok(ShellCommandSpec {
-            program: "psql".to_string(),
-            args: vec![url.to_string()],
-            envs: password_env("PGPASSWORD"),
-        }),
+        DbKind::Postgres => {
+            let mut envs = password_env("PGPASSWORD");
+            if let Some(path) = ssl_cert_file {
+                envs.push(("PGSSLROOTCERT".to_string(), path));
+                if ssl_mode.is_none() {
+                    envs.push(("PGSSLMODE".to_string(), "verify-full".to_string()));
+                }
+            }
+            Ok(ShellCommandSpec {
+                program: "psql".to_string(),
+                args: vec![url.to_string()],
+                envs,
+            })
+        }
         // Both mysql clients read `MYSQL_PWD` for classic-protocol auth.
         DbKind::MySql if mysqlsh_available => Ok(ShellCommandSpec {
             program: "mysqlsh".to_string(),
-            args: vec!["--sql".to_string(), "--uri".to_string(), url.to_string()],
+            args: ["--sql".to_string(), "--uri".to_string(), url.to_string()]
+                .into_iter()
+                .chain(mysql_tls_args)
+                .collect(),
             envs: password_env("MYSQL_PWD"),
         }),
         // The classic `mysql` client does not accept a URI.
         DbKind::MySql => Ok(ShellCommandSpec {
             program: "mysql".to_string(),
-            args: vec![
+            args: [
                 "-h".to_string(),
                 decode(url.host_str().unwrap_or("localhost"))?,
                 "-P".to_string(),
@@ -402,7 +439,10 @@ fn build_shell_command(config: &Config, mysqlsh_available: bool) -> Result<Shell
                 decode(url.username())?,
                 "-D".to_string(),
                 decode(url.path().trim_start_matches('/'))?,
-            ],
+            ]
+            .into_iter()
+            .chain(mysql_tls_args)
+            .collect(),
             envs: password_env("MYSQL_PWD"),
         }),
         other => Err(format!("shell is not supported for {}", other).into()),
@@ -481,6 +521,48 @@ mod tests {
             let config = Config::with_settings(Settings::from_url(url).unwrap());
             let spec = build_shell_command(&config, mysqlsh).unwrap();
             assert!(spec.envs.is_empty(), "{:?}", spec.envs);
+        }
+    }
+
+    #[test]
+    fn shell_connects_with_the_configured_tls() {
+        let dir = tempfile::tempdir().unwrap();
+        let ca = dir.path().join("ca.pem");
+        let ca_arg = format!("--ssl-ca={}", ca.display());
+
+        let postgres = |params: &[(&str, &str)]| {
+            let settings = Settings::configure_postgres()
+                .database_url("postgres://me@localhost/app")
+                .database_params(params)
+                .ssl_cert_file(&ca)
+                .build()
+                .unwrap();
+            build_shell_command(&Config::with_settings(settings), false).unwrap()
+        };
+        let cert_env = ("PGSSLROOTCERT".to_string(), ca.display().to_string());
+        let mode_env = ("PGSSLMODE".to_string(), "verify-full".to_string());
+        assert_eq!(postgres(&[]).envs, [cert_env.clone(), mode_env]);
+        assert_eq!(postgres(&[("sslmode", "verify-ca")]).envs, [cert_env]);
+
+        let mysql = |mode: &str, with_ca: bool, mysqlsh: bool| {
+            let mut settings =
+                Settings::configure_mysql().database_url(format!("mysql://me@localhost/app{mode}"));
+            if with_ca {
+                settings = settings.ssl_cert_file(&ca);
+            }
+            let config = Config::with_settings(settings.build().unwrap());
+            build_shell_command(&config, mysqlsh).unwrap().args
+        };
+        for mysqlsh in [false, true] {
+            let args = mysql("?ssl-mode=required", false, mysqlsh);
+            assert_eq!(args.last().unwrap(), "--ssl-mode=REQUIRED");
+            let args = mysql("", true, mysqlsh);
+            assert!(
+                args.ends_with(&["--ssl-mode=VERIFY_IDENTITY".into(), ca_arg.clone()]),
+                "{args:?}"
+            );
+            let args = mysql("", false, mysqlsh);
+            assert!(!args.iter().any(|a| a.contains("ssl")), "{args:?}");
         }
     }
 

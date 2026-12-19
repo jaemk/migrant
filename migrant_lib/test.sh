@@ -11,19 +11,22 @@ cd "$(dirname "$0")"
 
 PG_CONTAINER=migrant-test-pg
 PG_TLS_CONTAINER=migrant-test-pg-tls
+MYSQL_TLS_CONTAINER=migrant-test-mysql-tls
 MYSQL_CONTAINER=migrant-test-mysql
 MARIADB_CONTAINER=migrant-test-mariadb
 PG_PORT="${PG_PORT:-15432}"
 PG_TLS_PORT="${PG_TLS_PORT:-15433}"
 MYSQL_PORT="${MYSQL_PORT:-13306}"
 MARIADB_PORT="${MARIADB_PORT:-13307}"
-PG_TLS_DIR="$(mktemp -d)"
+MYSQL_TLS_PORT="${MYSQL_TLS_PORT:-13308}"
+TLS_DIR="$(mktemp -d)"
 MARIADB_LOG="$(mktemp)"
 
 cleanup() {
-    docker stop -t 1 "$PG_CONTAINER" "$PG_TLS_CONTAINER" "$MYSQL_CONTAINER" "$MARIADB_CONTAINER" \
+    docker stop -t 1 "$PG_CONTAINER" "$PG_TLS_CONTAINER" "$MYSQL_CONTAINER" \
+        "$MYSQL_TLS_CONTAINER" "$MARIADB_CONTAINER" \
         >/dev/null 2>&1 || true
-    rm -rf "$PG_TLS_DIR" "$MARIADB_LOG"
+    rm -rf "$TLS_DIR" "$MARIADB_LOG"
 }
 trap cleanup EXIT
 
@@ -54,7 +57,11 @@ docker run -d --rm --name "$MARIADB_CONTAINER" \
     -p "$MARIADB_PORT:3306" \
     mariadb:11 >/dev/null
 
-bash tls-postgres.sh "$PG_TLS_CONTAINER" "$PG_TLS_PORT" "$PG_TLS_DIR"
+bash tls-certs.sh "$TLS_DIR"
+bash tls-postgres.sh "$PG_TLS_CONTAINER" "$PG_TLS_PORT" "$TLS_DIR" &
+pg_tls_start=$!
+bash tls-mysql.sh "$MYSQL_TLS_CONTAINER" "$MYSQL_TLS_PORT" "$TLS_DIR" &
+mysql_tls_start=$!
 
 # These need no database, so they run and build while the servers start.
 set -x
@@ -72,8 +79,12 @@ until docker exec "$MYSQL_CONTAINER" mysqladmin ping --protocol=tcp -h127.0.0.1 
 echo "waiting for mariadb..."
 until docker exec "$MARIADB_CONTAINER" mariadb-admin ping --protocol=tcp -h127.0.0.1 -prootpass >/dev/null 2>&1; do sleep 1; done
 
+wait "$pg_tls_start"
+wait "$mysql_tls_start"
+
+export TLS_TEST_CA="$TLS_DIR/ca.crt"
 export POSTGRES_TLS_TEST_CONN_STR="postgres://migrant:pass@localhost:$PG_TLS_PORT/migrant_test"
-export POSTGRES_TLS_TEST_CA="$PG_TLS_DIR/ca.crt"
+export MYSQL_TLS_TEST_CONN_STR="mysql://root:rootpass@localhost:$MYSQL_TLS_PORT/migrant_test"
 
 set -x
 # MariaDB has a server of its own, so its tests run alongside the others.
@@ -89,8 +100,10 @@ wait "$mariadb_tests" || mariadb_status=$?
 cat "$MARIADB_LOG"
 [ "$mariadb_status" = 0 ]
 POSTGRES_TEST_CONN_STR="postgres://migrant:pass@localhost:$PG_PORT/migrant_test" \
-    cargo test --features sqlite,postgres-rustls --test pg_tls --test server_dbs -- --nocapture
-cargo test --features postgres --test pg_tls
+MYSQL_TEST_CONN_STR="mysql://migrant:pass@localhost:$MYSQL_PORT/migrant_test" \
+    cargo test --features sqlite,postgres-rustls,mysql-rustls \
+    --test pg_tls --test mysql_tls --test server_dbs -- --nocapture
+cargo test --features postgres,mysql --test pg_tls --test mysql_tls
 set +x
 
 echo ""

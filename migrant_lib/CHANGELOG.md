@@ -12,9 +12,19 @@
   `database_host()`, `database_port()`, `migration_location()`, and `migrations_table()`.
   `Config::settings()` returns the settings
 - `SqliteSettingsBuilder::database_url`
+- TLS connections to mysql with the `mysql-native-tls` or `mysql-rustls` feature, an `ssl-mode`
+  connection parameter, and `MySqlSettingsBuilder::ssl_cert_file`
 - `Direction` implements `FromStr`
 
 ### Changed
+- With a TLS feature enabled, a postgres connection without an `sslmode` uses TLS when the server
+  offers it, as libpq does. It never did. Set `sslmode` to `disable` for the old behavior
+- With `sslmode=prefer`, a postgres connection whose TLS handshake fails, or whose user
+  `pg_hba.conf` rejects over TLS, is made without TLS
+- The `all` feature includes `mysql-native-tls`
+- A relative `ssl_cert_file` resolves against the settings file's directory, like the other paths.
+  It resolved against the current directory
+- `mysql` is at least 28.0.4
 - An unknown key in a settings file is an `Error::Config`, as is a key for a different database. It
   was ignored unless `database_url` was set
 - `database_password` is optional in a settings file and on the builders
