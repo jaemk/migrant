@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.0-rc.8]
 ### Added
 - `Migrator::only(tags)` limits a run to the named migrations
 - `Migrator::allow_empty_up(bool)`, `Error::EmptyUp { tag }`, `is_empty_up()`, and

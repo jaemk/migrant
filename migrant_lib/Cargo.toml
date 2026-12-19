@@ -1,6 +1,6 @@
 [package]
 name = "migrant_lib"
-version = "1.0.0-rc.7"
+version = "1.0.0-rc.8"
 # explicit (not workspace-inherited) so `cargo readme` can parse the manifest
 edition = "2021"
 rust-version = "1.89"
@@ -27,7 +27,7 @@ toml = { workspace = true }
 url = { workspace = true }
 
 # exact: released in lockstep with this crate
-migrant_macros = { path = "../migrant_macros", version = "=1.0.0-rc.7", optional = true }
+migrant_macros = { path = "../migrant_macros", version = "=1.0.0-rc.8", optional = true }
 mysql = { workspace = true, optional = true }
 native-tls = { workspace = true, optional = true }
 postgres = { workspace = true, optional = true }

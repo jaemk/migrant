@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.0-rc.8]
 ### Added
 - `repair` accepts applied migrations that have changed and forgets ones that were deleted, by
   updating the migrations table without running any SQL
@@ -9,6 +9,7 @@
 - Hints for a database that doesn't exist, and for SQL that can't run in a transaction
 
 ### Changed
+- Update `migrant_lib` to 1.0.0-rc.8. See the migrant_lib changelog
 - `new` doesn't connect to the database, or print the list of migrations
 - `edit` opens the editor without waiting for ENTER
 - The template that `init --type sqlite` writes has `database_path = "app.db"` instead of an empty
