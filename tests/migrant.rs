@@ -2341,6 +2341,133 @@ fn applying_a_blank_up_file_warns() {
         .stderr(contains("_comment").not());
 }
 
+/// Run SQL on the project's database, outside of migrant
+fn execute_sql(dir: &std::path::Path, sql: &str) {
+    rusqlite::Connection::open(dir.join("db.db"))
+        .expect("open db.db")
+        .execute_batch(sql)
+        .expect("execute sql");
+}
+
+// docs/src/recipes.md: adopting a database that already has the schema.
+#[test]
+fn recipe_adopting_an_existing_database() {
+    let dir = sqlite_project();
+    execute_sql(dir.path(), "create table users (id integer);");
+    let (baseline, next) = ("create table users (id integer);", "drop table users;");
+    raw_migration(dir.path(), "20200101000000", "baseline", baseline, next);
+    let email = "alter table users add column email text;";
+    raw_migration(dir.path(), "20200102000000", "add-email", email, "--");
+    let run = |args: &[&str]| migrant().current_dir(dir.path()).args(args).assert();
+
+    run(&["apply", "--fake", "--to", "baseline"]).success();
+    run(&["apply"])
+        .success()
+        .stdout(predicates::str::starts_with(
+            "Applying: 20200102000000_add-email  ✓\n",
+        ));
+    run(&["status", "--check"]).success();
+}
+
+// docs/src/recipes.md: a branch merged after a later migration was applied.
+#[test]
+fn recipe_applying_an_earlier_migration_late() {
+    let dir = sqlite_project();
+    raw_migration(dir.path(), "20200102000000", "second", "select 1;", "--");
+    let run = |args: &[&str]| migrant().current_dir(dir.path()).args(args).assert();
+    run(&["apply"]).success();
+    raw_migration(dir.path(), "20200101000000", "first", "select 1;", "--");
+
+    run(&["apply"])
+        .code(1)
+        .stderr(contains("--allow-out-of-order"));
+    run(&["apply", "--allow-out-of-order"]).success();
+    // Only that run needs the flag.
+    run(&["status", "--check"]).success();
+    run(&["apply"]).success();
+}
+
+// docs/src/recipes.md: replacing applied migrations with one that has the whole
+// schema.
+#[test]
+fn recipe_squashing_migrations() {
+    let dir = sqlite_project();
+    let create = "create table users (id integer);";
+    let add = "alter table users add column email text;";
+    raw_migration(dir.path(), "20200101000000", "create", create, "--");
+    raw_migration(dir.path(), "20200102000000", "email", add, "--");
+    let run = |args: &[&str]| migrant().current_dir(dir.path()).args(args).assert();
+    run(&["apply"]).success();
+
+    remove_migration(dir.path(), "create");
+    remove_migration(dir.path(), "email");
+    let schema = "create table users (id integer, email text);";
+    raw_migration(dir.path(), "20200103000000", "schema", schema, "--");
+    run(&["apply"]).code(1);
+    execute_sql(dir.path(), "delete from __migrant_migrations;");
+    run(&["apply", "--fake", "--to", "schema"]).success();
+    run(&["status", "--check"]).success();
+    run(&["apply"]).success();
+}
+
+// docs/src/backends.md: sqlite pragmas that do nothing, or fail, in a
+// transaction. The bundled sqlite enforces foreign keys by default.
+#[test]
+fn sqlite_pragmas_need_no_transaction() {
+    let dir = sqlite_project();
+    let schema = "create table parent (id integer primary key);
+        create table child (parent_id integer references parent (id) on delete cascade);
+        insert into parent values (1);
+        insert into child values (1);";
+    raw_migration(dir.path(), "20200101000000", "schema", schema, "--");
+    // Dropping the old table would delete the rows of `child`.
+    let rebuild = "-- migrant:no-transaction
+        pragma foreign_keys = off;
+        begin;
+        create table new_parent (id integer primary key, name text);
+        insert into new_parent (id) select id from parent;
+        drop table parent;
+        alter table new_parent rename to parent;
+        commit;
+        pragma foreign_keys = on;";
+    raw_migration(dir.path(), "20200102000000", "rebuild", rebuild, "--");
+    let wal = "-- migrant:no-transaction\npragma journal_mode = wal;";
+    raw_migration(dir.path(), "20200103000000", "wal", wal, "--");
+    migrant()
+        .current_dir(dir.path())
+        .arg("apply")
+        .assert()
+        .success();
+    let conn = rusqlite::Connection::open(dir.path().join("db.db")).expect("open db.db");
+    let get = |sql: &str| -> String {
+        conn.query_row(sql, [], |row| row.get::<_, rusqlite::types::Value>(0))
+            .map(|value| format!("{value:?}"))
+            .expect("query")
+    };
+    assert_eq!(get("select count(*) from child"), "Integer(1)");
+    assert_eq!(get("pragma journal_mode"), "Text(\"wal\")");
+
+    // The same rebuild in the migrator's transaction loses them.
+    let in_transaction = "pragma foreign_keys = off;
+        create table new_parent (id integer primary key);
+        insert into new_parent (id) select id from parent;
+        drop table parent;
+        alter table new_parent rename to parent;";
+    raw_migration(
+        dir.path(),
+        "20200104000000",
+        "cascade",
+        in_transaction,
+        "--",
+    );
+    migrant()
+        .current_dir(dir.path())
+        .arg("apply")
+        .assert()
+        .success();
+    assert_eq!(get("select count(*) from child"), "Integer(0)");
+}
+
 // CLIMIG-12
 #[test]
 fn reverting_an_empty_down_needs_the_flag() {

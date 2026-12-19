@@ -84,9 +84,10 @@ database_password = "env:DB_PASSWORD"
 
 `migrant init --default-from-env` seeds every value in this form.
 
-The `migrant` CLI loads a `.env` file automatically (via dotenvy) before values
-are resolved, so `env:` references can come from `.env` during local
-development. The library does not load `.env`: `Config::from_settings_file`
+The `migrant` CLI loads a `.env` file from the current directory or its closest
+parent with one (via dotenvy) before values are resolved, so `env:` references
+can come from `.env` during local development. A variable that is already set
+keeps its value. The library does not load `.env`: `Config::from_settings_file`
 resolves `env:` references from the process environment as-is, so load any
 `.env` file yourself before creating the config.
 

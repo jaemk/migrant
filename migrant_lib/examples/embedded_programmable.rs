@@ -69,7 +69,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let settings = Settings::configure_sqlite().database_path(&path).build()?;
 
     let config = Config::with_settings(settings);
-    config.setup()?;
 
     // Define migrations
     let config = config.use_migrations(&[
