@@ -27,7 +27,7 @@ pub enum Error {
     /// [`Error::Driver`]) for SQL migrations, or whatever a function migration
     /// or custom [`Migratable`](crate::Migratable) returned.
     /// [`Error::driver_error`] looks through it.
-    #[error("MigrationFailed: `{tag}` ({direction}): {source}")]
+    #[error("MigrationFailed: `{tag}` ({direction}): {}", message(.source.as_ref()))]
     #[non_exhaustive]
     MigrationFailed {
         /// Tag of the failed migration
@@ -113,16 +113,13 @@ pub enum Error {
         timeout: std::time::Duration,
     },
 
-    /// Failure while running an external command (editor, database shell)
-    #[error("ShellCommandError: {0}")]
-    ShellCommand(String),
-
     /// A path could not be interpreted or constructed
     #[error("PathError: {0}")]
     Path(String),
 
-    /// A migration tag does not conform to naming requirements, or is not unique
-    #[error("TagError: invalid tag `{tag}`: {reason}")]
+    /// A migration tag does not conform to naming requirements, is not unique, or
+    /// can't be a run's [`target`](crate::Migrator::target)
+    #[error("TagError: `{tag}`: {reason}")]
     #[non_exhaustive]
     Tag {
         /// The offending tag (or migration directory name)
@@ -143,15 +140,12 @@ pub enum Error {
     #[error(transparent)]
     Io(#[from] std::io::Error),
 
-    /// Connection string construction error
-    #[error(transparent)]
-    UrlParse(#[from] url::ParseError),
-
     /// Database driver error.
     ///
     /// Holds the driver's own error (`rusqlite::Error`, `postgres::Error`, or
     /// `mysql::Error`), boxed so that driver upgrades don't change this crate's
-    /// API. Downcast it to inspect driver details:
+    /// API. The message is the driver's own, with the detail, hint, and context
+    /// that a postgres server sent. Downcast the error to inspect it:
     ///
     /// ```rust
     /// # fn check(err: &migrant_lib::Error) {
@@ -160,8 +154,33 @@ pub enum Error {
     /// }
     /// # }
     /// ```
-    #[error(transparent)]
-    Driver(Box<dyn std::error::Error + Send + Sync + 'static>),
+    #[error("{}", driver_message(.error.as_ref(), *.line))]
+    #[non_exhaustive]
+    Driver {
+        /// The driver's error
+        error: crate::BoxError,
+        /// Line of the executed SQL the error is at, counting from 1. Only
+        /// postgres reports it separately; mysql and sqlite have the position in
+        /// the message.
+        line: Option<usize>,
+    },
+}
+
+/// The message of a migration's error, which can be a driver's error that a
+/// function migration returned
+pub(crate) fn message(error: &(dyn std::error::Error + 'static)) -> String {
+    driver_message(error, None)
+}
+
+/// The message of a driver's error. `postgres::Error` displays as e.g. "db
+/// error" and leaves the reason to its source, so that is added here.
+fn driver_message(error: &(dyn std::error::Error + 'static), line: Option<usize>) -> String {
+    #[cfg(feature = "postgres")]
+    if let Some(error) = error.downcast_ref::<postgres::Error>() {
+        return crate::drivers::pg::error_message(error, line);
+    }
+    let _ = line;
+    error.to_string()
 }
 
 /// Converts a driver result into this crate's [`Result`], boxing the driver's
@@ -181,14 +200,17 @@ where
     E: std::error::Error + Send + Sync + 'static,
 {
     fn driver(self) -> Result<T> {
-        self.map_err(|e| Error::Driver(Box::new(e)))
+        self.map_err(|e| Error::Driver {
+            error: Box::new(e),
+            line: None,
+        })
     }
 }
 
 impl Error {
     /// `true` for [`Error::Driver`]
     pub fn is_driver(&self) -> bool {
-        matches!(self, Error::Driver(_))
+        matches!(self, Error::Driver { .. })
     }
 
     /// The underlying database driver error: the boxed error of an
@@ -196,7 +218,7 @@ impl Error {
     /// [`Error::MigrationFailed`]
     pub fn driver_error(&self) -> Option<&(dyn std::error::Error + Send + Sync + 'static)> {
         match self {
-            Error::Driver(e) => Some(e.as_ref()),
+            Error::Driver { error, .. } => Some(error.as_ref()),
             Error::MigrationFailed { source, .. } => {
                 source.downcast_ref::<Error>().and_then(Error::driver_error)
             }
@@ -242,11 +264,6 @@ impl Error {
     /// `true` for [`Error::LockTimeout`]
     pub fn is_lock_timeout(&self) -> bool {
         matches!(self, Error::LockTimeout { .. })
-    }
-
-    /// `true` for [`Error::ShellCommand`]
-    pub fn is_shell_command(&self) -> bool {
-        matches!(self, Error::ShellCommand(_))
     }
 
     /// `true` for [`Error::Path`]
@@ -307,7 +324,7 @@ mod tests {
         let tag = Error::tag_error("dup", "duplicate");
         assert!(tag.is_tag());
         assert_eq!(tag.tag(), Some("dup"));
-        assert_eq!(tag.to_string(), "TagError: invalid tag `dup`: duplicate");
+        assert_eq!(tag.to_string(), "TagError: `dup`: duplicate");
         let not_found = Error::MigrationNotFound {
             tag: "x".to_string(),
             direction: crate::Direction::Up,
