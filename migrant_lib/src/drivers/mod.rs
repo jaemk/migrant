@@ -58,6 +58,13 @@ pub(crate) mod sql {
         "update __migrant_migrations set tag = $1 where tag = $2";
     pub static RENAME_TAG_MYSQL: &str = "update __migrant_migrations set tag = ? where tag = ?";
 
+    // Replace the recorded checksum alone, to accept a change to an applied
+    // migration.
+    pub static SET_CHECKSUM_PG_SQLITE: &str =
+        "update __migrant_migrations set checksum = $1 where tag = $2";
+    pub static SET_CHECKSUM_MYSQL: &str =
+        "update __migrant_migrations set checksum = ? where tag = ?";
+
     // A repeatable migration keeps one row, updated in place on each re-run, so
     // its `id` (and therefore recorded application order) is preserved.
     // `applied_at` is refreshed explicitly because the column default only
@@ -456,6 +463,11 @@ impl DbConnection {
     /// keeps its `id` and recorded application order is unchanged.
     pub(crate) fn update_tag(&mut self, tag: &str, checksum: Option<&str>) -> Result<()> {
         dispatch!(self, c => c.update_tag(tag, checksum))
+    }
+
+    /// Replace a recorded tag's checksum, leaving the rest of the row as it is
+    pub(crate) fn set_checksum(&mut self, tag: &str, checksum: &str) -> Result<()> {
+        dispatch!(self, c => c.set_checksum(tag, checksum))
     }
 
     /// Rename a recorded tag in place, keeping the row's id and checksum

@@ -7,7 +7,9 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use migrant_lib::{Config, DbKind, Direction, FileMigration, Migratable, Settings};
+use migrant_lib::{
+    Config, DbKind, Direction, FileMigration, Migratable, Migrator, Repair, Settings,
+};
 
 use crate::output::Run;
 use crate::status::StatusRow;
@@ -93,7 +95,7 @@ fn named<'a>(migrations: &'a [FileMigration], arg: &str) -> Vec<&'a FileMigratio
     }
     migrations
         .iter()
-        .filter(|m| m.tag().split_once('_').is_some_and(|(_, name)| name == arg))
+        .filter(|m| is_named(m.tag(), arg))
         .collect()
 }
 
@@ -184,13 +186,72 @@ pub fn check_redo(
             continue;
         };
         return Err(format!(
-            "Nothing was reverted, because the applied migration `{}` {}. Pass `{}` to redo \
-             anyway",
+            "Nothing was reverted, because the applied migration `{}` {}. Resolve it with \
+             `migrant repair`, or pass `{}` to redo anyway",
             status.tag(),
             problem,
             flag
         )
         .into());
+    }
+    Ok(())
+}
+
+/// Whether `arg` is `tag`, or its name after the timestamp
+fn is_named(tag: &str, arg: &str) -> bool {
+    tag == arg || tag.split_once('_').is_some_and(|(_, name)| name == arg)
+}
+
+/// Accept applied migrations that have changed, and forget ones that are gone,
+/// after listing them and, when `interactive`, asking. With `tags`, only those.
+pub fn repair(
+    config: &Config,
+    migrator: &Migrator,
+    tags: &[&String],
+    dry_run: bool,
+    interactive: bool,
+    quiet: bool,
+) -> Result<()> {
+    let mut repairs = config.repairs()?;
+    for tag in tags {
+        if !repairs.iter().any(|repair| is_named(repair.tag(), tag)) {
+            return Err(format!("No applied migration named `{}` needs a repair", tag).into());
+        }
+    }
+    if !tags.is_empty() {
+        repairs.retain(|repair| tags.iter().any(|tag| is_named(repair.tag(), tag)));
+    }
+    if repairs.is_empty() {
+        if !quiet {
+            println!("Nothing to repair");
+        }
+        return Ok(());
+    }
+    if dry_run || interactive || !quiet {
+        for repair in &repairs {
+            match repair {
+                Repair::Forget { tag, .. } => {
+                    println!("Forget: {}  (not in the migrations directory)", tag);
+                }
+                _ => println!("Accept: {}  (changed since applied)", repair.tag()),
+            }
+        }
+    }
+    if dry_run {
+        return Ok(());
+    }
+    if interactive {
+        println!(
+            "\nThis only changes the migrations table. No SQL is run or reverted, so the \
+             database must already be as the migrations describe."
+        );
+        if !prompt("Continue? [y/N] ")?.eq_ignore_ascii_case("y") {
+            return Err("Cancelled. Nothing was changed".into());
+        }
+    }
+    migrator.repair(&repairs)?;
+    if !quiet {
+        println!("Repaired");
     }
     Ok(())
 }

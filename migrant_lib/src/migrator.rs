@@ -14,7 +14,7 @@ use crate::drivers::TableState;
 use crate::errors::*;
 use crate::macros::{bail, err};
 use crate::migratable::{BoxError, Migratable};
-use crate::ops;
+use crate::ops::{self, Repair};
 use crate::DbKind;
 
 /// Represents direction to apply migrations.
@@ -837,6 +837,80 @@ impl Migrator {
         self.run(true)
     }
 
+    /// Change the migrations table as `repairs` say, without running any
+    /// migration. Get them from [`Config::repairs`], and leave out any that
+    /// should not be made.
+    ///
+    /// Either all of them are made or none. It is an [`Error::Migration`] if one
+    /// no longer applies because the table has changed since. Of the run
+    /// settings only [`synchronized`](Self::synchronized) and
+    /// [`lock_timeout`](Self::lock_timeout) are used.
+    ///
+    /// ```rust,no_run
+    /// # fn run(config: &migrant_lib::Config) -> migrant_lib::Result<()> {
+    /// use migrant_lib::{Migrator, Repair};
+    ///
+    /// // accept edits to applied migrations, but keep the record of deleted ones
+    /// let mut repairs = config.repairs()?;
+    /// repairs.retain(|repair| matches!(repair, Repair::AcceptChange { .. }));
+    /// Migrator::with_config(config).repair(&repairs)?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn repair(&self, repairs: &[Repair]) -> Result<()> {
+        if repairs.is_empty() {
+            return Ok(());
+        }
+        let mut config = self.config.clone();
+        let _lock = self.lock(&config)?;
+        config.wait_while_locked(self.lock_timeout, || config.begin_transaction())?;
+        let repaired = Self::repair_records(&mut config, repairs);
+        if repaired.is_err() {
+            config.rollback_transaction();
+        }
+        repaired
+    }
+
+    /// Make `repairs` in the open transaction and commit it
+    fn repair_records(config: &mut Config, repairs: &[Repair]) -> Result<()> {
+        config.refresh_applied()?;
+        for repair in repairs {
+            let record = config.recorded_checksums.get(repair.tag());
+            let applies = match repair {
+                Repair::AcceptChange { recorded, .. } => record == Some(&Some(recorded.clone())),
+                Repair::Forget { .. } => record.is_some(),
+            };
+            if !applies {
+                bail!(
+                    Migration,
+                    "The record of `{}` has changed since the repair was planned. Nothing was \
+                     repaired",
+                    repair.tag()
+                )
+            }
+            match repair {
+                Repair::AcceptChange { tag, current, .. } => {
+                    config.set_migration_checksum(tag, current)?;
+                    info!("Accepted the change to {}", tag);
+                }
+                Repair::Forget { tag } => {
+                    config.delete_migration_tag(tag)?;
+                    info!("Removed the record of {}", tag);
+                }
+            }
+        }
+        config.commit_transaction()
+    }
+
+    /// Take the migration advisory lock, unless this run doesn't use one
+    fn lock(&self, config: &Config) -> Result<Option<MigrationLock>> {
+        if !self.synchronized || config.database_type() == DbKind::Sqlite {
+            return Ok(None);
+        }
+        config.acquire_migration_lock(self.lock_timeout)?;
+        Ok(Some(MigrationLock::new(config)))
+    }
+
     /// [`apply`](Self::apply) on tokio's blocking thread pool, for async code.
     ///
     /// ```rust,no_run
@@ -911,12 +985,7 @@ impl Migrator {
         // observe any migrations a peer committed while we were waiting and
         // don't re-run them. Sqlite has no such lock; there each migration takes
         // the write lock and re-checks the applied state (see `begin_step`).
-        let lock = if !plan && self.synchronized && config.database_type() != DbKind::Sqlite {
-            config.acquire_migration_lock(self.lock_timeout)?;
-            Some(MigrationLock::new(&config))
-        } else {
-            None
-        };
+        let lock = if plan { None } else { self.lock(&config)? };
         // Generation of the connection the lock was taken on. If that
         // connection is ever dropped and re-established mid-run, the session
         // -- and the advisory lock with it -- is gone, so a synchronized run

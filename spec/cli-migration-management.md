@@ -158,6 +158,15 @@ alternative of writing the `up.sql`. Coverage: `applying_a_blank_up_file_needs_t
 naming the flag and the alternative of writing a `down.sql`. Coverage:
 `reverting_an_empty_down_needs_the_flag`.
 
+## CLIMIG-18
+
+`migrant repair [TAG]...` lists what `Config::repairs` finds (MIGRATOR-16) as `Accept: <tag>` and
+`Forget: <tag>` lines, asks for confirmation, and makes the repairs. A TAG, a full tag or the name
+after the timestamp, limits it to the migrations with that name, and is an error when none of them
+needs a repair. `--no-confirm`/`-y` doesn't ask, `--dry-run` only lists, and `--no-sync` and
+`--lock-timeout` are as for `apply`. Any answer but `y` changes nothing and exits with status 1.
+Coverage: `repair_accepts_changes_and_forgets_deleted_migrations`.
+
 ## CLIMIG-7
 
 `apply` and `redo` accept `--allow-unknown-tags`, `--allow-out-of-order`, and
@@ -166,9 +175,8 @@ database has an applied tag not present in the defined migration set, instead of
 `--allow-out-of-order` permits a run to apply migrations out of their defined order, instead of
 erroring. `--allow-checksum-mismatch` permits a run when an already-applied migration's SQL has
 changed since it was recorded (see [checksum-drift-detection.md](checksum-drift-detection.md)),
-instead of erroring. When an `Up` run fails one of these checks, the CLI prints a `hint:` line
-after the error naming the flag that opts out (for a checksum mismatch, also reverting the
-change).
+instead of erroring. When a run fails one of these checks, the CLI prints a `hint:` line after the
+error saying how to resolve it, and naming the flag that opts out.
 
 Coverage: `tests/migrant.rs` (kitchen_sink, new_rejects_invalid_tag,
 apply_fake_records_without_running, force_modes_through_the_cli, status_reports_text_and_json),

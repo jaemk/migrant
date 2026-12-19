@@ -5,6 +5,8 @@
 - `Migrator::only(tags)` limits a run to the named migrations
 - `Migrator::allow_empty_up(bool)`, `Error::EmptyUp { tag }`, `is_empty_up()`, and
   `Migratable::defines_up()`
+- `Config::repairs()` finds applied migrations that have changed or are missing, and
+  `Migrator::repair(&[Repair])` accepts or forgets them in the migrations table
 
 ### Changed
 - An `Up` run fails with `Error::EmptyUp` at a migration with no up SQL or function, or blank SQL,

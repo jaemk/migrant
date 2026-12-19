@@ -181,6 +181,18 @@ applied, `force` modes don't continue past it, `plan()` is checked, and a `fake`
 `Migrator::allow_empty_up(bool)` (default `false`) records the migration. Coverage:
 `migrant_lib/tests/sqlite.rs` `an_up_run_stops_at_a_migration_with_nothing_to_run`.
 
+## MIGRATOR-16
+
+`Config::repairs()` returns a `Repair` for each applied migration that `migration_statuses` reports
+as drifted (`AcceptChange { tag, recorded, current }`) or missing (`Forget { tag }`, also for a
+repeatable one), without changing anything. `Migrator::repair(&[Repair])` makes those given to it,
+under the advisory lock (MIGRATOR-5) and in one transaction: `AcceptChange` replaces the recorded
+checksum and nothing else in the row, and `Forget` deletes the row. No migration is run. When the
+table no longer has the checksum or the row a repair was found for, it is `Error::Migration` and
+none are made. Coverage: `migrant_lib/tests/sqlite.rs`
+`repairs_accept_changed_migrations_and_forget_missing_ones`,
+`a_repair_that_no_longer_applies_changes_nothing`; `server_dbs.rs` `assert_checksum_drift_detected`.
+
 Coverage: `migrant_lib/tests/sqlite.rs`, `server_dbs.rs`, `reload_memory.rs`,
 `tests/migrant.rs`; unit tests in `migrant_lib/src/migrator.rs`. MIGRATOR-1 entries:
 `migrant_lib/tests/sqlite.rs` `force_accept_failures_records_failed_migration`,

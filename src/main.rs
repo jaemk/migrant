@@ -63,13 +63,21 @@ fn hint(err: &migrant_lib::Error) -> Option<String> {
         Error::MigrationNotFound {
             direction: Direction::Up,
             ..
-        } => Some("pass `--allow-unknown-tags` to ignore applied migrations that no longer exist"),
+        } => Some(
+            "restore the migration, or run `migrant repair` to forget it. \
+             `--allow-unknown-tags` ignores it for one run",
+        ),
+        Error::MigrationNotFound { .. } => Some(
+            "restore the migration to revert it, or run `migrant repair` to forget it and leave \
+             its changes in place",
+        ),
         Error::MigrationOrdering { .. } => {
             Some("pass `--allow-out-of-order` to apply the earlier pending migrations anyway")
         }
         Error::ChecksumMismatch { .. } => Some(
-            "revert the change to the migration, or pass `--allow-checksum-mismatch` to apply \
-             despite it",
+            "undo the change, run `migrant redo` if it is the latest migration and should run \
+             again, or run `migrant repair` to keep the change without running it. \
+             `--allow-checksum-mismatch` ignores it for one run",
         ),
         Error::EmptyDown { .. } => Some(
             "write its down.sql (a comment is enough if there is nothing to undo), or pass \
@@ -174,7 +182,7 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
     };
     let config = Config::from_settings_file(&config_path)?.use_cli_compatible_tags(true);
 
-    if let Some("list" | "status" | "apply" | "redo") = matches.subcommand_name() {
+    if let Some("list" | "status" | "apply" | "redo" | "repair") = matches.subcommand_name() {
         commands::warn_missing_migrations_dir(&config)?;
     }
     match matches.subcommand() {
@@ -378,6 +386,19 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             if down.has_failures() || up.has_failures() {
                 return Err(Exit::FORCED_FAILURES.into());
             }
+        }
+        Some(("repair", matches)) => {
+            let migrator = lock_timeout(Migrator::with_config(&config), matches)
+                .synchronized(!matches.get_flag("no-sync"));
+            let tags: Vec<&String> = matches.get_many("tag").unwrap_or_default().collect();
+            commands::repair(
+                &config,
+                &migrator,
+                &tags,
+                matches.get_flag("dry-run"),
+                !matches.get_flag("no-confirm"),
+                quiet,
+            )?;
         }
         Some(("shell", _)) => {
             commands::shell(&config)?;

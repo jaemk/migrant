@@ -105,6 +105,11 @@ if !pending.is_empty() {
 }
 ```
 
+`config.repairs()` returns the changes to the migrations table that would accept
+each changed migration and forget each missing one, and
+`Migrator::with_config(&config).repair(&repairs)` makes them, as `migrant repair`
+does.
+
 ## The Migrator
 
 ```rust

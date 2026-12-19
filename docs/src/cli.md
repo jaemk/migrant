@@ -137,6 +137,13 @@ command.
   will not revert. `--format json` prints `{ schema_version, down, up }`, each
   run as `apply` prints it, with `up` null when `down` failed.
 
+`migrant repair [TAG]... [--dry-run] [--no-confirm] [--no-sync | --lock-timeout <SECS>]`
+: Make the migrations table match the migration files: accept each applied
+  migration whose SQL has changed, by recording its current checksum, and forget
+  each one that is no longer in the migrations directory. It lists them and asks
+  first, unless `--no-confirm` is given. `TAG`s limit it to those migrations, and
+  `--dry-run` only lists them. No SQL is run or reverted.
+
 ## Inspect and connect
 
 `migrant shell`

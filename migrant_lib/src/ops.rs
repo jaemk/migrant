@@ -354,6 +354,41 @@ impl AppliedMigration {
     }
 }
 
+/// A change to the migrations table that resolves a difference between it and
+/// the migrations being managed, from [`Config::repairs`] for
+/// [`Migrator::repair`]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Repair {
+    /// Record the current checksum of an applied migration that has changed.
+    /// Its SQL is not run.
+    #[non_exhaustive]
+    AcceptChange {
+        /// Tag of the changed migration
+        tag: String,
+        /// Checksum recorded when it was applied
+        recorded: String,
+        /// Checksum of its current up-SQL
+        current: String,
+    },
+    /// Remove the record of an applied migration that is not among those being
+    /// managed. What it did to the database stays in place.
+    #[non_exhaustive]
+    Forget {
+        /// Tag recorded as applied
+        tag: String,
+    },
+}
+
+impl Repair {
+    /// The tag of the migration whose record is changed
+    pub fn tag(&self) -> &str {
+        match self {
+            Repair::AcceptChange { tag, .. } | Repair::Forget { tag } => tag,
+        }
+    }
+}
+
 impl Config {
     /// Return the status of all migrations being managed: either those
     /// explicitly defined on the config, or file-migrations under
@@ -392,6 +427,18 @@ impl Config {
     /// [`pending_migrations`](Config::pending_migrations).
     pub fn check(&self) -> Result<()> {
         Migrator::check_consistency(self)
+    }
+
+    /// Find the changes to the migrations table that make it match the migrations
+    /// being managed, for [`Migrator::repair`]: accepting each applied migration
+    /// that has changed ([`drifted`](MigrationStatus::drifted)), and forgetting
+    /// each one that is gone ([`missing`](MigrationStatus::missing)).
+    ///
+    /// Read from the database on each call, as with
+    /// [`migration_statuses`](Config::migration_statuses), and changes nothing.
+    pub fn repairs(&self) -> Result<Vec<Repair>> {
+        let statuses = self.migration_statuses()?;
+        Ok(statuses.into_iter().filter_map(repair_for).collect())
     }
 
     /// Preview the managed migrations that would run on the next `Up` run, in
@@ -457,6 +504,20 @@ impl Config {
     pub fn create_repeatable_migration(&self, tag: &str) -> Result<NewMigration> {
         create_repeatable_migration(self, tag)
     }
+}
+
+fn repair_for(status: MigrationStatus) -> Option<Repair> {
+    if status.missing {
+        return Some(Repair::Forget { tag: status.tag });
+    }
+    if !status.drifted() {
+        return None;
+    }
+    Some(Repair::AcceptChange {
+        tag: status.tag,
+        recorded: status.recorded_checksum?,
+        current: status.checksum?,
+    })
 }
 
 /// The migrations a config manages: either those explicitly defined on it, or

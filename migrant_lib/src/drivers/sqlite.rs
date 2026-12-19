@@ -141,6 +141,16 @@ impl SqliteConn {
         Ok(())
     }
 
+    pub(crate) fn set_checksum(&self, tag: &str, checksum: &str) -> Result<()> {
+        self.lock()
+            .execute(
+                &self.sql(sql::SET_CHECKSUM_PG_SQLITE),
+                rusqlite::params![checksum, tag],
+            )
+            .driver()?;
+        Ok(())
+    }
+
     pub(crate) fn rename_tag(&self, from: &str, to: &str) -> Result<()> {
         self.lock()
             .execute(
