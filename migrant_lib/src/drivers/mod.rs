@@ -30,7 +30,7 @@ pub(crate) mod sql {
     // consumer provides (its rusqlite dependency is not `bundled`), so the
     // portable spelling is the safe one.
     pub static SQLITE_CREATE_TABLE: &str = "create table __migrant_migrations(id integer primary key autoincrement, tag text unique not null, checksum text, applied_at timestamp not null default current_timestamp, is_repeatable boolean not null default 0);";
-    pub static MYSQL_CREATE_TABLE: &str = "create table __migrant_migrations(id integer primary key auto_increment, tag varchar(512) unique not null, checksum text null, applied_at timestamp not null default current_timestamp, is_repeatable boolean not null default false);";
+    pub static MYSQL_CREATE_TABLE: &str = "create table if not exists __migrant_migrations(id integer primary key auto_increment, tag varchar(512) unique not null, checksum text null, applied_at timestamp not null default current_timestamp, is_repeatable boolean not null default false);";
 
     // Recorded application order is authoritative, so order by the surrogate id.
     // Each row carries the tag, its recorded checksum (NULL for programmatic
@@ -69,18 +69,12 @@ pub(crate) mod sql {
     pub static UPDATE_MIGRATION_SQLITE: &str = "update __migrant_migrations set checksum = $1, applied_at = current_timestamp, is_repeatable = 1 where tag = $2";
     pub static UPDATE_MIGRATION_MYSQL: &str = "update __migrant_migrations set checksum = ?, applied_at = current_timestamp, is_repeatable = true where tag = ?";
 
-    pub static SQLITE_MIGRATION_TABLE_EXISTS: &str = "select exists(select 1 from sqlite_master where type = 'table' and name = '__migrant_migrations');";
-    // Resolved through the session's `search_path`, the same way every other
-    // statement names the table, so a table of the same name in another schema
-    // is not mistaken for this one.
-    pub static PG_MIGRATION_TABLE_EXISTS: &str =
-        "select to_regclass('__migrant_migrations') is not null;";
-    pub static MYSQL_MIGRATION_TABLE_EXISTS: &str = "select exists(select 1 from information_schema.tables where table_name='__migrant_migrations' and table_schema = database()) as tag;";
-
-    // Column listings used to detect a table created by an older version
-    // (0.x through 1.0.0-rc.2 created a single nullable `tag` column).
-    // `to_regclass` resolves the table through the search path, the same way
-    // the unqualified DDL statements do.
+    // Column listings, empty for a missing table, used to detect that and a
+    // table created by an older version (0.x through 1.0.0-rc.2 created a
+    // single nullable `tag` column). `to_regclass` resolves the table through
+    // the session's `search_path`, the same way every other statement names it,
+    // so a table of the same name in another schema is not mistaken for this
+    // one.
     pub static PG_TABLE_COLUMNS: &str = "select attname::text from pg_attribute where attrelid = to_regclass('__migrant_migrations') and attnum > 0 and not attisdropped;";
     pub static SQLITE_TABLE_COLUMNS: &str = "pragma table_info(__migrant_migrations);";
     pub static MYSQL_TABLE_COLUMNS: &str = "select column_name from information_schema.columns where table_name = '__migrant_migrations' and table_schema = database();";
@@ -155,6 +149,47 @@ pub(crate) fn missing_columns(columns: &[String]) -> Vec<&'static str> {
         .copied()
         .filter(|want| !columns.iter().any(|c| c.eq_ignore_ascii_case(want)))
         .collect()
+}
+
+/// What an existing (or missing) migrations table needs before it can be used
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TableState {
+    /// There is no table
+    Missing,
+    /// The table was created by an older version and lacks these columns
+    Outdated(Vec<&'static str>),
+    /// The table has every column of the current schema. A newer version may
+    /// have added more, which no statement here touches.
+    Current,
+}
+
+impl TableState {
+    /// The state of `table` given its `columns`. Fails on a table no version
+    /// created, so a mistyped `migrations_table` can't get an application's
+    /// table "upgraded".
+    #[cfg_attr(
+        not(any(feature = "sqlite", feature = "postgres", feature = "mysql")),
+        allow(dead_code)
+    )]
+    fn of(table: &str, columns: &[String]) -> Result<Self> {
+        if columns.is_empty() {
+            return Ok(TableState::Missing);
+        }
+        let missing = missing_columns(columns);
+        if missing.is_empty() {
+            return Ok(TableState::Current);
+        }
+        let known = |c: &String| TABLE_COLUMNS.iter().any(|k| k.eq_ignore_ascii_case(c));
+        if missing.contains(&"tag") || !columns.iter().all(known) {
+            return Err(Error::Config(format!(
+                "the table `{}` exists but is not a migrations table (its columns are {}). \
+                 Set `migrations_table` to another name",
+                table,
+                columns.join(", ")
+            )));
+        }
+        Ok(TableState::Outdated(missing))
+    }
 }
 
 /// What `setup_migration_table` did
@@ -347,9 +382,9 @@ impl DbConnection {
         }
     }
 
-    /// Check whether the `__migrant_migrations` table exists
-    pub(crate) fn migration_table_exists(&mut self) -> Result<bool> {
-        dispatch!(self, c => c.migration_table_exists())
+    /// Whether the `__migrant_migrations` table exists and has every column
+    pub(crate) fn table_state(&mut self) -> Result<TableState> {
+        dispatch!(self, c => c.table_state())
     }
 
     /// Create the `__migrant_migrations` table if missing, or upgrade a table
@@ -453,7 +488,7 @@ impl DbConnection {
 
 #[cfg(test)]
 mod tests {
-    use super::{render, sql, DEFAULT_TABLE};
+    use super::{render, sql, TableState, DEFAULT_TABLE};
 
     #[test]
     fn render_renames_the_bookkeeping_table() {
@@ -461,8 +496,8 @@ mod tests {
             render(sql::GET_MIGRATIONS_PG, DEFAULT_TABLE),
             std::borrow::Cow::Borrowed(_)
         ));
-        let pg = render(sql::PG_MIGRATION_TABLE_EXISTS, "ops.schema_history");
-        assert_eq!(pg, "select to_regclass('ops.schema_history') is not null;");
+        let pg = render(sql::PG_TABLE_COLUMNS, "ops.schema_history");
+        assert!(pg.contains("to_regclass('ops.schema_history')"), "{pg}");
         let rebuilt = render(
             "alter table __migrant_migrations rename to __migrant_migrations_old;",
             "schema_history",
@@ -473,17 +508,44 @@ mod tests {
         );
     }
 
-    /// Regression guard for F2: the mysql migration-table-exists check must be
-    /// scoped to the current database via `table_schema = database()`, otherwise
-    /// a `__migrant_migrations` table in any other schema on the server is a
-    /// false positive and setup skips creating the table in the right schema.
+    /// The mysql column listing must be scoped to the current database via
+    /// `table_schema = database()`, otherwise a `__migrant_migrations` table in
+    /// any other schema on the server is a false positive and setup skips
+    /// creating the table in the right schema.
     #[test]
-    fn mysql_migration_table_exists_is_scoped_to_current_schema() {
+    fn mysql_table_columns_are_scoped_to_current_schema() {
         assert!(
-            sql::MYSQL_MIGRATION_TABLE_EXISTS.contains("table_schema = database()"),
-            "MYSQL_MIGRATION_TABLE_EXISTS must filter on table_schema = database(): {}",
-            sql::MYSQL_MIGRATION_TABLE_EXISTS
+            sql::MYSQL_TABLE_COLUMNS.contains("table_schema = database()"),
+            "MYSQL_TABLE_COLUMNS must filter on table_schema = database(): {}",
+            sql::MYSQL_TABLE_COLUMNS
         );
+    }
+
+    // BACKEND-7, BACKEND-10
+    #[test]
+    fn table_state_tells_older_newer_and_unrelated_tables_apart() {
+        let state = |columns: &[&str]| {
+            let columns: Vec<String> = columns.iter().map(|c| c.to_string()).collect();
+            TableState::of("history", &columns)
+        };
+        assert_eq!(state(&[]).unwrap(), TableState::Missing);
+        assert_eq!(
+            state(&["tag"]).unwrap(),
+            TableState::Outdated(vec!["id", "checksum", "applied_at", "is_repeatable"])
+        );
+        assert_eq!(
+            state(&["id", "tag", "checksum", "applied_at"]).unwrap(),
+            TableState::Outdated(vec!["is_repeatable"])
+        );
+        assert_eq!(state(&super::TABLE_COLUMNS).unwrap(), TableState::Current);
+        let newer = [&super::TABLE_COLUMNS[..], &["added_in_1_x"]].concat();
+        assert_eq!(state(&newer).unwrap(), TableState::Current);
+        // An application's tables, with and without a `tag` column.
+        for unrelated in [&["id", "name"][..], &["id", "tag", "post_id"]] {
+            let err = state(unrelated).unwrap_err();
+            assert!(err.is_config(), "{err:?}");
+            assert!(err.to_string().contains("`history`"), "{err}");
+        }
     }
 
     /// Every backend's create-table statement must carry the `tag`, `checksum`,

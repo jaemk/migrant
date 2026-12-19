@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use rusqlite::Connection;
 
-use super::{missing_columns, render, sql, AppliedRecord, TableSetup, DEFAULT_TABLE};
+use super::{render, sql, AppliedRecord, TableSetup, TableState, DEFAULT_TABLE};
 use crate::errors::*;
 use crate::macros::err;
 
@@ -74,21 +74,15 @@ impl SqliteConn {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    pub(crate) fn migration_table_exists(&self) -> Result<bool> {
-        let conn = self.lock();
-        let exists: bool = conn
-            .query_row(&self.sql(sql::SQLITE_MIGRATION_TABLE_EXISTS), [], |row| {
-                row.get(0)
-            })
-            .driver()?;
-        Ok(exists)
+    pub(crate) fn table_state(&self) -> Result<TableState> {
+        TableState::of(&self.table, &table_columns(&self.lock(), &self.table)?)
     }
 
     pub(crate) fn setup_migration_table(&self) -> Result<TableSetup> {
-        let conn = self.lock();
-        if missing_columns(&table_columns(&conn, &self.table)?).is_empty() {
+        if self.table_state()? == TableState::Current {
             return Ok(TableSetup::Current);
         }
+        let conn = self.lock();
         // `begin immediate` takes the write lock up front, so a concurrent
         // setup waits here and then sees the finished table.
         conn.execute_batch("begin immediate").driver()?;
@@ -260,13 +254,14 @@ pub(crate) fn is_locked(err: &Error) -> bool {
 /// has are carried over; rows without a tag are dropped.
 fn create_or_upgrade_table(conn: &Connection, table: &str) -> Result<TableSetup> {
     let columns = table_columns(conn, table)?;
-    if columns.is_empty() {
-        conn.execute_batch(&render(sql::SQLITE_CREATE_TABLE, table))
-            .driver()?;
-        return Ok(TableSetup::Created);
-    }
-    if missing_columns(&columns).is_empty() {
-        return Ok(TableSetup::Current);
+    match TableState::of(table, &columns)? {
+        TableState::Missing => {
+            conn.execute_batch(&render(sql::SQLITE_CREATE_TABLE, table))
+                .driver()?;
+            return Ok(TableSetup::Created);
+        }
+        TableState::Current => return Ok(TableSetup::Current),
+        TableState::Outdated(_) => {}
     }
     let carried = ["tag", "checksum", "applied_at", "is_repeatable"]
         .into_iter()
@@ -303,17 +298,14 @@ mod tests {
     fn migration_table_lifecycle() {
         let conn = SqliteConn::open(MEMORY_PATH).unwrap();
 
-        assert!(
-            !conn.migration_table_exists().unwrap(),
-            "no table before setup"
-        );
+        assert_eq!(TableState::Missing, conn.table_state().unwrap());
         assert_eq!(TableSetup::Created, conn.setup_migration_table().unwrap());
         assert_eq!(
             TableSetup::Current,
             conn.setup_migration_table().unwrap(),
             "setup idempotent"
         );
-        assert!(conn.migration_table_exists().unwrap(), "table exists");
+        assert_eq!(TableState::Current, conn.table_state().unwrap());
 
         conn.insert_tag("initial", Some("abc123"), false).unwrap();
         conn.insert_tag("alter1", None, false).unwrap();
@@ -433,7 +425,7 @@ mod tests {
             conn.setup_migration_table().unwrap(),
             "an upgraded table is current"
         );
-        assert!(missing_columns(&table_columns(&conn.lock(), DEFAULT_TABLE).unwrap()).is_empty());
+        assert_eq!(TableState::Current, conn.table_state().unwrap());
         assert_eq!(
             vec![
                 record("20170101000000_b", None, false),

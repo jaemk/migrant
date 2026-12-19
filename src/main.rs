@@ -168,9 +168,8 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             commands::list(&config)?;
         }
         Some(("apply", matches)) => {
-            // load applied migrations from the database
-            let config = config.reload()?;
-
+            // The run reads the applied migrations itself, after upgrading a
+            // migrations table from an older version.
             let force = force_mode(matches)?;
             let fake = matches.get_flag("fake");
             let no_sync = matches.get_flag("no-sync");

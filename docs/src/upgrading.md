@@ -5,19 +5,20 @@ Changes needed when moving from 0.x (or a 1.0 release candidate) to 1.0. The
 [migrant_lib changelog](https://github.com/jaemk/migrant/blob/main/migrant_lib/CHANGELOG.md)
 list every change.
 
-## Upgrade the migrations table first
+## The migrations table
 
 The `__migrant_migrations` table gained columns (`id`, `checksum`, `applied_at`,
-`is_repeatable`). Run setup once after upgrading, before anything else:
+`is_repeatable`). The first `apply` (or library run) upgrades it in place. To
+upgrade it separately, run:
 
 ```sh
 migrant setup
 ```
 
-or `Config::setup()` from the library. It upgrades the table in place and
-rewrites tags that versions before 1.0.0-rc.3 recorded truncated at the first
-`_`. `apply`, `status`, and the library's `Migrator` fail on an un-upgraded
-table. Existing rows get a null checksum, so they are not drift-checked.
+or `Config::setup()` from the library. Either also rewrites tags that versions
+before 1.0.0-rc.3 recorded truncated at the first `_`. `status`, `list`, and
+other reads fail on an un-upgraded table. Existing rows get a null checksum, so
+they are not drift-checked.
 
 Checksums recorded by a 1.0 release candidate through rc.6 hashed line endings as
 they were on disk. A migration applied by one from a file with `\r\n` line

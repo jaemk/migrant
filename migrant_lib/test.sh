@@ -18,15 +18,18 @@ PG_TLS_PORT="${PG_TLS_PORT:-15433}"
 MYSQL_PORT="${MYSQL_PORT:-13306}"
 MARIADB_PORT="${MARIADB_PORT:-13307}"
 PG_TLS_DIR="$(mktemp -d)"
+MARIADB_LOG="$(mktemp)"
 
 cleanup() {
-    docker stop "$PG_CONTAINER" "$PG_TLS_CONTAINER" "$MYSQL_CONTAINER" "$MARIADB_CONTAINER" \
+    docker stop -t 1 "$PG_CONTAINER" "$PG_TLS_CONTAINER" "$MYSQL_CONTAINER" "$MARIADB_CONTAINER" \
         >/dev/null 2>&1 || true
-    rm -rf "$PG_TLS_DIR"
+    rm -rf "$PG_TLS_DIR" "$MARIADB_LOG"
 }
 trap cleanup EXIT
 
+# The data directories are in memory, which starts and syncs faster.
 docker run -d --rm --name "$PG_CONTAINER" \
+    --tmpfs /var/lib/postgresql/data \
     -e POSTGRES_USER=migrant \
     -e POSTGRES_PASSWORD=pass \
     -e POSTGRES_DB=migrant_test \
@@ -34,6 +37,7 @@ docker run -d --rm --name "$PG_CONTAINER" \
     postgres:16-alpine >/dev/null
 
 docker run -d --rm --name "$MYSQL_CONTAINER" \
+    --tmpfs /var/lib/mysql \
     -e MYSQL_ROOT_PASSWORD=rootpass \
     -e MYSQL_DATABASE=migrant_test \
     -e MYSQL_USER=migrant \
@@ -42,6 +46,7 @@ docker run -d --rm --name "$MYSQL_CONTAINER" \
     mysql:8 >/dev/null
 
 docker run -d --rm --name "$MARIADB_CONTAINER" \
+    --tmpfs /var/lib/mysql \
     -e MARIADB_ROOT_PASSWORD=rootpass \
     -e MARIADB_DATABASE=migrant_test \
     -e MARIADB_USER=migrant \
@@ -71,11 +76,18 @@ export POSTGRES_TLS_TEST_CONN_STR="postgres://migrant:pass@localhost:$PG_TLS_POR
 export POSTGRES_TLS_TEST_CA="$PG_TLS_DIR/ca.crt"
 
 set -x
+# MariaDB has a server of its own, so its tests run alongside the others.
+MYSQL_TEST_CONN_STR="mysql://migrant:pass@localhost:$MARIADB_PORT/migrant_test" \
+    cargo test --features all,tokio,embed --lib --test server_dbs mysql -- --nocapture \
+    >"$MARIADB_LOG" 2>&1 &
+mariadb_tests=$!
 POSTGRES_TEST_CONN_STR="postgres://migrant:pass@localhost:$PG_PORT/migrant_test" \
 MYSQL_TEST_CONN_STR="mysql://migrant:pass@localhost:$MYSQL_PORT/migrant_test" \
     cargo test --features all,tokio,embed -- --nocapture
-MYSQL_TEST_CONN_STR="mysql://migrant:pass@localhost:$MARIADB_PORT/migrant_test" \
-    cargo test --features all,tokio,embed --lib --test server_dbs mysql -- --nocapture
+mariadb_status=0
+wait "$mariadb_tests" || mariadb_status=$?
+cat "$MARIADB_LOG"
+[ "$mariadb_status" = 0 ]
 POSTGRES_TEST_CONN_STR="postgres://migrant:pass@localhost:$PG_PORT/migrant_test" \
     cargo test --features sqlite,postgres-rustls --test pg_tls --test server_dbs -- --nocapture
 cargo test --features postgres --test pg_tls

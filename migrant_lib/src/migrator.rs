@@ -10,6 +10,7 @@ use log::{info, warn};
 
 use crate::config::Config;
 use crate::connection::ConnConfig;
+use crate::drivers::TableState;
 use crate::errors::*;
 use crate::macros::{bail, err};
 use crate::migratable::{validate_migrations, BoxError, Migratable};
@@ -690,7 +691,8 @@ impl Migrator {
     /// An `Up` run on a database without a `__migrant_migrations` table
     /// creates it first, as [`Config::setup`] would, so a fresh database needs
     /// no separate `setup` call. A `Down` run there reverts nothing and
-    /// returns an empty report.
+    /// returns an empty report. A run in either direction upgrades a table
+    /// created by an older version, also as `setup` would.
     ///
     /// This blocks the calling thread. The postgres driver runs its own tokio
     /// runtime, so calling `apply` from async code on a tokio runtime thread
@@ -790,14 +792,19 @@ impl Migrator {
 
         // A database that was never set up has no migrations table. An `Up`
         // run creates it, as `setup` would; a `Down` run reads it as nothing
-        // applied. This runs under the lock so concurrent migrators don't race
-        // to create it.
-        if !plan
-            && self.direction == Direction::Up
-            && !config.wait_while_locked(self.lock_timeout, || config.migration_table_exists())?
-        {
-            info!("Creating the `{}` table", config.migrations_table());
-            config.wait_while_locked(self.lock_timeout, || config.setup())?;
+        // applied. Either upgrades a table from an older version. This runs
+        // under the lock so concurrent migrators don't race to do it.
+        if !plan {
+            let needs_setup =
+                match config.wait_while_locked(self.lock_timeout, || config.table_state())? {
+                    TableState::Missing => self.direction == Direction::Up,
+                    TableState::Outdated(_) => true,
+                    TableState::Current => false,
+                };
+            if needs_setup {
+                info!("Setting up the `{}` table", config.migrations_table());
+                config.wait_while_locked(self.lock_timeout, || config.setup())?;
+            }
         }
 
         // Re-read applied state from the database on the (locked) connection.
