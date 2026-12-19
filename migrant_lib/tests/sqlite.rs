@@ -4,7 +4,7 @@
 
 use migrant_lib::{
     BoxError, Config, ConnConfig, Direction, EmbeddedMigration, FileMigration, FnMigration,
-    ForceMode, Migratable, MigrationOutcome, Migrator, Settings,
+    ForceMode, Migratable, MigrationOutcome, Migrator, Repair, Settings,
 };
 
 fn seed_users(conn: ConnConfig) -> Result<(), BoxError> {
@@ -905,6 +905,72 @@ fn checksum_drift_aborts_up_run_and_opt_out_applies() {
         report.is_empty(),
         "opting out applies despite drift; nothing was pending here"
     );
+}
+
+/// `abc_config` with everything applied, then `b` changed and `c` removed
+fn drifted_abc_config() -> Config {
+    let config = abc_config();
+    Migrator::with_config(&config).apply().unwrap();
+    config
+        .use_migrations([
+            EmbeddedMigration::with_tag("a")
+                .up("create table a (x integer);")
+                .down("drop table a;")
+                .boxed(),
+            EmbeddedMigration::with_tag("b")
+                .up("create table b (x integer, y integer);")
+                .down("drop table b;")
+                .boxed(),
+        ])
+        .unwrap()
+}
+
+// MIGRATOR-16
+#[test]
+fn repairs_accept_changed_migrations_and_forget_missing_ones() {
+    let config = drifted_abc_config();
+    let before = config.applied_migrations().unwrap();
+    let repairs = config.repairs().unwrap();
+    let tags: Vec<&str> = repairs.iter().map(Repair::tag).collect();
+    assert_eq!(tags, ["b", "c"]);
+    assert!(matches!(
+        &repairs[0],
+        Repair::AcceptChange { recorded, current, .. }
+            if Some(recorded.as_str()) == before[1].checksum() && recorded != current
+    ));
+    assert!(matches!(&repairs[1], Repair::Forget { .. }));
+    assert!(config.check().is_err(), "finding them changes nothing");
+
+    let migrator = Migrator::with_config(&config);
+    migrator.repair(&[]).unwrap();
+    migrator.repair(&repairs[..1]).unwrap();
+    assert!(config.check().unwrap_err().is_migration_not_found());
+    migrator.repair(&repairs[1..]).unwrap();
+    config.check().unwrap();
+    assert!(config.repairs().unwrap().is_empty());
+
+    let after = config.applied_migrations().unwrap();
+    assert_eq!(after.len(), 2);
+    assert_eq!(after[1].applied_at(), before[1].applied_at());
+    assert!(table_exists(&config, "c"), "its changes stay in place");
+    assert!(migrator.apply().unwrap().is_empty());
+}
+
+#[test]
+fn a_repair_that_no_longer_applies_changes_nothing() {
+    let config = drifted_abc_config();
+    let migrator = Migrator::with_config(&config);
+    let repairs = config.repairs().unwrap();
+    migrator.repair(&repairs[1..]).unwrap();
+
+    let rows = recorded_rows(&config);
+    let err = migrator.repair(&repairs).unwrap_err();
+    assert!(err.is_migration(), "{err:?}");
+    assert!(err.to_string().contains("`c`"), "{err}");
+    assert_eq!(recorded_rows(&config), rows, "`b` was rolled back");
+    // The connection is left usable.
+    migrator.repair(&repairs[..1]).unwrap();
+    assert!(migrator.repair(&repairs[..1]).unwrap_err().is_migration());
 }
 
 #[test]

@@ -85,6 +85,8 @@ When run interactively (without `--no-confirm`), `setup` will be run automatical
 
 `migrant apply [--down, --step N, --all, --to TAG, --dry-run, --format <text|json>, --force, --fake, --no-sync, --lock-timeout SECS, --rerun-repeatable, --allow-unknown-tags, --allow-out-of-order, --allow-checksum-mismatch, --allow-empty-up, --allow-empty-down]` - Apply all pending migrations. `--down` reverses direction and applies a single step by default; `--step N` applies exactly N steps in either direction, and `--all` every remaining one (`--down --all` reverts everything). `--to TAG` stops at a migration: up through TAG, or down to TAG leaving it applied. `--dry-run` prints what would run. `--format json` prints what the run did as JSON. `--lock-timeout SECS` fails instead of waiting longer than SECS for another run's lock. `--rerun-repeatable` re-runs every repeatable migration even if its SQL is unchanged. The `--allow-*` flags each bypass one otherwise-fatal consistency check.
 
+`migrant repair [TAG..., --dry-run, --no-confirm, --no-sync, --lock-timeout SECS]` - Accept applied migrations that have changed and forget ones that were deleted, without running any SQL.
+
 `migrant redo [--all, --format <text|json>, --force, --no-sync, --lock-timeout SECS, --rerun-repeatable, --allow-unknown-tags, --allow-out-of-order, --allow-checksum-mismatch, --allow-empty-up, --allow-empty-down]` - Re-apply the latest migration (down then up). Repeatable migrations are forward-only, so `redo` does not revert them and says so.
 
 `migrant tui` - Open an interactive terminal UI for viewing and applying migrations.

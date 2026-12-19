@@ -727,6 +727,12 @@ impl Config {
         self.with_conn(|conn| conn.update_tag(recorded, checksum))
     }
 
+    /// Replace the checksum recorded for a tag, and nothing else in its row
+    pub(crate) fn set_migration_checksum(&self, tag: &str, checksum: &str) -> Result<()> {
+        let recorded = self.recorded_tag(tag);
+        self.with_conn(|conn| conn.set_checksum(recorded, checksum))
+    }
+
     /// Remove a given tag from the database migration table
     pub(crate) fn delete_migration_tag(&self, tag: &str) -> Result<()> {
         let recorded = self.recorded_tag(tag);

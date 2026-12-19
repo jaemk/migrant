@@ -121,6 +121,14 @@ fn assert_checksum_drift_detected(settings: &Settings) {
         .unwrap();
     assert!(report.is_empty());
 
+    // Accepting the change clears it.
+    let repairs = config.repairs().unwrap();
+    assert_eq!(repairs.len(), 1, "{repairs:?}");
+    let migrator = Migrator::with_config(&config);
+    migrator.repair(&repairs).unwrap();
+    assert!(migrator.repair(&repairs).unwrap_err().is_migration());
+    assert!(migrator.apply().unwrap().is_empty());
+
     // Revert the probe migration so a re-run starts clean (Down does not run the
     // Up-only drift check; the opt-out is set only for symmetry).
     Migrator::with_config(&config)

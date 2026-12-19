@@ -373,6 +373,38 @@ pub fn build_cli() -> Command {
                 .arg(allow_empty_down_arg()),
         )
         .subcommand(
+            Command::new("repair")
+                .about(
+                    "Make the migrations table match the migration files, without running any \
+                     SQL: accept applied migrations that have changed, and forget ones that \
+                     were deleted",
+                )
+                .arg(
+                    Arg::new("tag")
+                        .value_name("TAG")
+                        .num_args(0..)
+                        .help(
+                            "Repair only these migrations (full tags, or names without the \
+                             timestamp)",
+                        ),
+                )
+                .arg(
+                    Arg::new("dry-run")
+                        .long("dry-run")
+                        .action(ArgAction::SetTrue)
+                        .help("Print what would change, without changing it"),
+                )
+                .arg(
+                    Arg::new("no-confirm")
+                        .long("no-confirm")
+                        .short('y')
+                        .action(ArgAction::SetTrue)
+                        .help("Don't ask for confirmation"),
+                )
+                .arg(no_sync_arg())
+                .arg(lock_timeout_arg()),
+        )
+        .subcommand(
             Command::new("new")
                 .about("Create new migration up/down files")
                 .arg(

@@ -35,16 +35,28 @@ To replace a long history with one migration:
 3. On each existing database, while nothing else runs migrations, forget the old
    ones and record the new one:
 
-   ```sql
-   delete from __migrant_migrations;
-   ```
-
    ```sh
+   migrant repair
    migrant apply --fake --to schema
    ```
 
-Keep repeatable migrations as they are. Their rows are deleted too, so the next
-`apply` runs them again.
+Keep repeatable migrations as they are.
+
+## Change or delete an applied migration
+
+`apply` fails once a migration it has applied is edited or deleted. If the edit
+should run, write a new migration, or use `migrant redo` on a database of your own
+where it is the latest one. If it shouldn't, e.g. it only changes a comment, accept
+it on each database that has applied the migration:
+
+```sh
+migrant repair            # list every difference and ask
+migrant repair add-email  # only this migration
+```
+
+`repair` also forgets deleted migrations. It runs no SQL, so what a deleted
+migration did stays in the database. To undo that, run `apply --down` before
+deleting it.
 
 ## Check migrations in CI
 

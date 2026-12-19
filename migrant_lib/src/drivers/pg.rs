@@ -202,6 +202,12 @@ impl PgConn {
         Ok(())
     }
 
+    pub(crate) fn set_checksum(&mut self, tag: &str, checksum: &str) -> Result<()> {
+        let stmt = self.sql(sql::SET_CHECKSUM_PG_SQLITE);
+        self.client.execute(&*stmt, &[&checksum, &tag]).driver()?;
+        Ok(())
+    }
+
     pub(crate) fn rename_tag(&mut self, from: &str, to: &str) -> Result<()> {
         let stmt = self.sql(sql::RENAME_TAG_PG_SQLITE);
         self.client.execute(&*stmt, &[&to, &from]).driver()?;

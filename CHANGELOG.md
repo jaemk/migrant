@@ -1,6 +1,10 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+- `repair` accepts applied migrations that have changed and forgets ones that were deleted, by
+  updating the migrations table without running any SQL
+
 ### Changed
 - `self update` only offers a prerelease to a binary that is one
 - `apply` fails at a migration whose `up.sql` is blank. It recorded it with a warning, and writing the

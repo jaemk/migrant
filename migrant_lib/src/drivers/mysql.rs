@@ -138,6 +138,12 @@ impl MySqlConn {
         Ok(())
     }
 
+    pub(crate) fn set_checksum(&mut self, tag: &str, checksum: &str) -> Result<()> {
+        let stmt = self.sql(sql::SET_CHECKSUM_MYSQL);
+        self.conn.exec_drop(&*stmt, (checksum, tag)).driver()?;
+        Ok(())
+    }
+
     pub(crate) fn rename_tag(&mut self, from: &str, to: &str) -> Result<()> {
         let stmt = self.sql(sql::RENAME_TAG_MYSQL);
         self.conn.exec_drop(&*stmt, (to, from)).driver()?;

@@ -751,7 +751,7 @@ fn apply_unknown_tag_rejected_then_allowed() {
         .failure()
         .stderr(contains("MigrationNotFound"))
         .stderr(contains("is not among the available migrations"))
-        .stderr(contains("hint: pass `--allow-unknown-tags`"));
+        .stderr(contains("`--allow-unknown-tags` ignores it"));
 
     // Opting out lets the run proceed (nothing left to apply).
     migrant()
@@ -2422,7 +2422,7 @@ fn recipe_squashing_migrations() {
     let schema = "create table users (id integer, email text);";
     raw_migration(dir.path(), "20200103000000", "schema", schema, "--");
     run(&["apply"]).code(1);
-    execute_sql(dir.path(), "delete from __migrant_migrations;");
+    run(&["repair", "--no-confirm"]).success();
     run(&["apply", "--fake", "--to", "schema"]).success();
     run(&["status", "--check"]).success();
     run(&["apply"]).success();
@@ -2578,6 +2578,67 @@ fn redo_applies_what_it_reverted() {
     run(&["redo", "--rerun-repeatable"])
         .success()
         .stdout(contains("Re-applying: 20200104000000_seed  ✓\n"));
+}
+
+// CLIMIG-18
+#[test]
+fn repair_accepts_changes_and_forgets_deleted_migrations() {
+    let dir = sqlite_project();
+    let names = ["a", "b", "c", "d"];
+    let tag = |name: &str| format!("2020010100000{}_{name}", name.as_bytes()[0] - b'a');
+    for name in names {
+        let stamp = tag(name).replace(&format!("_{name}"), "");
+        raw_migration(dir.path(), &stamp, name, "select 1;", "--");
+    }
+    let run = |args: &[&str]| migrant().current_dir(dir.path()).args(args).assert();
+    let answer = |input: &str| {
+        migrant()
+            .current_dir(dir.path())
+            .arg("repair")
+            .write_stdin(input)
+            .assert()
+    };
+    run(&["repair"]).success().stdout("Nothing to repair\n");
+    run(&["apply"]).success();
+    run(&["repair"]).success().stdout("Nothing to repair\n");
+
+    raw_migration(dir.path(), "20200101000000", "a", "select 2;", "--");
+    raw_migration(dir.path(), "20200101000001", "b", "select 2;", "--");
+    remove_migration(dir.path(), "c");
+    remove_migration(dir.path(), "d");
+    run(&["apply"])
+        .code(1)
+        .stderr(contains("hint: ").and(contains("`migrant repair`")));
+    run(&["apply", "--down"])
+        .code(1)
+        .stderr(contains("hint: ").and(contains("`migrant repair`")));
+
+    let plan = |names: &[&str]| -> String {
+        let line = |name: &&str| match *name {
+            "a" | "b" => format!("Accept: {}  (changed since applied)\n", tag(name)),
+            _ => format!("Forget: {}  (not in the migrations directory)\n", tag(name)),
+        };
+        names.iter().map(line).collect()
+    };
+    run(&["repair", "--dry-run"]).success().stdout(plan(&names));
+    answer("").code(1);
+    answer("n\n")
+        .code(1)
+        .stderr(contains("Nothing was changed"));
+    run(&["repair", "-y", "missing"])
+        .code(1)
+        .stderr(contains("`missing`"));
+    run(&["repair", "--dry-run"]).success().stdout(plan(&names));
+
+    // By name or full tag, and then what is left.
+    run(&["repair", "-y", "a", &tag("c")])
+        .success()
+        .stdout(format!("{}Repaired\n", plan(&["a", "c"])));
+    run(&["status", "--check"]).code(3);
+    answer("y\n").success().stdout(contains("Repaired"));
+    run(&["status", "--check"]).success();
+    run(&["apply"]).success();
+    run(&["repair", "-q"]).success().stdout("");
 }
 
 // CLIMIG-5

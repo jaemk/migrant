@@ -220,6 +220,7 @@ pub use crate::migrator::{
 };
 pub use crate::ops::{
     discover_migrations, search_for_settings_file, AppliedMigration, MigrationStatus, NewMigration,
+    Repair,
 };
 
 #[cfg(feature = "embed")]
