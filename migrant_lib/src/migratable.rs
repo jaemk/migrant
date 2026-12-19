@@ -154,14 +154,22 @@ pub trait Migratable: MigratableClone + Send + Sync {
         false
     }
 
-    /// Whether this migration has a down direction to run.
+    /// Whether this migration has something to run in the down direction.
     ///
-    /// Defaults to `false`. This exists so a
-    /// [`repeatable`](Migratable::is_repeatable) migration that also defines a
-    /// down (which would never run, since a `Down`
-    /// run never selects a repeatable migration) is rejected rather than
-    /// silently ignored. Implementations that are never repeatable can leave it
-    /// at the default.
+    /// Defaults to `false`, so return `true` when implementing
+    /// [`apply_down`](Migratable::apply_down). A `Down` run fails with
+    /// [`Error::EmptyDown`](crate::Error::EmptyDown) at a migration that returns
+    /// `false`, unless
+    /// [`allow_empty_down`](crate::Migrator::allow_empty_down) is set.
+    ///
+    /// [`FileMigration`](crate::FileMigration) and
+    /// [`EmbeddedMigration`](crate::EmbeddedMigration) return `true` when their
+    /// down-SQL is more than whitespace, so a comment is enough to say there is
+    /// nothing to undo. [`FnMigration`](crate::FnMigration) returns `true` when
+    /// it has a down function, including `noop`.
+    ///
+    /// A [`repeatable`](Migratable::is_repeatable) migration must return
+    /// `false`, since a `Down` run never selects one.
     fn defines_down(&self) -> bool {
         false
     }
@@ -197,8 +205,8 @@ pub(crate) fn validate_migrations(migrations: &[Box<dyn Migratable>]) -> Result<
                 Migration,
                 "Repeatable migration `{}` defines a down direction, which would \
                  never run: repeatable migrations are forward-only. Remove the \
-                 down direction (for a file migration, delete its `down.sql`; an \
-                 empty file still counts), or drop the repeatable declaration.",
+                 down direction (for a file migration, delete its `down.sql`), or \
+                 drop the repeatable declaration.",
                 tag
             )
         }

@@ -73,6 +73,12 @@ pub(crate) fn sql_checksum(sql: &[u8]) -> String {
     out
 }
 
+/// Whether `sql` is only whitespace, like the `down.sql` that `migrant new`
+/// creates
+fn is_blank(sql: &str) -> bool {
+    strip_bom(sql).trim().is_empty()
+}
+
 /// Return `true` if `sql` carries `directive` on a comment line. It is matched
 /// case-insensitively as the first token of a `--` line comment, so a trailing
 /// explanation is allowed (`-- migrant:no-transaction (enum add)`).
@@ -125,9 +131,11 @@ fn file_declares(path: &Option<PathBuf>, directive: &str) -> bool {
 /// directions. A file directive takes precedence over the builder flag, so it
 /// works for migrations discovered from disk by the `migrant` CLI.
 ///
-/// *Note:* The down direction is optional. A migration with no down file is a
-/// silent no-op in that direction: reverting it removes its bookkeeping row
-/// without running SQL.
+/// *Note:* The down direction is optional, but a `Down` run fails with
+/// [`Error::EmptyDown`](crate::Error::EmptyDown) at a migration whose down file
+/// is missing or blank, unless
+/// [`allow_empty_down`](crate::Migrator::allow_empty_down) is set. A down file
+/// holding a comment runs, changing nothing.
 #[derive(Clone, Debug)]
 pub struct FileMigration {
     /// The full tag. For a file-discovered migration this is the directory name,
@@ -286,7 +294,10 @@ impl Migratable for FileMigration {
     }
 
     fn defines_down(&self) -> bool {
-        self.down.is_some()
+        // A file that can't be read counts, so that applying it reports why.
+        self.down
+            .as_ref()
+            .is_some_and(|down| std::fs::read_to_string(down).map_or(true, |sql| !is_blank(&sql)))
     }
 }
 
@@ -456,7 +467,7 @@ impl Migratable for EmbeddedMigration {
     }
 
     fn defines_down(&self) -> bool {
-        self.down.is_some()
+        self.down.as_ref().is_some_and(|down| !is_blank(down))
     }
 }
 
@@ -503,11 +514,10 @@ where
 ///
 /// `FnMigration`s are provided a [`ConnConfig`] and given free rein to do as they please.
 ///
-/// Note, `up` and `down` are each optional. A missing function is a silent no-op for that
-/// direction -- for example, applying a `Down` migration whose `down` function was never set
-/// will still mark the migration as un-applied in the migration table, even though no SQL or
-/// code actually ran. There is a noop function available (`migrant_lib::migration::noop`) for
-/// convenience if you want to be explicit about a direction doing nothing.
+/// Note, `up` and `down` are each optional. A missing `up` is a silent no-op. A `Down` run fails
+/// with [`Error::EmptyDown`](crate::Error::EmptyDown) at a migration with no `down`, unless
+/// [`allow_empty_down`](crate::Migrator::allow_empty_down) is set. Pass the noop function
+/// (`migrant_lib::migration::noop`) for a direction that has nothing to do.
 ///
 /// By default the migrator does not wrap a function migration in a transaction, since the
 /// function may open its own connection. A function that only uses the [`ConnConfig`] it is
@@ -882,6 +892,26 @@ mod tests {
             .up(&up)
             .down(&down)
             .defines_down());
+
+        // Blank down-SQL is nothing to run; a comment is a deliberate no-op.
+        for (sql, defined) in [
+            ("", false),
+            (" \r\n\t\n", false),
+            ("\u{feff}\n", false),
+            ("-- nothing to undo\n", true),
+        ] {
+            let embedded = EmbeddedMigration::with_tag("m").down(sql);
+            assert_eq!(embedded.defines_down(), defined, "{sql:?}");
+            std::fs::write(&down, sql).unwrap();
+            let file = FileMigration::with_tag("m").down(&down);
+            assert_eq!(file.defines_down(), defined, "{sql:?}");
+        }
+        assert!(
+            FileMigration::with_tag("m")
+                .down(dir.path().join("nope.sql"))
+                .defines_down(),
+            "applying a file that can't be read reports the error"
+        );
 
         // Programmatic migrations report their down function too, so the
         // predicate means the same thing for every migration type.
