@@ -1914,6 +1914,53 @@ fn migrations_directory_problems_are_reported() {
         .stderr(contains("20200101000000_old").and(contains("nested too deep")));
 }
 
+// CLIMIG-12
+#[test]
+fn reverting_an_empty_down_needs_the_flag() {
+    let dir = sqlite_project();
+    // The blank down.sql that `new` creates, and one that was deleted.
+    new_migration(
+        dir.path(),
+        "no-down",
+        "create table no_down (x integer);",
+        "",
+    );
+    new_migration(dir.path(), "blank", "create table blank (x integer);", "\n");
+    migrant()
+        .current_dir(dir.path())
+        .arg("apply")
+        .assert()
+        .success();
+
+    for args in [
+        &["apply", "--down"][..],
+        &["apply", "--down", "--dry-run"],
+        &["apply", "--down", "--force"],
+        &["redo"],
+    ] {
+        migrant()
+            .current_dir(dir.path())
+            .args(args)
+            .assert()
+            .failure()
+            .stderr(contains("EmptyDown").and(contains("hint: write its down.sql")))
+            .stderr(contains("`--allow-empty-down`"));
+    }
+    migrant()
+        .current_dir(dir.path())
+        .args(["apply", "--down", "--all", "--allow-empty-down"])
+        .assert()
+        .success()
+        .stdout(predicates::str::is_match(r"\[ \] \d{14}_no-down").expect("valid regex"))
+        .stdout(predicates::str::is_match(r"\[ \] \d{14}_blank").expect("valid regex"));
+    migrant()
+        .current_dir(dir.path())
+        .args(["redo", "--allow-empty-down"])
+        .assert()
+        .failure()
+        .stderr(contains("already exists"));
+}
+
 // CLIMIG-1
 #[test]
 fn new_warns_about_a_name_already_in_use() {

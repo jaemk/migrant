@@ -38,9 +38,9 @@ pub fn search_for_settings_file<T: AsRef<Path>>(base: T) -> Option<PathBuf> {
 /// Migration directories are directly in `dir`, are named
 /// `<14-digit-timestamp>_<tag>`, and contain an `up.sql` file. A `.sql` file
 /// anywhere else under `dir` is an error; a `dir` that doesn't exist holds no
-/// migrations. A `down.sql` is optional: a migration without one is a no-op
-/// in the down direction (reverting it removes its bookkeeping row without
-/// running SQL), which is the shape repeatable migrations require. The result
+/// migrations. A `down.sql` is optional: repeatable migrations have none, and
+/// reverting a versioned migration without one fails unless
+/// [`allow_empty_down`](crate::Migrator::allow_empty_down) is set. The result
 /// can be passed to [`Config::use_migrations`] after boxing each one.
 pub fn discover_migrations<T: AsRef<Path>>(dir: T) -> Result<Vec<FileMigration>> {
     search_for_migrations(dir.as_ref())

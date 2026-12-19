@@ -1805,12 +1805,14 @@ fn abc_with_table(table: &str) -> Config {
         .migrations_table(table)
         .build()
         .unwrap();
+    let migration = |tag| {
+        EmbeddedMigration::with_tag(tag)
+            .up("select 1;")
+            .down("-- nothing to undo")
+            .boxed()
+    };
     Config::with_settings(settings)
-        .use_migrations(&[
-            EmbeddedMigration::with_tag("a").up("select 1;").boxed(),
-            EmbeddedMigration::with_tag("b").up("select 1;").boxed(),
-            EmbeddedMigration::with_tag("c").up("select 1;").boxed(),
-        ])
+        .use_migrations(&[migration("a"), migration("b"), migration("c")])
         .unwrap()
 }
 
@@ -2374,6 +2376,63 @@ fn a_removed_repeatable_migration_is_missing_but_consistent() {
     assert!(config.applied_migrations().unwrap()[1].repeatable());
     config.check().expect("runs ignore a removed repeatable");
     assert!(Migrator::with_config(&config).apply().unwrap().is_empty());
+}
+
+// MIGRATOR-13
+#[test]
+fn a_down_run_stops_at_a_migration_with_nothing_to_run() {
+    let config = || {
+        let settings = Settings::configure_sqlite().memory().build().unwrap();
+        let config = Config::with_settings(settings)
+            .use_migrations(&[
+                EmbeddedMigration::with_tag("a")
+                    .up("create table a (x integer);")
+                    .boxed(),
+                EmbeddedMigration::with_tag("b")
+                    .up("create table b (x integer);")
+                    .down("\n")
+                    .boxed(),
+                FnMigration::with_tag("c").up(migrant_lib::noop).boxed(),
+                EmbeddedMigration::with_tag("d")
+                    .up("select 1;")
+                    .down("-- nothing to undo")
+                    .boxed(),
+            ])
+            .unwrap();
+        Migrator::with_config(&config).apply().unwrap();
+        config
+    };
+    let down = |config: &Config| {
+        Migrator::with_config(config)
+            .direction(Direction::Down)
+            .all()
+    };
+
+    // `d` is reverted; `c` has no function, `b` is blank, and `a` has nothing.
+    let stopped = config();
+    let err = down(&stopped).plan().unwrap_err();
+    assert!(err.is_empty_down(), "{err:?}");
+    for force in [
+        ForceMode::Off,
+        ForceMode::AcceptFailures,
+        ForceMode::SkipFailures,
+    ] {
+        let err = down(&stopped).force(force).apply().unwrap_err();
+        assert!(err.is_empty_down(), "{err:?}");
+        assert_eq!(err.tag(), Some("c"));
+    }
+    assert_eq!(applied_tags(&stopped), ["a", "b", "c"]);
+
+    let allowed = config();
+    let report = down(&allowed).allow_empty_down(true).apply().unwrap();
+    assert_eq!(report.tags(), ["d", "c", "b", "a"]);
+    assert!(applied_tags(&allowed).is_empty());
+    assert!(table_exists(&allowed, "a"), "only its record is removed");
+
+    // A fake run only changes the records anyway.
+    let faked = config();
+    let report = down(&faked).fake(true).apply().unwrap();
+    assert_eq!(report.tags(), ["d", "c", "b", "a"]);
 }
 
 #[test]

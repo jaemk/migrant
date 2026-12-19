@@ -52,9 +52,8 @@ re-runs a repeatable migration only under the REPEAT-1 rule (its checksum change
 as any other `Up` run.
 
 Defining a down direction on a repeatable migration is an error, not a silent no-op:
-registration rejects it (REPEAT-7). Because of this the down direction of a file-discovered
-migration is now optional -- `down.sql` may be absent, and a migration with no down file
-reverts by removing its bookkeeping row without running SQL (see MIGTYPE-8).
+registration rejects it (REPEAT-7). A blank `down.sql` defines none (MIGTYPE-8). Because of
+this the down direction of a file-discovered migration is optional (MIGTYPE-9).
 
 ## REPEAT-5
 

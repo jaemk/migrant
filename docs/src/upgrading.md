@@ -48,8 +48,9 @@ missing table.
 - Migrations must be directly in the migrations directory. A nested one (e.g.
   `migrations/archive/<timestamp>_<tag>/`) was found before and is now an error.
   Move it up a level, or out of the migrations directory if it was never applied.
-- `down.sql` is optional. A migration without one removes only its bookkeeping
-  row when reverted.
+- `down.sql` is optional. Reverting a migration whose `down.sql` is missing or
+  blank fails unless `--allow-empty-down` is passed, which removes only its
+  bookkeeping row. A `down.sql` holding a comment needs no flag.
 - `--force` takes a mode: `accept-failures` (bare `--force`) or
   `skip-failures`.
 - An up-to-date database is no longer an error.
@@ -129,6 +130,10 @@ fn seed(conn: ConnConfig) -> Result<(), migrant_lib::BoxError> { ... }
 
 `anyhow::Result<()>` and concrete error types also work.
 
+Reverting a function migration with no `down` is `Error::EmptyDown`. Pass
+`migrant_lib::noop` if there is nothing to undo, or set
+`Migrator::allow_empty_down(true)`.
+
 `FnMigration` is no longer generic, so an up-only migration needs no type
 annotation. It runs outside a transaction unless built with
 `in_transaction()`.
@@ -151,6 +156,9 @@ fn apply_up(&self, conn: ConnConfig) -> Result<(), BoxError> {
 }
 fn tag(&self) -> &str { ... }
 ```
+
+An implementation with an `apply_down` must also return `true` from
+`defines_down()`, or reverting it is `Error::EmptyDown`.
 
 `ConnConfig::execute` runs SQL on the migrator's connection, inside the
 migration's transaction. `with_sqlite_connection`, `with_postgres_client`, and

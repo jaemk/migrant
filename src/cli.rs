@@ -89,6 +89,17 @@ fn allow_checksum_mismatch_arg() -> Arg {
         )
 }
 
+/// `--allow-empty-down`: revert a migration that has nothing to run.
+fn allow_empty_down_arg() -> Arg {
+    Arg::new("allow-empty-down")
+        .long("allow-empty-down")
+        .action(ArgAction::SetTrue)
+        .help(
+            "Revert a migration whose down.sql is missing or blank by only removing its record, \
+             instead of aborting",
+        )
+}
+
 pub fn build_cli() -> Command {
     Command::new("migrant")
         .version(env!("CARGO_PKG_VERSION"))
@@ -286,7 +297,8 @@ pub fn build_cli() -> Command {
                 .arg(rerun_repeatable_arg())
                 .arg(allow_unknown_tags_arg())
                 .arg(allow_out_of_order_arg())
-                .arg(allow_checksum_mismatch_arg()),
+                .arg(allow_checksum_mismatch_arg())
+                .arg(allow_empty_down_arg()),
         )
         .subcommand(
             Command::new("redo")
@@ -304,7 +316,8 @@ pub fn build_cli() -> Command {
                 .arg(rerun_repeatable_arg())
                 .arg(allow_unknown_tags_arg())
                 .arg(allow_out_of_order_arg())
-                .arg(allow_checksum_mismatch_arg()),
+                .arg(allow_checksum_mismatch_arg())
+                .arg(allow_empty_down_arg()),
         )
         .subcommand(
             Command::new("new")

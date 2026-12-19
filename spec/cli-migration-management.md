@@ -86,6 +86,13 @@ drifted, out of order, or missing, except a missing repeatable one, which runs i
 `list`, `status`, `apply`, and `redo` warn on stderr when the migrations directory doesn't
 exist, and otherwise treat it as empty. Coverage: `migrations_directory_problems_are_reported`.
 
+## CLIMIG-12
+
+`apply` and `redo` accept `--allow-empty-down`, which sets `Migrator::allow_empty_down`
+(MIGRATOR-13) for the down run. Without it, `Error::EmptyDown` is followed by a `hint:` line
+naming the flag and the alternative of writing a `down.sql`. Coverage:
+`reverting_an_empty_down_needs_the_flag`.
+
 ## CLIMIG-7
 
 `apply` and `redo` accept `--allow-unknown-tags`, `--allow-out-of-order`, and

@@ -119,6 +119,10 @@ only the most recently applied one, the same as `migrant apply`.
 run when it is the latest applied one. `.plan()` in place of `.apply()` returns
 the `Report` the run would produce without running or recording anything.
 
+A `Down` run fails with `Error::EmptyDown` at a migration that has nothing to run
+in that direction (no down SQL or function, or blank SQL).
+`.allow_empty_down(true)` removes its record instead.
+
 `ForceMode` controls failed-migration handling: `Off` (default) aborts the run,
 `AcceptFailures` continues and records the failed migration as applied,
 `SkipFailures` continues without recording it so the next run retries it.
