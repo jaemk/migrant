@@ -409,6 +409,23 @@ struct RunExclusions<'a> {
     ran_repeatable: &'a HashSet<String>,
 }
 
+/// Which of the migrations a run could attempt it is limited to
+#[derive(Debug, Clone, Copy, Default)]
+struct Selection<'a> {
+    /// Run every repeatable migration, changed or not
+    rerun_repeatable: bool,
+    /// The versioned migration to stop at
+    target: Option<&'a str>,
+    /// The only tags to run
+    only: Option<&'a HashSet<String>>,
+}
+
+impl Selection<'_> {
+    fn allows(&self, tag: &str) -> bool {
+        self.only.is_none_or(|only| only.contains(tag))
+    }
+}
+
 /// How many migrations a run may attempt
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Steps {
@@ -447,6 +464,7 @@ pub struct Migrator {
     allow_empty_down: bool,
     rerun_repeatable: bool,
     target: Option<String>,
+    only: Option<HashSet<String>>,
     observer: Option<Observer>,
 }
 
@@ -501,6 +519,7 @@ impl Migrator {
             allow_empty_down: false,
             rerun_repeatable: false,
             target: None,
+            only: None,
             observer: None,
         }
     }
@@ -614,6 +633,39 @@ impl Migrator {
     /// ```
     pub fn target(mut self, tag: impl Into<String>) -> Self {
         self.target = Some(tag.into());
+        self
+    }
+
+    /// Run only the migrations tagged `tags`, and leave every other one as it is.
+    ///
+    /// An `Up` run applies those that are pending, in the order any run would,
+    /// and a `Down` run reverts those that are applied, most recent first (all
+    /// of them unless [`step`](Migrator::step) is set). Naming migrations that a
+    /// run would not get to yet is how to apply them out of order, so the check
+    /// that [`allow_out_of_order`](Migrator::allow_out_of_order) turns off does
+    /// not apply. The other checks do.
+    ///
+    /// `apply` returns `Error::Tag` when a tag is not an available migration. No
+    /// tags run nothing.
+    ///
+    /// ```rust,no_run
+    /// # fn run(config: &migrant_lib::Config) -> migrant_lib::Result<()> {
+    /// use migrant_lib::{Direction, Migrator};
+    ///
+    /// // revert the latest migration and apply it again
+    /// let reverted = Migrator::with_config(config)
+    ///     .direction(Direction::Down)
+    ///     .apply()?;
+    /// Migrator::with_config(config).only(reverted.tags()).apply()?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn only<I>(mut self, tags: I) -> Self
+    where
+        I: IntoIterator,
+        I::Item: Into<String>,
+    {
+        self.only = Some(tags.into_iter().map(Into::into).collect());
         self
     }
 
@@ -811,7 +863,7 @@ impl Migrator {
         match self.steps {
             Steps::All => None,
             Steps::Max(n) => Some(n),
-            Steps::Default if self.target.is_some() => None,
+            Steps::Default if self.target.is_some() || self.only.is_some() => None,
             Steps::Default => match self.direction {
                 Direction::Up => None,
                 Direction::Down => Some(1),
@@ -892,6 +944,14 @@ impl Migrator {
         let available = Available::new(&migrations);
         if let Some(target) = &self.target {
             Self::check_target(self.direction, &available, &config.applied, target)?;
+        }
+        // The smallest, so the error is the same each time.
+        let unknown = self.only.iter().flatten();
+        if let Some(tag) = unknown
+            .filter(|tag| available.position(tag).is_none())
+            .min()
+        {
+            return Err(Error::tag_error(tag, "not an available migration"));
         }
 
         // Tags that failed under `ForceMode::SkipFailures`, excluded from
@@ -1013,16 +1073,16 @@ impl Migrator {
     ///
     /// A `target` (checked by `check_target`) stops an `Up` run after it and
     /// before the repeatable migrations, and a `Down` run when it is the most
-    /// recently applied migration.
+    /// recently applied migration. `only` passes over every other migration.
     fn next_available<'a>(
         direction: Direction,
         available: &Available<'a>,
         state: &AppliedState<'_>,
         exclusions: RunExclusions<'_>,
         checks: StrictChecks,
-        rerun_repeatable: bool,
-        target: Option<&str>,
+        selection: Selection<'_>,
     ) -> Result<Option<&'a dyn Migratable>> {
+        let target = selection.target;
         Ok(match direction {
             Direction::Up => {
                 Self::check_applied_consistency(available, state, exclusions.skipped, checks)?;
@@ -1034,6 +1094,7 @@ impl Migrator {
                     !available.repeatable[i]
                         && !state.contains(tag)
                         && !exclusions.skipped.contains(tag)
+                        && selection.allows(tag)
                 });
                 if let Some(i) = pending {
                     return Ok(Some(available.get(i)));
@@ -1050,7 +1111,8 @@ impl Migrator {
                         available.repeatable[i]
                             && !exclusions.skipped.contains(tag)
                             && !exclusions.ran_repeatable.contains(tag)
-                            && (rerun_repeatable || state.is_stale(available, i))
+                            && selection.allows(tag)
+                            && (selection.rerun_repeatable || state.is_stale(available, i))
                     })
                     .map(|i| available.get(i))
             }
@@ -1065,7 +1127,7 @@ impl Migrator {
                     if target == Some(tag.as_str()) {
                         break;
                     }
-                    if exclusions.skipped.contains(tag) {
+                    if exclusions.skipped.contains(tag) || !selection.allows(tag) {
                         continue;
                     }
                     match available.position(tag) {
@@ -1212,11 +1274,14 @@ impl Migrator {
             },
             StrictChecks {
                 allow_unknown_tags: self.allow_unknown_tags,
-                allow_out_of_order: self.allow_out_of_order,
+                allow_out_of_order: self.allow_out_of_order || self.only.is_some(),
                 allow_checksum_mismatch: self.allow_checksum_mismatch,
             },
-            self.rerun_repeatable,
-            self.target.as_deref(),
+            Selection {
+                rerun_repeatable: self.rerun_repeatable,
+                target: self.target.as_deref(),
+                only: self.only.as_ref(),
+            },
         )? {
             Some(next) => next,
             None => return Ok(Step::Complete),
@@ -1557,8 +1622,7 @@ mod tests {
             &AppliedState::new(applied, &checksums, &repeatable),
             no_exclusions(skipped, &ran),
             all_checks(),
-            false,
-            None,
+            Selection::default(),
         )
     }
 
@@ -1579,8 +1643,7 @@ mod tests {
             &AppliedState::new(applied, &checksums, &repeatable),
             no_exclusions(&skipped, &ran),
             checks,
-            false,
-            None,
+            Selection::default(),
         )
     }
 
@@ -1620,8 +1683,10 @@ mod tests {
             &AppliedState::new(applied, checksums, &repeatable),
             no_exclusions(&skipped, ran_repeatable),
             all_checks(),
-            rerun_repeatable,
-            None,
+            Selection {
+                rerun_repeatable,
+                ..Selection::default()
+            },
         )
     }
 
@@ -2427,8 +2492,7 @@ mod tests {
             &AppliedState::new(&applied, &checksums, &still_marked_repeatable),
             no_exclusions(&skipped, &ran),
             all_checks(),
-            false,
-            None,
+            Selection::default(),
         )
         .unwrap()
         .expect("expected a down migration");
@@ -2457,8 +2521,7 @@ mod tests {
             &AppliedState::new(&applied, &checksums, &recorded_repeatable),
             no_exclusions(&skipped, &ran),
             all_checks(),
-            false,
-            None,
+            Selection::default(),
         )
         .unwrap()
         .expect("expected a down migration");

@@ -46,6 +46,12 @@ impl Run {
         self.entries.iter().any(|e| e.outcome().is_failure())
     }
 
+    /// The tags whose record the run changed, or for a plan, would change
+    pub fn recorded_tags(&self) -> Vec<String> {
+        let recorded = self.entries.iter().filter(|e| e.outcome().is_recorded());
+        recorded.map(|e| e.tag().to_owned()).collect()
+    }
+
     /// Whether an error ended the run
     pub fn failed(&self) -> bool {
         self.error.is_some()

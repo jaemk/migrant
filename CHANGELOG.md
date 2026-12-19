@@ -3,8 +3,15 @@
 ## [Unreleased]
 ### Changed
 - `self update` only offers a prerelease to a binary that is one
+- `redo` fails before reverting anything when it could not finish, e.g. because another applied
+  migration has changed
 
 ### Fixed
+- `redo` applies the migration it reverted. It applied the first pending one, so with an earlier
+  migration pending it reverted one and applied another, and with the latest migration applied out
+  of order it failed after reverting it
+- `redo --rerun-repeatable` re-runs the repeatable migrations, as does `redo` one that changed. They
+  only ran with `--all`
 - `self update` works in the release binaries. It downloaded the release and failed with `Archive
   extension 'tar' not supported`. Binaries through 1.0.0-rc.7 have to be replaced by hand
 

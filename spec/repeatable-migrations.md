@@ -47,9 +47,8 @@ name on the concrete types, the same split as `no_transaction()` and `use_transa
 ## REPEAT-4
 
 Repeatable migrations are forward-only: they have no meaningful `down`. A `Down` run never
-selects them, so `redo` never reverts one. `redo`'s `Up` phase is an ordinary run, so it
-re-runs a repeatable migration only under the REPEAT-1 rule (its checksum changed), the same
-as any other `Up` run.
+selects them, so `redo` never reverts one. `redo`'s `Up` phase runs a repeatable migration under
+the same rule as any other `Up` run (REPEAT-1: its checksum changed, or REPEAT-12).
 
 Defining a down direction on a repeatable migration is an error, not a silent no-op:
 registration rejects it (REPEAT-7). A blank `down.sql` defines none (MIGTYPE-8). Because of

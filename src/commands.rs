@@ -154,6 +154,47 @@ pub fn warn_missing_migrations_dir(config: &Config) -> Result<()> {
     Ok(())
 }
 
+/// The tags of the repeatable migrations
+pub fn repeatable_tags(config: &Config) -> Result<Vec<String>> {
+    let statuses = config.migration_statuses()?;
+    let repeatable = statuses.iter().filter(|s| s.repeatable() && !s.missing());
+    Ok(repeatable.map(|s| s.tag().to_owned()).collect())
+}
+
+/// Fail if, once a `redo` has reverted the migrations tagged `reverting`,
+/// applying them again would fail because of another applied migration.
+pub fn check_redo(
+    config: &Config,
+    reverting: &[String],
+    allow_unknown_tags: bool,
+    allow_checksum_mismatch: bool,
+) -> Result<()> {
+    for status in config.migration_statuses()? {
+        if status.repeatable() || reverting.iter().any(|tag| tag == status.tag()) {
+            continue;
+        }
+        let (problem, flag) = if status.missing() && !allow_unknown_tags {
+            ("is not in the migrations directory", "--allow-unknown-tags")
+        } else if status.drifted() && !allow_checksum_mismatch {
+            (
+                "has changed since it was applied",
+                "--allow-checksum-mismatch",
+            )
+        } else {
+            continue;
+        };
+        return Err(format!(
+            "Nothing was reverted, because the applied migration `{}` {}. Pass `{}` to redo \
+             anyway",
+            status.tag(),
+            problem,
+            flag
+        )
+        .into());
+    }
+    Ok(())
+}
+
 /// Print an `apply --dry-run` plan
 pub fn print_plan(plan: &Run) {
     let verb = match plan.direction {

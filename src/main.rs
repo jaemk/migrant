@@ -310,24 +310,29 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             let rerun_repeatable = matches.get_flag("rerun-repeatable");
 
             warn_redo_skips_repeatable(&config, rerun_repeatable)?;
-            // Without `--all`, redo reverts and re-applies one migration.
-            let steps = |migrator: Migrator| {
-                let migrator = lock_timeout(migrator, matches);
-                if all {
-                    migrator.all()
-                } else {
-                    migrator.step(1)
-                }
-            };
-
-            let down = steps(Migrator::with_config(&config))
+            let down = lock_timeout(Migrator::with_config(&config), matches)
+                .direction(Direction::Down)
                 .force(force)
                 .synchronized(!no_sync)
                 .allow_unknown_tags(allow_unknown_tags)
                 .allow_out_of_order(allow_out_of_order)
                 .allow_checksum_mismatch(allow_checksum_mismatch)
                 .allow_empty_down(matches.get_flag("allow-empty-down"));
-            let down = output::apply(down, Direction::Down, quiet);
+            // Without `--all`, redo reverts and re-applies one migration.
+            let down = if all { down.all() } else { down.step(1) };
+            // Find out what would stop either half before reverting anything.
+            let plan = output::plan(&down, Direction::Down);
+            let down = if plan.failed() {
+                plan
+            } else {
+                commands::check_redo(
+                    &config,
+                    &plan.recorded_tags(),
+                    allow_unknown_tags,
+                    allow_checksum_mismatch,
+                )?;
+                output::apply(down, Direction::Down, quiet)
+            };
             if json && down.failed() {
                 output::print_redo_json(&down, None)?;
             }
@@ -337,19 +342,31 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
                 commands::list(&config)?;
             }
 
-            let up = steps(Migrator::with_config(&config))
+            let up = lock_timeout(Migrator::with_config(&config), matches)
                 .force(force)
                 .synchronized(!no_sync)
                 .rerun_repeatable(rerun_repeatable)
                 .allow_unknown_tags(allow_unknown_tags)
                 .allow_out_of_order(allow_out_of_order)
                 .allow_checksum_mismatch(allow_checksum_mismatch);
+            let up = if all {
+                up.all()
+            } else {
+                // What was reverted, which needn't be the first pending
+                // migration, and then the repeatable ones that are due.
+                let mut tags = down.recorded_tags();
+                tags.extend(commands::repeatable_tags(&config)?);
+                up.only(tags)
+            };
             let up = output::apply(up, Direction::Up, quiet);
             if json {
                 output::print_redo_json(&down, Some(&up))?;
             }
             let up = up.finished()?;
             if !quiet {
+                if down.entries.is_empty() && up.entries.is_empty() {
+                    println!("Nothing to redo");
+                }
                 commands::list(&config.reload()?)?;
             }
             if down.has_failures() || up.has_failures() {
