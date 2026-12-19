@@ -152,20 +152,47 @@ nothing itself. Every run also logs each migration through the `log` crate.
 
 Every `Config` and `Migrator` method that touches the database blocks. The
 postgres driver runs its own tokio runtime, so calling one from a tokio runtime
-thread panics with "Cannot start a runtime from within a runtime". With the
-`tokio` feature, `Config::setup_async` and `Migrator::apply_async` run on tokio's
-blocking thread pool:
+thread panics with "Cannot start a runtime from within a runtime". The `tokio`
+feature adds methods that run on tokio's blocking thread pool:
 
 ```rust
-config.setup_async().await?;
+config.check_async().await?;
 let report = Migrator::with_config(&config).apply_async().await?;
 ```
+
+- `Migrator`: `apply_async`, `plan_async`
+- `Config`: `setup_async`, `reload_async`, `check_async`,
+  `migration_statuses_async`, `applied_migrations_async`,
+  `pending_migrations_async`
 
 The async methods close a server database connection before returning. The
 postgres client also blocks when it is dropped, so a `Config` holding a live
 postgres connection must not be dropped on a runtime thread. For anything else,
 wrap the call, and the last use of the `Config`, in
 `tokio::task::spawn_blocking`. A `Config` is cheap to clone into the closure.
+
+## Querying with the same connection
+
+`Config::with_sqlite_connection`, `with_postgres_client`, and `with_mysql_conn`
+run a closure with the connection migrations are applied on, e.g. to check data
+after a run without connecting again:
+
+```rust
+let users: i64 = config.with_postgres_client(|client| {
+    Ok(client.query_one("select count(*) from users", &[])?.get(0))
+})?;
+```
+
+They return `Result<T, BoxError>`, and `Error::Config` for a different database.
+The `Config` can't be used to reach the database inside the closure. When the
+closure fails, a transaction it left open on postgres or mysql is rolled back.
+
+## Serialization
+
+`Report`, `ReportEntry`, `MigrationStatus`, `AppliedMigration`, `Direction`,
+`MigrationOutcome`, and `DbKind` implement `serde::Serialize`. Durations are in
+milliseconds and times in unix seconds. A `MigrationStatus` has the fields of a
+row of `migrant status --format json`.
 
 ## Errors
 
@@ -188,7 +215,8 @@ if let Some(e) = err
 ```
 
 `Error`, `Config`, `Migrator`, and `Report` are `Send + Sync`, so a `Config` can
-be moved to or shared with another thread.
+be moved to or shared with another thread. A `Config` is also `UnwindSafe`: one
+used inside `std::panic::catch_unwind` still works after a migration panics.
 
 `synchronized` controls the advisory lock, and `lock_timeout(duration)` fails a
 run with `Error::LockTimeout` instead of waiting longer for it; see
@@ -200,8 +228,8 @@ see [Migration types](migration-types.md) and [Transactions](transactions.md).
 The path `:memory:` (via `Settings::configure_sqlite().memory()`) selects an
 in-memory database. Its entire state lives in one connection, which the `Config`
 keeps alive and shares with its clones, so migrations and later queries see the
-same database. A function migration reaches it with
-`ConnConfig::sqlite_connection()`.
+same database. Application code reaches it with `Config::with_sqlite_connection`,
+and a function migration with `ConnConfig::with_sqlite_connection`.
 
 See the [examples](https://github.com/jaemk/migrant/tree/main/migrant_lib/examples)
 for complete programs.

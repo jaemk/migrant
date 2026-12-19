@@ -1,4 +1,4 @@
-//! `Config::setup_async` and `Migrator::apply_async` from a tokio runtime.
+//! The `*_async` methods of `Config` and `Migrator` from a tokio runtime.
 #![cfg(all(feature = "tokio", feature = "sqlite"))]
 
 use migrant_lib::{Config, Direction, EmbeddedMigration, Migrator, Settings};
@@ -17,9 +17,14 @@ async fn sqlite_applies_and_reverts_from_a_runtime_thread() {
         .use_migrations(migrations())
         .unwrap();
     assert!(config.setup_async().await.unwrap());
+    let plan = Migrator::with_config(&config).plan_async().await.unwrap();
+    assert_eq!(plan.tags(), ["async-create-widgets"]);
 
     let report = Migrator::with_config(&config).apply_async().await.unwrap();
     assert_eq!(report.tags(), ["async-create-widgets"]);
+    // Reloading keeps the in-memory database.
+    let config = config.reload_async().await.unwrap();
+    assert!(config.migration_statuses_async().await.unwrap()[0].applied());
     let report = Migrator::with_config(&config)
         .direction(Direction::Down)
         .apply_async()
@@ -71,6 +76,21 @@ async fn postgres_applies_from_a_runtime_thread() {
         .allow_unknown_tags(true)
         .apply_async()
         .await;
+    // Queried here, and checked once the migration is reverted.
+    let queries = async {
+        let config = config.reload_async().await?;
+        let _ = config.check_async().await;
+        Migrator::with_config(&config)
+            .allow_unknown_tags(true)
+            .plan_async()
+            .await?;
+        Ok::<_, migrant_lib::Error>((
+            config.applied_migrations_async().await?,
+            config.migration_statuses_async().await?,
+            config.pending_migrations_async().await?,
+        ))
+    }
+    .await;
     let reverted = Migrator::with_config(&config)
         .direction(Direction::Down)
         .allow_unknown_tags(true)
@@ -78,4 +98,8 @@ async fn postgres_applies_from_a_runtime_thread() {
         .await;
     assert_eq!(applied.unwrap().tags(), ["async-create-widgets"]);
     assert_eq!(reverted.unwrap().tags(), ["async-create-widgets"]);
+    let (applied, statuses, pending) = queries.unwrap();
+    assert!(applied.iter().any(|m| m.tag() == "async-create-widgets"));
+    assert!(statuses[0].applied());
+    assert!(pending.is_empty(), "{pending:?}");
 }

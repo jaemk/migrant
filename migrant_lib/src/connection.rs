@@ -4,7 +4,7 @@ The database context passed to migrations
 use crate::errors::*;
 #[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
 use crate::migratable::BoxError;
-use crate::{Config, DbKind};
+use crate::{Config, DbKind, Direction};
 
 /// The database a migration is applied to.
 ///
@@ -31,11 +31,29 @@ use crate::{Config, DbKind};
 #[derive(Debug, Clone, Copy)]
 pub struct ConnConfig<'a> {
     config: &'a Config,
+    tag: &'a str,
+    direction: Direction,
 }
 
 impl<'a> ConnConfig<'a> {
-    pub(crate) fn new(config: &'a Config) -> Self {
-        Self { config }
+    pub(crate) fn new(config: &'a Config, tag: &'a str, direction: Direction) -> Self {
+        Self {
+            config,
+            tag,
+            direction,
+        }
+    }
+
+    /// The tag of the migration being run, so one function can serve several
+    /// migrations
+    pub fn tag(&self) -> &'a str {
+        self.tag
+    }
+
+    /// The direction the migration is being run in, so one function can serve
+    /// both
+    pub fn direction(&self) -> Direction {
+        self.direction
     }
 
     /// The `Config` being migrated
@@ -103,17 +121,7 @@ impl<'a> ConnConfig<'a> {
         &self,
         f: impl FnOnce(&rusqlite::Connection) -> std::result::Result<T, BoxError>,
     ) -> std::result::Result<T, BoxError> {
-        self.config.with_raw_conn(|conn| match conn {
-            crate::drivers::DbConnection::Sqlite(sqlite) => {
-                let handle = sqlite.handle();
-                let conn = handle
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                f(&conn)
-            }
-            #[allow(unreachable_patterns)]
-            _ => Err(self.wrong_backend("sqlite").into()),
-        })
+        self.config.lend_sqlite(f)
     }
 
     /// Run `f` with the migrator's postgres client.
@@ -134,11 +142,7 @@ impl<'a> ConnConfig<'a> {
         &self,
         f: impl FnOnce(&mut postgres::Client) -> std::result::Result<T, BoxError>,
     ) -> std::result::Result<T, BoxError> {
-        self.config.with_raw_conn(|conn| match conn {
-            crate::drivers::DbConnection::Postgres(pg) => f(&mut pg.client),
-            #[allow(unreachable_patterns)]
-            _ => Err(self.wrong_backend("postgres").into()),
-        })
+        self.config.lend_postgres(f)
     }
 
     /// Run `f` with the migrator's mysql connection.
@@ -157,19 +161,6 @@ impl<'a> ConnConfig<'a> {
         &self,
         f: impl FnOnce(&mut mysql::Conn) -> std::result::Result<T, BoxError>,
     ) -> std::result::Result<T, BoxError> {
-        self.config.with_raw_conn(|conn| match conn {
-            crate::drivers::DbConnection::MySql(my) => f(&mut my.conn),
-            #[allow(unreachable_patterns)]
-            _ => Err(self.wrong_backend("mysql").into()),
-        })
-    }
-
-    #[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
-    fn wrong_backend(&self, wanted: &str) -> Error {
-        Error::Config(format!(
-            "Cannot get a {} connection for database-type: {}",
-            wanted,
-            self.database_type()
-        ))
+        self.config.lend_mysql(f)
     }
 }

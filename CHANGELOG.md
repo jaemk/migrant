@@ -40,6 +40,8 @@
   `Re-applying`), instead of the path of its file. A failure that `--force` continues past is
   printed to stderr
 - `setup` says when it is done. It printed nothing
+- Postgres connections show as `migrant` in `pg_stat_activity`, unless the connection parameters set
+  an `application_name`
 - A failed postgres migration is reported with the server's message, detail, hint, context, and the
   line of the SQL it failed at. It was only `db error`. A failed connection is reported with its
   cause

@@ -105,4 +105,15 @@ migration directory are logged as a warning and ignored. A migrations directory 
 exist holds no migrations. Symlinked migration directories are followed. Coverage: unit tests in
 `migrant_lib/src/ops.rs`.
 
-Coverage: `migrant_lib/tests/sqlite.rs`, `server_dbs.rs`, `reload_memory.rs`.
+## MIGTYPE-13
+
+`ConnConfig::tag()` and `ConnConfig::direction()` return the tag and direction of the migration
+being run.
+
+## MIGTYPE-14
+
+`FnMigration::up_closure` and `down_closure` are `up` and `down` with the error type fixed to
+`BoxError`, so a closure using `?` needs no type annotation for its argument or its error.
+
+Coverage: `migrant_lib/tests/sqlite.rs`, `server_dbs.rs`, `reload_memory.rs`. MIGTYPE-13 and
+MIGTYPE-14: `sqlite.rs` `a_closure_migration_knows_its_tag_and_direction`.
