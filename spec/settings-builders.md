@@ -84,7 +84,7 @@ Every settings builder takes `migrations_table(name)`, and `Migrant.toml` the
 `Config::migrations_table()` returns it. The name is one or more of `[a-z0-9_]`, at most 63
 characters, not starting with a digit; postgres also accepts `schema.table` with both parts in
 that form. Any other name is `Error::Config` from `build()` or `Settings::from_file`. The
-advisory lock key does not depend on the table name.
+advisory lock is per table (LOCK-9).
 
 Coverage: `migrant_lib/tests/server_dbs.rs`, `sqlite.rs`; unit tests in
 `migrant_lib/src/config/builders.rs`. SETTIN-8: unit tests in

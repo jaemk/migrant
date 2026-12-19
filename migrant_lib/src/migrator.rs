@@ -250,6 +250,9 @@ impl Report {
 enum Step {
     /// A migration was attempted
     Ran(ReportEntry),
+    /// Nothing was attempted: another process changed the applied state the
+    /// migration was selected from
+    Stale,
     /// No further migration is available in this direction.
     Complete,
 }
@@ -470,6 +473,10 @@ impl Migrator {
     /// each migration through the `log` crate (`info` when it runs, `warn`
     /// when a `force` mode continues past a failure).
     ///
+    /// [`Progress::Started`] comes after the migration's transaction began. On
+    /// sqlite that holds the write lock, so `f` can't write to the same database
+    /// through another connection then.
+    ///
     /// ```rust,no_run
     /// # fn run(config: &migrant_lib::Config) -> migrant_lib::Result<()> {
     /// use migrant_lib::{Migrator, Progress};
@@ -586,8 +593,12 @@ impl Migrator {
     /// migrators -- for example several application instances booting at once --
     /// apply migrations one at a time instead of racing. The lock is released
     /// when the run finishes, and automatically by the database if the process
-    /// dies mid-run. Sqlite has no cross-process migration concurrency to guard
-    /// against, so this setting has no effect there.
+    /// dies mid-run.
+    ///
+    /// Sqlite has no such lock, so this setting has no effect there. Each
+    /// migration's transaction instead takes the database's write lock and
+    /// checks that no other process has applied the migration meanwhile. A
+    /// migration that runs outside a transaction is not protected.
     ///
     /// Disable it only when an outer mechanism already serializes migrations.
     pub fn synchronized(mut self, synchronized: bool) -> Self {
@@ -599,8 +610,10 @@ impl Migrator {
     /// with [`Error::LockTimeout`] before anything is applied. Default is to
     /// wait as long as another run holds it.
     ///
-    /// Has no effect on sqlite or when [`synchronized`](Self::synchronized) is
-    /// off.
+    /// On sqlite this bounds each wait for another connection's lock on the
+    /// database, so a run can time out after applying some migrations. On a
+    /// server database it has no effect when
+    /// [`synchronized`](Self::synchronized) is off.
     pub fn lock_timeout(mut self, timeout: Duration) -> Self {
         self.lock_timeout = Some(timeout);
         self
@@ -761,8 +774,8 @@ impl Migrator {
         // migrators (e.g. several app instances booting at once) serialize
         // instead of racing. Acquire it *before* re-reading applied state so we
         // observe any migrations a peer committed while we were waiting and
-        // don't re-run them. Sqlite has no such lock (and no cross-process
-        // concurrency), so it skips the lock.
+        // don't re-run them. Sqlite has no such lock; there each migration takes
+        // the write lock and re-checks the applied state (see `begin_step`).
         let lock = if !plan && self.synchronized && config.database_type() != DbKind::Sqlite {
             config.acquire_migration_lock(self.lock_timeout)?;
             Some(MigrationLock::new(&config))
@@ -779,9 +792,12 @@ impl Migrator {
         // run creates it, as `setup` would; a `Down` run reads it as nothing
         // applied. This runs under the lock so concurrent migrators don't race
         // to create it.
-        if !plan && self.direction == Direction::Up && !config.migration_table_exists()? {
+        if !plan
+            && self.direction == Direction::Up
+            && !config.wait_while_locked(self.lock_timeout, || config.migration_table_exists())?
+        {
             info!("Creating the `{}` table", config.migrations_table());
-            config.setup()?;
+            config.wait_while_locked(self.lock_timeout, || config.setup())?;
         }
 
         // Re-read applied state from the database on the (locked) connection.
@@ -790,12 +806,17 @@ impl Migrator {
         // changed -- the whole run must stay on the connection the lock was
         // acquired on. It also means consumers don't need to remember to call
         // `Config::reload` themselves before applying.
-        config.refresh_applied()?;
+        if plan {
+            config.refresh_applied()?;
+        } else {
+            config.refresh_applied_waiting(self.lock_timeout)?;
+        }
 
         // The available set and the applied state are read once per run. The
         // run's own bookkeeping writes keep the applied state current (see
         // `record_tag`), and the advisory lock keeps other migrators out, so
-        // nothing needs re-reading between steps.
+        // nothing needs re-reading between steps. The exception is sqlite, where
+        // a step reports the state as `Stale`.
         let migrations = Self::available_migrations(&config)?;
         let available = Available::new(&migrations);
         if let Some(target) = &self.target {
@@ -828,6 +849,14 @@ impl Migrator {
                         ran_repeatable.insert(entry.tag.clone());
                     }
                     report.push(entry);
+                }
+                Step::Stale => {
+                    config.refresh_applied_waiting(self.lock_timeout)?;
+                    // A down run would pass a target that is no longer applied.
+                    if let Some(target) = &self.target {
+                        Self::check_target(self.direction, &available, &config.applied, target)?;
+                    }
+                    continue;
                 }
                 Step::Complete => break,
             }
@@ -1147,14 +1176,19 @@ impl Migrator {
         let rerun = repeatable && config.recorded_checksums.contains_key(&tag);
         let verb = if rerun { "Re-applying" } else { "Applying" };
         let description = next.description(self.direction);
-        info!("{}[{}]: {}", verb, self.direction, description);
-        self.emit(&Progress::Started {
-            tag: &tag,
-            direction: self.direction,
-            description: &description,
-            rerun,
-        });
-        self.print(&format!("{}[{}]: {}", verb, self.direction, description));
+        let announce = || {
+            info!("{}[{}]: {}", verb, self.direction, description);
+            self.emit(&Progress::Started {
+                tag: &tag,
+                direction: self.direction,
+                description: &description,
+                rerun,
+            });
+            self.print(&format!("{}[{}]: {}", verb, self.direction, description));
+        };
+        let Some(transaction) = self.begin_step(config, next)? else {
+            return Ok(Step::Stale);
+        };
 
         let started = Instant::now();
         let entry = |tag: String, outcome, error| {
@@ -1174,22 +1208,16 @@ impl Migrator {
             repeatable,
         };
         if self.fake {
+            announce();
             self.println("  ✓ (fake)");
             self.record_tag(config, &record)?;
             return Ok(entry(tag, MigrationOutcome::Faked, None));
         }
 
-        // Wrap the migration's SQL and its bookkeeping row in one transaction so
-        // they commit or roll back together, per direction (see
-        // `Migratable::use_transaction`).
-        let transaction = if next.use_transaction(self.direction) {
-            Some(config.begin_transaction()?)
-        } else {
-            None
-        };
         // A panic resumes once the transaction is rolled back, so it can't leave
         // it open on the connection this `Config` shares with its clones.
         let applied = panic::catch_unwind(AssertUnwindSafe(|| {
+            announce();
             self.apply_and_record(config, next, &record, transaction)
         }));
         let applied = match applied {
@@ -1248,6 +1276,38 @@ impl Migrator {
         }
     }
 
+    /// Open the transaction that wraps the migration's SQL and its bookkeeping
+    /// row, so they commit or roll back together, unless the migration opts out
+    /// for this direction (see `Migratable::use_transaction`) or is only being
+    /// recorded.
+    ///
+    /// Returns the transaction's id, or `None` if `next` was selected from an
+    /// applied state that is out of date. That happens on sqlite, where no lock
+    /// covers the run: another migrator can apply or revert migrations until the
+    /// transaction takes the write lock. A migration without a transaction is
+    /// checked too, but nothing holds off another migrator after the check.
+    fn begin_step(
+        &self,
+        config: &Config,
+        next: &dyn Migratable,
+    ) -> Result<Option<Option<Option<i64>>>> {
+        let transaction = if !self.fake && next.use_transaction(self.direction) {
+            let id = config.wait_while_locked(self.lock_timeout, || config.begin_transaction())?;
+            Some(id)
+        } else {
+            None
+        };
+        if config.database_type() != DbKind::Sqlite {
+            return Ok(Some(transaction));
+        }
+        let changed =
+            config.wait_while_locked(self.lock_timeout, || config.applied_state_changed());
+        if !matches!(changed, Ok(false)) && transaction.is_some() {
+            config.rollback_transaction();
+        }
+        Ok((!changed?).then_some(transaction))
+    }
+
     /// Apply the migration in the current direction and write its bookkeeping
     /// row, then commit the `transaction` the caller opened for both, if any (the
     /// id from [`Config::begin_transaction`]). On an error the caller rolls back.
@@ -1284,7 +1344,7 @@ impl Migrator {
     /// Record the migration outside a transaction, in the table and in
     /// `config`'s applied state
     fn record_tag(&self, config: &mut Config, record: &Record<'_>) -> Result<()> {
-        self.write_record(config, record)?;
+        config.wait_while_locked(self.lock_timeout, || self.write_record(config, record))?;
         self.note_record(config, record);
         Ok(())
     }
