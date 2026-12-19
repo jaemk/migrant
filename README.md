@@ -114,8 +114,8 @@ The library and the CLI are versioned and released separately, triggered by push
 - `lib-v<version>` publishes `migrant_macros` and `migrant_lib` to crates.io. The tag must match the version in
   `migrant_lib/Cargo.toml` and `migrant_macros/Cargo.toml`, which move together.
 - `cli-v<version>` publishes `migrant` to crates.io and builds release binaries
-  (linux gnu/musl, macos x86_64/aarch64, windows) attached to a GitHub release.
-  The tag must match the version in `Cargo.toml`.
+  (linux gnu/musl x86_64/aarch64, macos x86_64/aarch64, windows) attached to a GitHub release
+  with their checksums. The tag must match the version in `Cargo.toml`.
 
 When both change, tag `lib-v*` first so the published CLI can resolve its `migrant_lib` dependency.
 
@@ -127,4 +127,5 @@ See [CONTRIBUTING](https://github.com/jaemk/migrant/blob/main/CONTRIBUTING.md)
 
 ### Docker
 
-An image with the binary installed is available at `jaemk/migrant:latest`
+`docker run --rm -v "$PWD:/project" jaemk/migrant status` runs the CLI on the project in the current
+directory. See [Install](./docs/src/install.md#docker).
