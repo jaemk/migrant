@@ -60,9 +60,17 @@ for each migration `Migrator::plan` (MIGRATOR-12) selects, marking repeatable on
 
 ## CLIMIG-5
 
-`migrant redo` unapplies then reapplies the latest migration (`--down` then up); `--all`
-redoes all applied migrations. Down-migrations run in reverse application order. `redo` warns
-when it will not revert applied repeatable migrations (see
+`migrant redo` unapplies the latest migration, then applies it again with `Migrator::only`
+(MIGRATOR-14), whether or not an earlier migration is pending or a later one is applied. The up half
+also covers the repeatable migrations (REPEAT-4). `--all` reverts every applied migration and then
+applies every migration. Down-migrations run in reverse application order.
+
+It fails before reverting anything when the plan of the down half fails, or when another applied
+migration is missing or has changed, which would fail the up half, unless `--allow-unknown-tags` or
+`--allow-checksum-mismatch` is given. With nothing applied it prints `Nothing to redo`. Coverage:
+`redo_applies_what_it_reverted`, `redo_reverts_nothing_when_it_could_not_apply_it_again`.
+
+`redo` warns when it will not revert applied repeatable migrations (see
 [repeatable-migrations.md](repeatable-migrations.md) REPEAT-13).
 
 ## CLIMIG-6

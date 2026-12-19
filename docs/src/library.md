@@ -120,7 +120,8 @@ Migrator::with_config(&config)
 By default an `Up` run applies every pending migration and a `Down` run reverts
 only the most recently applied one, the same as `migrant apply`.
 `.target("create-users")` stops an `Up` run after that migration, or a `Down`
-run when it is the latest applied one. `.plan()` in place of `.apply()` returns
+run when it is the latest applied one. `.only(["add-email"])` runs just the named
+migrations, also out of order. `.plan()` in place of `.apply()` returns
 the `Report` the run would produce without running or recording anything.
 
 A `Down` run fails with `Error::EmptyDown` at a migration that has nothing to run

@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+### Added
+- `Migrator::only(tags)` limits a run to the named migrations
+
 ## [1.0.0-rc.7]
 ### Added
 - `Config::applied_migrations()` returns the migrations the database records as applied, in the

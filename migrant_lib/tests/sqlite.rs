@@ -2064,6 +2064,47 @@ fn target_stops_an_up_run_after_the_tag_and_a_down_run_at_it() {
     assert_eq!(report.tags(), ["c"], "`step` still bounds the run");
 }
 
+// MIGRATOR-14
+#[test]
+fn only_runs_the_named_migrations() {
+    let config = abc_config();
+    let up = || Migrator::with_config(&config);
+    let down = || up().direction(Direction::Down);
+
+    // Out of order, without opting out of that check, and in definition order.
+    assert_eq!(up().only(["c", "a"]).apply().unwrap().tags(), ["a", "c"]);
+    assert!(up().apply().unwrap_err().is_migration_ordering());
+    assert_eq!(up().only(["b", "c"]).plan().unwrap().tags(), ["b"]);
+    assert!(up().only(Vec::<String>::new()).apply().unwrap().is_empty());
+    assert_eq!(up().only(["b"]).apply().unwrap().tags(), ["b"]);
+
+    // `b` was applied last, so a down run would revert it first.
+    assert_eq!(
+        down().only(["a", "c"]).step(1).apply().unwrap().tags(),
+        ["c"]
+    );
+    assert_eq!(down().only(["a", "b"]).apply().unwrap().tags(), ["b", "a"]);
+    assert_eq!(config.pending_migrations().unwrap(), ["a", "b", "c"]);
+
+    let err = up().only(["a", "missing"]).apply().unwrap_err();
+    assert!(err.is_tag(), "{err:?}");
+    assert_eq!(err.tag(), Some("missing"));
+    assert_eq!(config.pending_migrations().unwrap(), ["a", "b", "c"]);
+}
+
+#[test]
+fn only_covers_repeatable_migrations() {
+    let settings = Settings::configure_sqlite().memory().build().unwrap();
+    let config = repeatable_config(&settings, "insert into roles (name) values ('admin');");
+    let up = || Migrator::with_config(&config);
+    let run = |tag: &str| up().only([tag]).apply().unwrap();
+    assert_eq!(run("create-roles").tags(), ["create-roles"]);
+    assert_eq!(run("seed-roles").tags(), ["seed-roles"]);
+    assert!(run("seed-roles").is_empty());
+    let rerun = up().only(["seed-roles"]).rerun_repeatable(true);
+    assert_eq!(rerun.apply().unwrap().tags(), ["seed-roles"]);
+}
+
 #[test]
 fn target_must_be_an_available_versioned_migration() {
     let config = abc_config();

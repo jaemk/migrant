@@ -123,8 +123,11 @@ command.
   and leaves its changes in place.
 
 `migrant redo [--all] [--format <text|json>] [--force[=<mode>]] [--no-sync | --lock-timeout <SECS>] [--rerun-repeatable] [--allow-unknown-tags] [--allow-out-of-order] [--allow-checksum-mismatch] [--allow-empty-down]`
-: Shortcut for the latest `down` then `up`. Useful while iterating on a migration
-  you are still writing. `--all` redoes every applied migration. `--no-sync`
+: Revert the latest migration and apply it again. Useful while iterating on a
+  migration you are still writing. Other pending migrations stay pending.
+  `--all` reverts every applied migration and then applies every migration. It
+  reverts nothing when it could not apply it again because another applied
+  migration has changed or is missing. `--no-sync`
   disables the advisory lock for both the down and up runs, and `--lock-timeout`
   bounds the wait for it in each. Repeatable
   migrations are forward-only, so the down phase skips them and targets the most

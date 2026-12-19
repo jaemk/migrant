@@ -163,6 +163,16 @@ reverted. It is a check, not a failure, so `force` modes don't continue past it.
 bookkeeping row. A `fake` run is not checked. `plan()` is. Coverage: `migrant_lib/tests/sqlite.rs`
 `a_down_run_stops_at_a_migration_with_nothing_to_run`.
 
+## MIGRATOR-14
+
+`only(tags)` limits a run in either direction to the migrations with those tags, versioned and
+repeatable, in the order the run would take them. A pending migration it doesn't name is neither
+applied nor in the way: the out-of-order check (MIGRATOR-7) is off, and the other checks are not. A
+`Down` run reverts all of them unless `step` is set. A tag that is not an available migration is
+`Error::Tag` before anything runs, and an empty list runs nothing. It combines with `target`.
+Coverage: `migrant_lib/tests/sqlite.rs` `only_runs_the_named_migrations`,
+`only_covers_repeatable_migrations`.
+
 Coverage: `migrant_lib/tests/sqlite.rs`, `server_dbs.rs`, `reload_memory.rs`,
 `tests/migrant.rs`; unit tests in `migrant_lib/src/migrator.rs`. MIGRATOR-1 entries:
 `migrant_lib/tests/sqlite.rs` `force_accept_failures_records_failed_migration`,

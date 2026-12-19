@@ -2491,6 +2491,7 @@ fn reverting_an_empty_down_needs_the_flag() {
         &["apply", "--down", "--dry-run"],
         &["apply", "--down", "--force"],
         &["redo"],
+        &["redo", "--all"],
     ] {
         migrant()
             .current_dir(dir.path())
@@ -2509,10 +2510,84 @@ fn reverting_an_empty_down_needs_the_flag() {
         .stdout(predicates::str::is_match(r"\[ \] \d{14}_blank").expect("valid regex"));
     migrant()
         .current_dir(dir.path())
-        .args(["redo", "--allow-empty-down"])
+        .arg("apply")
         .assert()
         .failure()
         .stderr(contains("already exists"));
+}
+
+// CLIMIG-5
+#[test]
+fn redo_applies_what_it_reverted() {
+    let dir = sqlite_project();
+    let migration = |stamp: &str, name: &str| {
+        let up = format!("create table {name} (x integer);");
+        raw_migration(dir.path(), stamp, name, &up, &format!("drop table {name};"));
+    };
+    let run = |args: &[&str]| migrant().current_dir(dir.path()).args(args).assert();
+    run(&["redo"])
+        .success()
+        .stdout(contains("Nothing to redo\n"));
+    migration("20200101000000", "a");
+    migration("20200103000000", "c");
+    run(&["redo"])
+        .success()
+        .stdout(contains("Nothing to redo\n").and(contains("[✓]").not()));
+    run(&["apply"]).success();
+
+    // An earlier migration is pending, and stays that way.
+    migration("20200102000000", "b");
+    run(&["redo"]).success().stdout(
+        contains("Reverting: 20200103000000_c  ✓\n")
+            .and(contains("Applying: 20200103000000_c  ✓\n"))
+            .and(contains("Applying: 20200102000000_b").not()),
+    );
+
+    // Applied late, it is the latest, and comes before an applied migration.
+    run(&["apply", "--allow-out-of-order"]).success();
+    run(&["redo"]).success().stdout(
+        contains("Reverting: 20200102000000_b  ✓\n")
+            .and(contains("Applying: 20200102000000_b  ✓\n")),
+    );
+    run(&["status", "--check"]).success();
+
+    let seed = "-- migrant:repeatable\ninsert into a values (1);";
+    raw_migration(dir.path(), "20200104000000", "seed", seed, "");
+    run(&["apply"]).success();
+    run(&["redo"])
+        .success()
+        .stdout(contains("Re-applying").not());
+    run(&["redo", "--rerun-repeatable"])
+        .success()
+        .stdout(contains("Re-applying: 20200104000000_seed  ✓\n"));
+}
+
+// CLIMIG-5
+#[test]
+fn redo_reverts_nothing_when_it_could_not_apply_it_again() {
+    let dir = sqlite_project();
+    for (stamp, name) in [("20200101000000", "a"), ("20200102000000", "b")] {
+        raw_migration(dir.path(), stamp, name, "select 1;", "--");
+    }
+    let run = |args: &[&str]| migrant().current_dir(dir.path()).args(args).assert();
+    run(&["apply"]).success();
+
+    // Changing the migration to redo is what `redo` is for.
+    raw_migration(dir.path(), "20200102000000", "b", "select 2;", "--");
+    run(&["redo"]).success();
+
+    raw_migration(dir.path(), "20200101000000", "a", "select 2;", "--");
+    run(&["redo"]).code(1).stdout("").stderr(
+        contains("`20200101000000_a` has changed").and(contains("--allow-checksum-mismatch")),
+    );
+    run(&["redo", "--allow-checksum-mismatch"]).success();
+
+    remove_migration(dir.path(), "a");
+    run(&["redo"]).code(1).stdout("").stderr(
+        contains("`20200101000000_a` is not in the migrations directory")
+            .and(contains("--allow-unknown-tags")),
+    );
+    run(&["redo", "--allow-unknown-tags"]).success();
 }
 
 // CLIMIG-1
