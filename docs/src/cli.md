@@ -63,7 +63,7 @@ its own directory.
   marked `[!]`. `--check` exits with status 2 when anything is pending or `apply`
   would fail one of its consistency checks, for CI and deploy gates.
 
-`migrant apply [--down] [--step <N> | --all] [--to <TAG>] [--dry-run] [--force[=<mode>]] [--fake] [--no-sync | --lock-timeout <SECS>] [--rerun-repeatable] [--allow-unknown-tags] [--allow-out-of-order] [--allow-checksum-mismatch]`
+`migrant apply [--down] [--step <N> | --all] [--to <TAG>] [--dry-run] [--force[=<mode>]] [--fake] [--no-sync | --lock-timeout <SECS>] [--rerun-repeatable] [--allow-unknown-tags] [--allow-out-of-order] [--allow-checksum-mismatch] [--allow-empty-down]`
 : Apply every pending migration. `--down` reverts instead of applying, and
   defaults to a single migration. `--step N` limits either direction to N, and
   `--all` runs every remaining one (`--down --all` reverts everything).
@@ -82,12 +82,14 @@ its own directory.
   the run, applying nothing, when another run holds that lock for longer than
   SECS seconds; without it the run waits. On SQLite it bounds each wait for
   another connection's lock on the database. `--rerun-repeatable` re-runs
-  every repeatable migration even if its SQL is unchanged. The three `--allow-*` flags
-  each bypass one otherwise-fatal consistency check: an applied tag missing from
-  the migration set, a migration applied out of order, and an already-applied
-  migration whose SQL has changed since it was recorded.
+  every repeatable migration even if its SQL is unchanged. The `--allow-*` flags
+  each bypass one otherwise-fatal check: an applied tag missing from the
+  migration set, a migration applied out of order, an already-applied migration
+  whose SQL has changed since it was recorded, and reverting a migration whose
+  `down.sql` is missing or blank. The last only removes the migration's record
+  and leaves its changes in place.
 
-`migrant redo [--all] [--force[=<mode>]] [--no-sync | --lock-timeout <SECS>] [--rerun-repeatable] [--allow-unknown-tags] [--allow-out-of-order] [--allow-checksum-mismatch]`
+`migrant redo [--all] [--force[=<mode>]] [--no-sync | --lock-timeout <SECS>] [--rerun-repeatable] [--allow-unknown-tags] [--allow-out-of-order] [--allow-checksum-mismatch] [--allow-empty-down]`
 : Shortcut for the latest `down` then `up`. Useful while iterating on a migration
   you are still writing. `--all` redoes every applied migration. `--no-sync`
   disables the advisory lock for both the down and up runs, and `--lock-timeout`

@@ -7,8 +7,13 @@
   `out_of_order`, per row and as counts
 - `list`, `status`, `apply`, and `redo` warn when the migrations directory doesn't exist
 - `new` warns when another migration has the same name
+- `apply --allow-empty-down` and `redo --allow-empty-down` revert a migration whose `down.sql` is
+  missing or blank by only removing its record
 
 ### Changed
+- `apply --down` and `redo` fail at a migration whose `down.sql` is missing or blank. They removed
+  its record and left its changes in place, so the next `apply` failed. A `down.sql` holding a
+  comment is enough to say there is nothing to undo
 - Only directories directly in the migrations directory are migrations. They were found at any
   depth; a `.sql` file nested deeper is now an error
 - `status --check` exits with status 2 for an applied migration that is not in the migrations
