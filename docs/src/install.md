@@ -7,8 +7,10 @@ portable (musl) builds.
 
 ## Binary releases
 
-Pre-built binaries for Linux (gnu and musl), macOS (x86_64 and aarch64), and
-Windows are attached to each [GitHub release](https://github.com/jaemk/migrant/releases).
+Pre-built binaries for Linux (gnu and musl) and macOS, each for x86_64 and
+aarch64, and for Windows are attached to each
+[GitHub release](https://github.com/jaemk/migrant/releases), with their sha256
+checksums in `SHA256SUMS`. The musl binaries are static.
 Release binaries are built with all three database backends and the `update`
 feature, so they can self-update:
 
@@ -29,17 +31,24 @@ cargo install migrant --features sqlite
 cargo install migrant --features 'postgres sqlite mysql update'
 ```
 
-Note that a `cargo install` without the `update` feature cannot self-update, and
-the `postgres` driver needs its dev library (`libpq-dev`). The `sqlite` feature
-bundles SQLite.
+Note that a `cargo install` without the `update` feature cannot self-update. On
+Linux the `postgres` and `mysql` features need the OpenSSL headers (`libssl-dev`)
+unless `vendored-openssl` is enabled too. The `sqlite` feature bundles SQLite.
 
 ## Docker
 
-An image with the binary installed is published as `jaemk/migrant:latest`:
+An image for amd64 and arm64 is published as `jaemk/migrant:latest`. Its
+entrypoint is `migrant`, and it runs in `/project`, so mount the directory with
+your `Migrant.toml` there:
 
 ```sh
-docker run --rm jaemk/migrant:latest migrant --help
+docker run --rm -v "$PWD:/project" jaemk/migrant status
 ```
+
+It runs as user 10001, which can read a mounted project but usually not write to
+it. For `new`, or a SQLite database in the project, run it as yourself with
+`--user "$(id -u):$(id -g)"`. Add `-e DATABASE_URL` for each variable that the
+settings file refers to.
 
 ## As a library
 

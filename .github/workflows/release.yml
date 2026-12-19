@@ -15,11 +15,18 @@ name: release
 # library while the `cli-v*` run builds and releases).
 #
 # crates.io publishes come last in each run because they cannot be undone.
+#
+# A pull request that changes the release files only builds the binaries and the
+# Docker image, and runs them.
 on:
   push:
     tags:
       - "lib-v*"
       - "cli-v*"
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - "docker/**"
 
 env:
   CARGO_TERM_COLOR: always
@@ -30,7 +37,7 @@ permissions:
 jobs:
   # --- library release (lib-v*) ---------------------------------------------
   publish-lib:
-    if: startsWith(github.ref_name, 'lib-v')
+    if: github.event_name == 'push' && startsWith(github.ref_name, 'lib-v')
     environment: Release
     runs-on: ubuntu-latest
     permissions:
@@ -82,7 +89,7 @@ jobs:
   # Build all target binaries first. Nothing here is irreversible, so a build
   # failure never leaves a partial release behind.
   build-cli:
-    if: startsWith(github.ref_name, 'cli-v')
+    if: github.event_name == 'pull_request' || startsWith(github.ref_name, 'cli-v')
     strategy:
       fail-fast: false
       matrix:
@@ -92,6 +99,12 @@ jobs:
             features: sqlite,postgres,mysql,update
           - target: x86_64-unknown-linux-musl
             os: ubuntu-latest
+            features: sqlite,postgres,mysql,update,vendored-openssl
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            features: sqlite,postgres,mysql,update
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
             features: sqlite,postgres,mysql,update,vendored-openssl
           - target: x86_64-apple-darwin
             os: macos-latest
@@ -108,26 +121,39 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - name: Verify tag matches crate version
-        if: matrix.os != 'windows-latest'
+      - name: Name the release, and verify a tag matches the crate version
+        id: release
+        shell: bash
         run: |
-          tag_version="${GITHUB_REF_NAME#cli-v}"
           crate_version="$(cargo metadata --no-deps --format-version 1 \
-            | jq -r '.packages[] | select(.name == "migrant") | .version')"
-          echo "tag: $tag_version, crate: $crate_version"
-          test "$tag_version" = "$crate_version"
+            | jq -r '.packages[] | select(.name == "migrant") | .version' | tr -d '\r')"
+          echo "ref: $GITHUB_REF_NAME, crate: $crate_version"
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            test "$GITHUB_REF_NAME" = "cli-v$crate_version"
+          fi
+          echo "name=migrant-cli-v$crate_version-${{ matrix.target }}" >> "$GITHUB_OUTPUT"
       - name: Install musl tools
-        if: matrix.target == 'x86_64-unknown-linux-musl'
+        if: endsWith(matrix.target, '-musl')
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
       - name: Build
         run: cargo build --release --locked --target ${{ matrix.target }} --features ${{ matrix.features }}
+        env:
+          CC_aarch64_unknown_linux_musl: musl-gcc
+          # gcc's outline atomics call into glibc, which a musl build doesn't have.
+          CFLAGS_aarch64_unknown_linux_musl: -mno-outline-atomics
+      - name: Run the binary
+        # The macOS runner is aarch64.
+        if: matrix.target != 'x86_64-apple-darwin'
+        shell: bash
+        run: |
+          "target/${{ matrix.target }}/release/migrant" --version
       - name: Package (unix)
         if: matrix.os != 'windows-latest'
         run: |
-          name="migrant-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          name="${{ steps.release.outputs.name }}"
           mkdir "$name"
           cp "target/${{ matrix.target }}/release/migrant" "$name/"
           cp README.md LICENSE "$name/"
@@ -136,7 +162,7 @@ jobs:
         if: matrix.os == 'windows-latest'
         shell: pwsh
         run: |
-          $name = "migrant-$env:GITHUB_REF_NAME-${{ matrix.target }}"
+          $name = "${{ steps.release.outputs.name }}"
           New-Item -ItemType Directory -Path $name
           Copy-Item "target/${{ matrix.target }}/release/migrant.exe" $name
           Copy-Item README.md,LICENSE $name
@@ -153,7 +179,7 @@ jobs:
 
   # Assemble the GitHub release from the pre-built artifacts. Reversible.
   github-release:
-    if: startsWith(github.ref_name, 'cli-v')
+    if: github.event_name == 'push' && startsWith(github.ref_name, 'cli-v')
     needs: build-cli
     permissions:
       contents: write
@@ -165,6 +191,9 @@ jobs:
           pattern: dist-*
           path: dist
           merge-multiple: true
+      - name: Write the checksums
+        working-directory: dist
+        run: sha256sum migrant-* | tee SHA256SUMS
       - name: Compute release kind
         id: kind
         run: |
@@ -181,10 +210,37 @@ jobs:
           files: |
             dist/migrant-*.tar.gz
             dist/migrant-*.zip
+            dist/SHA256SUMS
 
-  # Build and push the Docker image from the released musl binary. Reversible.
+  # Build the Docker image for each platform on a runner of that platform, and
+  # run it.
+  docker-check:
+    if: github.event_name == 'pull_request'
+    needs: build-cli
+    strategy:
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download the static binaries
+        uses: actions/download-artifact@v8
+        with:
+          pattern: dist-*-linux-musl
+          path: dist
+          merge-multiple: true
+      - run: bash docker/stage.sh dist
+      - run: docker build -t migrant docker
+      - name: Run the image
+        run: |
+          docker run --rm migrant | grep -q 'Usage: migrant'
+          docker run --rm migrant --version
+          test "$(docker run --rm --entrypoint id migrant -u)" = 10001
+          docker run --rm -v "$PWD/migrant_lib/migrations/managed:/project:ro" migrant check .
+
+  # Build and push the Docker image from the released musl binaries. Reversible.
   docker-publish:
-    if: startsWith(github.ref_name, 'cli-v')
+    if: github.event_name == 'push' && startsWith(github.ref_name, 'cli-v')
     needs: github-release
     environment: Release
     runs-on: ubuntu-latest
@@ -202,6 +258,13 @@ jobs:
             *) tags="${tags},jaemk/migrant:latest" ;;
           esac
           echo "tags=${tags}" >> "$GITHUB_OUTPUT"
+      - name: Download the static binaries
+        uses: actions/download-artifact@v8
+        with:
+          pattern: dist-*-linux-musl
+          path: dist
+          merge-multiple: true
+      - run: bash docker/stage.sh dist
       - uses: docker/setup-buildx-action@v3
       - name: Log in to Docker Hub
         uses: docker/login-action@v3
@@ -212,9 +275,8 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: docker
+          platforms: linux/amd64,linux/arm64
           push: true
-          build-args: |
-            MIGRANT_VERSION=${{ github.ref_name }}
           tags: ${{ steps.tags.outputs.tags }}
 
   # crates.io publish is last: it cannot be undone. Runs after the binaries are
@@ -222,7 +284,7 @@ jobs:
   # version is on the crates.io index. It does not depend on the Docker push, so
   # a Docker Hub failure never blocks publishing `migrant` to crates.io.
   publish-cli:
-    if: startsWith(github.ref_name, 'cli-v')
+    if: github.event_name == 'push' && startsWith(github.ref_name, 'cli-v')
     needs: github-release
     environment: Release
     runs-on: ubuntu-latest

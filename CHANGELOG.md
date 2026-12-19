@@ -26,10 +26,14 @@
 - `apply` warns when an `up.sql` is blank
 - `tui` shows the state and SQL of the selected migration, and `t` applies through it, or reverts
   what was applied after it
+- Release binaries for aarch64 Linux (gnu and musl), and a `SHA256SUMS` file on each GitHub release
+- The Docker image is also built for arm64
 - The error for a database this binary was built without says which features it has and how to
   install one with the missing feature
 
 ### Changed
+- The Docker image's entrypoint is `migrant`, so `docker run jaemk/migrant migrant apply` is now
+  `docker run jaemk/migrant apply`. It runs as user 10001 instead of root, in `/project`
 - Postgres and mysql connections use TLS when the server offers it, without verifying the
   certificate, unless `sslmode` or `ssl-mode` says otherwise. They never did
 - A relative `ssl_cert_file` resolves against the directory of `Migrant.toml`
