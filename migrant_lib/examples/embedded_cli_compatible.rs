@@ -26,9 +26,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // This needs to happen before any call to `Config::use_migrations`
     let config = Config::with_settings(settings).use_cli_compatible_tags(true);
 
-    // Initialize database migrations table
-    config.setup()?;
-
     // Define macro to embed cli compatible migrations
     macro_rules! make_migration {
         ($tag:expr) => {

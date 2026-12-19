@@ -49,7 +49,8 @@ println!("applied {} migration(s)", report.len());
 
 `Migrator::apply`, `migration_statuses`, and `pending_migrations` read applied
 state from the database themselves. `Config::reload()` is only needed to pick up
-changes to a settings file.
+changes to a settings file. `Config::setup()` is only needed to create the
+migrations table, or check the connection, ahead of a run.
 
 ## Settings builders
 

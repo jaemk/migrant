@@ -46,7 +46,8 @@ Note: `migrant self update` only works when the binary was built with the `updat
 
 By default `migrant` builds without any database features, so at least one of `postgres` / `sqlite` / `mysql`
 is required for a useful binary.
-Some drivers require their dev libraries (`postgresql`: `libpq-dev`); the `sqlite` feature bundles sqlite.
+On Linux, `postgres` and `mysql` need the OpenSSL headers (`libssl-dev`), unless `vendored-openssl` is enabled too.
+The `sqlite` feature bundles sqlite.
 [Self update](https://github.com/jaemk/self_update) functionality (updating to the latest GitHub release) is available behind the `update` feature.
 The binary releases are built with all features.
 
