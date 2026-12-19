@@ -58,6 +58,8 @@ missing table.
 - An unknown key in `Migrant.toml`, or one for a different database, is an error.
 - Commands other than `init` error when no `Migrant.toml` is found, instead of
   starting interactive setup.
+- The Docker image's entrypoint is `migrant`: `docker run jaemk/migrant apply`, not
+  `docker run jaemk/migrant migrant apply`. It runs as user 10001 in `/project`.
 
 ## Library
 
