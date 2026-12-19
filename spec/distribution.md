@@ -4,16 +4,19 @@ Docker image, cross-platform release binaries, and vendored-openssl static build
 
 ## DISTRI-1
 
-A pre-built docker image is published as `jaemk/migrant:latest` (built from
-`docker/Dockerfile`).
+A pre-built docker image for amd64 and arm64 is published as `jaemk/migrant:latest` (built from
+`docker/Dockerfile`, with the musl binaries of DISTRI-2). Its entrypoint is `migrant`, with `--help`
+as the default argument. It runs as user 10001 in `/project`.
 
 ## DISTRI-2
 
-Release binaries are built for Linux (gnu and musl), macOS (x86_64 and aarch64), and
-Windows via CI workflows.
+Release binaries are built for Linux (gnu and musl, x86_64 and aarch64), macOS (x86_64 and
+aarch64), and Windows (x86_64) via CI workflows. The GitHub release has their sha256 checksums in
+`SHA256SUMS`.
 
 ## DISTRI-3
 
 The `vendored-openssl` cargo feature statically links OpenSSL for portable builds.
 
-Coverage: exercised by CI build workflows, not by repo tests.
+Coverage: exercised by CI build workflows, not by repo tests. A pull request that changes the
+release workflow or `docker/` builds and runs the binaries and the image without publishing them.
