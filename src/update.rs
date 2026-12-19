@@ -11,34 +11,27 @@ const API_URL: &str = "https://api.github.com";
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// CLI release tags are prefixed (`cli-v<version>`) to distinguish them from
-/// library releases (`lib-v<version>`), so the latest CLI release is resolved
-/// here instead of relying on self_update's plain-semver tag handling.
+/// library releases (`lib-v<version>`).
 const TAG_PREFIX: &str = "cli-v";
 
 /// Where the binary is in a release archive: the release workflow packs a
-/// directory named after the archive. `{{ version }}` is the release's tag.
-const PATH_IN_ARCHIVE: &str = "migrant-{{ version }}-{{ target }}/{{ bin }}";
+/// directory named after the archive. `{{ version }}` is without the tag prefix.
+const PATH_IN_ARCHIVE: &str = "migrant-cli-v{{ version }}-{{ target }}/{{ bin }}";
 
-/// Find the release to update to among a set of release tags, returning the
-/// version with the tag prefix stripped.
+/// Find the version to update to among the released ones.
 ///
 /// A prerelease is only considered when `current` is one itself.
 ///
 /// GitHub releases are normally listed newest-first, but a backport (e.g.
-/// `cli-v0.14.1`) published after a newer release (e.g. `cli-v0.15.0`) can
-/// still appear first in the list. Rather than relying on list order, every
-/// `cli-v*` entry is compared and the maximum is returned. Tags without the
-/// prefix (such as `lib-v*` library releases) are ignored.
-fn latest_cli_release<'a, I>(tags: I, current: &str) -> Result<Option<&'a str>>
+/// 0.14.1) published after a newer release (e.g. 0.15.0) can still appear first
+/// in the list, so every version is compared.
+fn latest_version<'a, I>(versions: I, current: &str) -> Result<Option<&'a str>>
 where
     I: IntoIterator<Item = &'a str>,
 {
     let is_prerelease = |version: &str| version.contains('-');
     let mut max: Option<&'a str> = None;
-    for tag in tags {
-        let Some(version) = tag.strip_prefix(TAG_PREFIX) else {
-            continue;
-        };
+    for version in versions {
         if is_prerelease(version) && !is_prerelease(current) {
             continue;
         }
@@ -62,29 +55,21 @@ pub fn update(no_confirm: bool, quiet: bool) -> Result<()> {
 
 /// Update from the GitHub API at `api_url`, as if this were version `current`
 fn update_from(api_url: &str, current: &str, builder: &mut github::UpdateBuilder) -> Result<()> {
-    let releases = github::ReleaseList::configure()
-        .repo_owner(REPO_OWNER)
-        .repo_name(REPO_NAME)
-        .with_url(api_url)
-        .build()?
-        .fetch()?;
-    let Some(latest) = latest_cli_release(releases.iter().map(|r| r.version.as_str()), current)?
-    else {
-        println!("No `{}*` releases available", TAG_PREFIX);
-        return Ok(());
-    };
-    if !bump_is_greater(current, latest)? {
-        println!("Already up to date [v{}]!", current);
-        return Ok(());
-    }
     builder
         .repo_owner(REPO_OWNER)
         .repo_name(REPO_NAME)
-        .with_url(api_url)
+        .api_base_url(api_url)
+        .tag_prefix(TAG_PREFIX)
         .bin_name("migrant")
         .bin_path_in_archive(PATH_IN_ARCHIVE)
-        .target_version_tag(&format!("{}{}", TAG_PREFIX, latest))
-        .current_version(current)
+        .current_version(current);
+    let newer = builder.build()?.get_newer_releases()?;
+    let Some(latest) = latest_version(newer.all().iter().map(|r| r.version()), current)? else {
+        println!("Already up to date [v{}]!", current);
+        return Ok(());
+    };
+    builder
+        .release_tag(format!("{}{}", TAG_PREFIX, latest))
         .build()?
         .update()?;
     println!("Updated to {}!", latest);
@@ -100,31 +85,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_greatest_cli_release_is_picked_in_any_order() {
-        for (tags, latest) in [
+    fn the_greatest_version_is_picked_in_any_order() {
+        for (versions, latest) in [
             // A backport published after the newer release can be listed first.
-            (&["cli-v0.14.1", "cli-v0.15.0"][..], Some("0.15.0")),
-            (&["cli-v0.15.0", "cli-v0.14.1"], Some("0.15.0")),
-            (
-                &["lib-v2.0.0", "cli-v0.14.0", "cli-v0.13.0"],
-                Some("0.14.0"),
-            ),
-            (&["lib-v1.0.0", "v0.13.0"], None),
+            (&["0.14.1", "0.15.0"][..], Some("0.15.0")),
+            (&["0.15.0", "0.14.1"], Some("0.15.0")),
             (&[], None),
         ] {
-            let found = latest_cli_release(tags.iter().copied(), "0.14.0").unwrap();
-            assert_eq!(found, latest, "{tags:?}");
+            let found = latest_version(versions.iter().copied(), "0.14.0").unwrap();
+            assert_eq!(found, latest, "{versions:?}");
         }
     }
 
     #[test]
     fn a_prerelease_is_only_offered_to_a_prerelease() {
-        let tags = ["cli-v1.1.0-rc.2", "cli-v1.1.0-rc.1", "cli-v1.0.1"];
-        let latest = |current| latest_cli_release(tags, current).unwrap();
+        let versions = ["1.1.0-rc.2", "1.1.0-rc.1", "1.0.1"];
+        let latest = |current| latest_version(versions, current).unwrap();
         assert_eq!(latest("1.0.0"), Some("1.0.1"));
         assert_eq!(latest("1.1.0-rc.1"), Some("1.1.0-rc.2"));
         assert_eq!(
-            latest_cli_release(["cli-v1.0.0-rc.9", "cli-v1.0.0"], "1.0.0-rc.8").unwrap(),
+            latest_version(["1.0.0-rc.9", "1.0.0"], "1.0.0-rc.8").unwrap(),
             Some("1.0.0")
         );
     }
@@ -172,6 +152,12 @@ mod tests {
                 { "name": format!("{name}.{extension}"), "url": format!("{url}/archive") },
             ],
         });
+        // Newer than the CLI release, and not for this binary.
+        let library = serde_json::json!({
+            "tag_name": "lib-v9.0.0",
+            "created_at": "2026-01-02T00:00:00Z",
+            "assets": [],
+        });
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let mut stream = stream.unwrap();
@@ -180,9 +166,9 @@ mod tests {
                 while lines.next().is_some_and(|line| !line.unwrap().is_empty()) {}
                 let path = request.split(' ').nth(1).unwrap();
                 let body = match path.split('?').next().unwrap() {
-                    "/repos/jaemk/migrant/releases" => {
-                        serde_json::json!([release]).to_string().into_bytes()
-                    }
+                    "/repos/jaemk/migrant/releases" => serde_json::json!([library, release])
+                        .to_string()
+                        .into_bytes(),
                     "/archive" => archive.clone(),
                     path if path == format!("/repos/jaemk/migrant/releases/tags/{tag}") => {
                         release.to_string().into_bytes()

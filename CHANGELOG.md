@@ -21,6 +21,8 @@
   `--allow-empty-up`
 - `redo` fails before reverting anything when it could not finish, e.g. because another applied
   migration has changed
+- Update `self_update` to 1.4 and with it `zip` to 9, for the security advisories against `zip`
+  before 9.0.5
 
 ### Fixed
 - `redo` applies the migration it reverted. It applied the first pending one, so with an earlier
