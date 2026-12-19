@@ -1,16 +1,17 @@
 # Troubleshooting
 
-## `__migrant_migrations` table is missing
-
-Run `migrant setup` (or `Config::setup()` in the library) before applying
-migrations. It verifies credentials and creates the tracking table.
-
-## A column is missing from `__migrant_migrations` after upgrading
+## The `__migrant_migrations` table was created by an older version
 
 migrant 0.x through 1.0.0-rc.2 created the tracking table with a single `tag`
-column. Run `migrant setup` (or `Config::setup()`) once to upgrade it in place;
-applied tags are kept, in the order they were recorded. Other commands do not
-upgrade the table.
+column. `migrant apply` (or a library run) upgrades it in place, as does
+`migrant setup` (or `Config::setup()`). Applied tags are kept, in the order they
+were recorded. `status`, `list`, and other commands that only read report the
+error until then.
+
+## The table "exists but is not a migrations table"
+
+`migrations_table` names a table migrant did not create. Set it to a name nothing
+else uses.
 
 ## An applied migration is "not among the available migrations" after upgrading
 

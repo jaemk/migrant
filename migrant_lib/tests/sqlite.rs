@@ -1852,6 +1852,100 @@ fn setup_upgrades_a_legacy_custom_migrations_table() {
     assert_eq!(report.tags(), ["b", "c"]);
 }
 
+/// `abc_with_table` with its bookkeeping table replaced by running `sql`
+fn abc_with_table_from(sql: &str) -> Config {
+    let config = abc_with_table("schema_history");
+    let handle = config.sqlite_connection().unwrap();
+    handle.lock().unwrap().execute_batch(sql).unwrap();
+    config
+}
+
+// BACKEND-10
+#[test]
+fn a_run_upgrades_a_table_from_an_older_version() {
+    let legacy = "create table schema_history(tag text unique);
+         insert into schema_history (tag) values ('a'), ('b');";
+
+    let config = abc_with_table_from(legacy);
+    let up = Migrator::with_config(&config).apply().unwrap();
+    assert_eq!(up.tags(), ["c"]);
+    assert_eq!(applied_tags(&config), ["a", "b", "c"]);
+
+    let config = abc_with_table_from(legacy);
+    let down = Migrator::with_config(&config)
+        .direction(Direction::Down)
+        .apply()
+        .unwrap();
+    assert_eq!(down.tags(), ["b"]);
+    assert_eq!(applied_tags(&config), ["a"]);
+
+    // Reading doesn't upgrade it, and says what does.
+    let config = abc_with_table_from(legacy);
+    for err in [
+        config.migration_statuses().unwrap_err(),
+        config.reload().unwrap_err(),
+        Migrator::with_config(&config).plan().unwrap_err(),
+    ] {
+        assert!(err.is_migration(), "{err:?}");
+        assert!(err.to_string().contains("migrant setup"), "{err}");
+    }
+}
+
+// BACKEND-10
+#[test]
+fn a_table_with_columns_from_a_newer_version_works() {
+    let config = abc_with_table("schema_history");
+    config.setup().unwrap();
+    let handle = config.sqlite_connection().unwrap();
+    handle
+        .lock()
+        .unwrap()
+        .execute_batch("alter table schema_history add column added_in_1_x text default 'x';")
+        .unwrap();
+    assert!(!config.setup().unwrap());
+    let up = Migrator::with_config(&config).apply().unwrap();
+    assert_eq!(up.tags(), ["a", "b", "c"]);
+    let down = Migrator::with_config(&config)
+        .direction(Direction::Down)
+        .apply()
+        .unwrap();
+    assert_eq!(down.tags(), ["c"]);
+    let kept: i64 = handle
+        .lock()
+        .unwrap()
+        .query_row(
+            "select count(*) from schema_history where added_in_1_x = 'x'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(kept, 2);
+}
+
+// BACKEND-10
+#[test]
+fn a_migrations_table_naming_another_table_is_an_error() {
+    let config = abc_with_table_from(
+        "create table schema_history(id integer primary key, tag text, title text);
+         insert into schema_history (tag, title) values ('rust', 'a post');",
+    );
+    for err in [
+        Migrator::with_config(&config).apply().unwrap_err(),
+        config.setup().unwrap_err(),
+        config.migration_statuses().unwrap_err(),
+    ] {
+        assert!(err.is_config(), "{err:?}");
+        assert!(err.to_string().contains("not a migrations table"), "{err}");
+    }
+    let handle = config.sqlite_connection().unwrap();
+    let title: String = handle
+        .lock()
+        .unwrap()
+        .query_row("select title from schema_history", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(title, "a post");
+}
+
 /// A config for the database file at `path`, with its own connection
 fn file_config(path: &std::path::Path, migrations: &[Box<dyn Migratable>]) -> Config {
     let settings = Settings::configure_sqlite()

@@ -228,6 +228,55 @@ fn assert_repeatable_reruns_in_place(settings: &Settings) {
     );
 }
 
+/// BACKEND-10: a run upgrades a migrations table created by an older version,
+/// works with one a newer version added a column to, and concurrent `setup`
+/// calls on a database without one all succeed. `execute` runs SQL on the same
+/// database. Backend-agnostic, so it runs as a phase of both end-to-end tests.
+fn assert_table_versions(settings: &Settings, mut execute: impl FnMut(&str)) {
+    let config = Config::with_settings(settings.clone())
+        .use_migrations(&[
+            EmbeddedMigration::with_tag("a")
+                .up("select 1;")
+                .down("select 1;")
+                .boxed(),
+            EmbeddedMigration::with_tag("b")
+                .up("select 1;")
+                .down("select 1;")
+                .boxed(),
+        ])
+        .unwrap();
+
+    let barrier = std::sync::Barrier::new(4);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                let config = Config::with_settings(settings.clone());
+                // Connect first, so the calls overlap.
+                config.migration_statuses().ok();
+                barrier.wait();
+                config.setup().unwrap();
+            });
+        }
+    });
+
+    execute("drop table __migrant_migrations");
+    execute("create table __migrant_migrations(tag varchar(512) unique)");
+    execute("insert into __migrant_migrations (tag) values ('a')");
+    let err = config.migration_statuses().unwrap_err();
+    assert!(err.to_string().contains("migrant setup"), "{err}");
+    let report = Migrator::with_config(&config).apply().unwrap();
+    assert_eq!(report.tags(), ["b"]);
+
+    execute("alter table __migrant_migrations add column added_in_1_x varchar(8) default 'x'");
+    for direction in [Direction::Down, Direction::Up] {
+        let report = Migrator::with_config(&config)
+            .direction(direction)
+            .apply()
+            .unwrap();
+        assert_eq!(report.tags(), ["b"]);
+    }
+}
+
 /// Drop the migration table so the next run starts from a clean database.
 #[cfg(feature = "postgres")]
 fn drop_pg_migration_table(conn_str: &str) {
@@ -290,6 +339,10 @@ fn postgres_end_to_end() {
     // drop any leftover table from an earlier interrupted run
     drop_pg_migration_table(&conn_str);
     apply_and_unapply(&settings);
+    drop_pg_migration_table(&conn_str);
+    // older and newer migrations tables phase, same database
+    let mut client = postgres::Client::connect(&conn_str, postgres::NoTls).unwrap();
+    assert_table_versions(&settings, |sql| client.batch_execute(sql).unwrap());
     drop_pg_migration_table(&conn_str);
     // schema (checksum/applied_at) + recorded-order phase, same database
     assert_pg_schema_records_checksum_and_order(&conn_str, &settings);
@@ -902,6 +955,12 @@ fn mysql_end_to_end() {
     // drop any leftover table from an earlier interrupted run
     drop_mysql_migration_table(&conn_str);
     apply_and_unapply(&settings);
+    drop_mysql_migration_table(&conn_str);
+    // older and newer migrations tables phase, same database
+    let mut client = mysql::Conn::new(mysql::Opts::from_url(&conn_str).unwrap()).unwrap();
+    assert_table_versions(&settings, |sql| {
+        mysql::prelude::Queryable::query_drop(&mut client, sql).unwrap()
+    });
     drop_mysql_migration_table(&conn_str);
     // schema (checksum/applied_at) + recorded-order phase, same database
     assert_mysql_schema_records_checksum_and_order(&conn_str, &settings);

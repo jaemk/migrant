@@ -5,7 +5,7 @@ use std::borrow::Cow;
 
 use mysql::{prelude::Queryable, Conn, Opts};
 
-use super::{lock_digest, missing_columns, render, sql, AppliedRecord, TableSetup, DEFAULT_TABLE};
+use super::{lock_digest, render, sql, AppliedRecord, TableSetup, TableState, DEFAULT_TABLE};
 use crate::errors::*;
 use crate::macros::{bail, err};
 
@@ -57,27 +57,20 @@ impl MySqlConn {
         render(statement, &self.table)
     }
 
-    pub(crate) fn migration_table_exists(&mut self) -> Result<bool> {
-        let stmt = self.sql(sql::MYSQL_MIGRATION_TABLE_EXISTS);
-        let rows: Vec<u32> = self.conn.query(&*stmt).driver()?;
-        if rows.len() != 1 {
-            bail!(
-                Migration,
-                "Migration table check: expected 1 returned row, got {}",
-                rows.len()
-            )
-        }
-        Ok(rows[0] == 1)
+    pub(crate) fn table_state(&mut self) -> Result<TableState> {
+        let columns = self.table_columns()?;
+        TableState::of(&self.table, &columns)
     }
 
     pub(crate) fn setup_migration_table(&mut self) -> Result<TableSetup> {
-        if !self.migration_table_exists()? {
-            let stmt = self.sql(sql::MYSQL_CREATE_TABLE);
-            self.conn.query_drop(&*stmt).driver()?;
-            return Ok(TableSetup::Created);
-        }
-        if missing_columns(&self.table_columns()?).is_empty() {
-            return Ok(TableSetup::Current);
+        match self.table_state()? {
+            TableState::Missing => {
+                let stmt = self.sql(sql::MYSQL_CREATE_TABLE);
+                self.conn.query_drop(&*stmt).driver()?;
+                return Ok(TableSetup::Created);
+            }
+            TableState::Current => return Ok(TableSetup::Current),
+            TableState::Outdated(_) => {}
         }
         // MySQL DDL commits implicitly, so a transaction can't guard the
         // upgrade. The migration advisory lock serializes concurrent setups
@@ -95,10 +88,9 @@ impl MySqlConn {
 
     /// Add the columns missing from a table created by an older version
     fn upgrade_table(&mut self) -> Result<TableSetup> {
-        let missing = missing_columns(&self.table_columns()?);
-        if missing.is_empty() {
+        let TableState::Outdated(missing) = self.table_state()? else {
             return Ok(TableSetup::Current);
-        }
+        };
         for (column, stmt) in sql::MYSQL_ADD_COLUMNS {
             if missing.contains(&column) {
                 let stmt = self.sql(stmt);
@@ -255,17 +247,14 @@ mod tests {
         conn.execute_batch("drop table if exists __migrant_migrations;")
             .unwrap();
 
-        assert!(
-            !conn.migration_table_exists().unwrap(),
-            "no table before setup"
-        );
+        assert_eq!(TableState::Missing, conn.table_state().unwrap());
         assert_eq!(TableSetup::Created, conn.setup_migration_table().unwrap());
         assert_eq!(
             TableSetup::Current,
             conn.setup_migration_table().unwrap(),
             "setup idempotent"
         );
-        assert!(conn.migration_table_exists().unwrap(), "table exists");
+        assert_eq!(TableState::Current, conn.table_state().unwrap());
 
         conn.insert_tag("initial", Some("abc123"), false).unwrap();
         conn.insert_tag("alter1", None, false).unwrap();
