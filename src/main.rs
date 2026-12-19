@@ -130,6 +130,14 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
         );
     }
 
+    let quiet = matches.get_flag("quiet");
+    if let Some(migrations) = matches
+        .subcommand_matches("check")
+        .and_then(|matches| matches.get_one::<PathBuf>("dir"))
+    {
+        return commands::check(&dir.join(migrations), quiet);
+    }
+
     // Path of the settings file: `--config`, then `MIGRANT_CONFIG`, then a
     // `Migrant.toml` found searching upward. Only `init` creates one;
     // everything else requires it to already exist.
@@ -162,7 +170,6 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
         },
     };
     let config = Config::from_settings_file(&config_path)?.use_cli_compatible_tags(true);
-    let quiet = matches.get_flag("quiet");
 
     if let Some("list" | "status" | "apply" | "redo") = matches.subcommand_name() {
         commands::warn_missing_migrations_dir(&config)?;
@@ -196,9 +203,10 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
 
             let statuses = config.migration_statuses()?;
             let report = status::StatusReport::from_statuses(&statuses);
-            match matches.get_one::<String>("format").map(String::as_str) {
-                Some("json") => println!("{}", report.render_json()?),
-                _ => println!("{}", report.render_text()),
+            if wants_json(matches) {
+                println!("{}", report.render_json()?);
+            } else {
+                println!("{}", report.render_text());
             }
             if matches.get_flag("check") && !report.is_current() {
                 return Err(Exit::NOT_CURRENT.into());
@@ -228,7 +236,11 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
                 commands::list(&config)?;
             }
         }
+        Some(("check", _)) => {
+            commands::check(&config.migration_location()?, quiet)?;
+        }
         Some(("apply", matches)) => {
+            let json = wants_json(matches);
             // The run reads the applied migrations itself, after upgrading a
             // migrations table from an older version.
             let force = force_mode(matches)?;
@@ -265,22 +277,31 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             if let Some(to) = matches.get_one::<String>("to") {
                 migrator = migrator.target(commands::resolve_tag(&config, to)?);
             }
-            if matches.get_flag("dry-run") {
-                commands::print_plan(&migrator.plan()?);
+            let dry_run = matches.get_flag("dry-run");
+            let run = if dry_run {
+                output::plan(&migrator, direction)
             } else {
-                let report = output::apply(migrator, quiet)?;
-                if !quiet {
-                    commands::list(&config.reload()?)?;
-                }
-                if output::has_failures(&report) {
-                    return Err(Exit::FORCED_FAILURES.into());
-                }
+                output::apply(migrator, direction, quiet || json)
+            };
+            if json {
+                run.print_json()?;
+            }
+            let run = run.finished()?;
+            if dry_run && !json {
+                commands::print_plan(&run);
+            } else if !(dry_run || json || quiet) {
+                commands::list(&config.reload()?)?;
+            }
+            if run.has_failures() {
+                return Err(Exit::FORCED_FAILURES.into());
             }
         }
         Some(("redo", matches)) => {
             // load applied migrations from the database
             let config = config.reload()?;
 
+            let json = wants_json(matches);
+            let quiet = quiet || json;
             let force = force_mode(matches)?;
             let all = matches.get_flag("all");
             let no_sync = matches.get_flag("no-sync");
@@ -301,32 +322,38 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             };
 
             let down = steps(Migrator::with_config(&config))
-                .direction(Direction::Down)
                 .force(force)
                 .synchronized(!no_sync)
                 .allow_unknown_tags(allow_unknown_tags)
                 .allow_out_of_order(allow_out_of_order)
                 .allow_checksum_mismatch(allow_checksum_mismatch)
                 .allow_empty_down(matches.get_flag("allow-empty-down"));
-            let down = output::apply(down, quiet)?;
+            let down = output::apply(down, Direction::Down, quiet);
+            if json && down.failed() {
+                output::print_redo_json(&down, None)?;
+            }
+            let down = down.finished()?;
             let config = config.reload()?;
             if !quiet {
                 commands::list(&config)?;
             }
 
             let up = steps(Migrator::with_config(&config))
-                .direction(Direction::Up)
                 .force(force)
                 .synchronized(!no_sync)
                 .rerun_repeatable(rerun_repeatable)
                 .allow_unknown_tags(allow_unknown_tags)
                 .allow_out_of_order(allow_out_of_order)
                 .allow_checksum_mismatch(allow_checksum_mismatch);
-            let up = output::apply(up, quiet)?;
+            let up = output::apply(up, Direction::Up, quiet);
+            if json {
+                output::print_redo_json(&down, Some(&up))?;
+            }
+            let up = up.finished()?;
             if !quiet {
                 commands::list(&config.reload()?)?;
             }
-            if output::has_failures(&down) || output::has_failures(&up) {
+            if down.has_failures() || up.has_failures() {
                 return Err(Exit::FORCED_FAILURES.into());
             }
         }
@@ -386,6 +413,13 @@ fn warn_redo_skips_repeatable(config: &migrant_lib::Config, rerun_repeatable: bo
         applied_repeatable.join(", ")
     );
     Ok(())
+}
+
+/// Whether `--format json` is given
+fn wants_json(matches: &clap::ArgMatches) -> bool {
+    matches
+        .get_one::<String>("format")
+        .is_some_and(|format| format == "json")
 }
 
 /// Apply `--lock-timeout SECS` when given

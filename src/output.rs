@@ -4,17 +4,130 @@
 use std::collections::BTreeSet;
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
 use log::{Level, LevelFilter, Log, Metadata, Record};
 use migrant_lib::{Direction, MigrationOutcome, Migrator, Progress, Report, ReportEntry};
+use serde::{Serialize, Serializer};
+
+/// Version of the JSON that `apply` and `redo` print. Adding a field doesn't
+/// change it.
+const SCHEMA_VERSION: u32 = 1;
 
 /// Whether stdout ends in a migration's line that has no result yet
 static LINE_OPEN: AtomicBool = AtomicBool::new(false);
 
-/// Apply `migrator`, printing each migration as it runs. With `quiet`, only
-/// failures that `--force` continues past are printed.
-pub fn apply(migrator: Migrator, quiet: bool) -> migrant_lib::Result<Report> {
+/// What a run did. Unlike a [`Report`], there is one for a run that failed, with
+/// the migrations it finished before that.
+#[derive(Debug, Serialize)]
+pub struct Run {
+    pub direction: Direction,
+    pub entries: Vec<ReportEntry>,
+    duration_ms: u64,
+    /// The error that ended the run
+    #[serde(serialize_with = "serialize_error")]
+    error: Option<migrant_lib::Error>,
+}
+
+fn serialize_error<S: Serializer>(
+    error: &Option<migrant_lib::Error>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    error
+        .as_ref()
+        .map(ToString::to_string)
+        .serialize(serializer)
+}
+
+impl Run {
+    /// Whether the run continued past a failure, with `--force`
+    pub fn has_failures(&self) -> bool {
+        self.entries.iter().any(|e| e.outcome().is_failure())
+    }
+
+    /// Whether an error ended the run
+    pub fn failed(&self) -> bool {
+        self.error.is_some()
+    }
+
+    /// The run, unless an error ended it
+    pub fn finished(self) -> migrant_lib::Result<Run> {
+        match self.error {
+            Some(error) => Err(error),
+            None => Ok(self),
+        }
+    }
+
+    /// Print the run as `apply --format json` does
+    pub fn print_json(&self) -> serde_json::Result<()> {
+        #[derive(Serialize)]
+        struct Document<'a> {
+            schema_version: u32,
+            #[serde(flatten)]
+            run: &'a Run,
+        }
+        print_json(&Document {
+            schema_version: SCHEMA_VERSION,
+            run: self,
+        })
+    }
+}
+
+/// Print the runs of a `redo --format json`. There is no `up` when `down` failed.
+pub fn print_redo_json(down: &Run, up: Option<&Run>) -> serde_json::Result<()> {
+    #[derive(Serialize)]
+    struct Document<'a> {
+        schema_version: u32,
+        down: &'a Run,
+        up: Option<&'a Run>,
+    }
+    print_json(&Document {
+        schema_version: SCHEMA_VERSION,
+        down,
+        up,
+    })
+}
+
+fn print_json(document: &impl Serialize) -> serde_json::Result<()> {
+    println!("{}", serde_json::to_string_pretty(document)?);
+    Ok(())
+}
+
+/// The migrations that applying `migrator` would run
+pub fn plan(migrator: &Migrator, direction: Direction) -> Run {
+    let (entries, error) = match migrator.plan() {
+        Ok(plan) => (plan.entries().to_vec(), None),
+        Err(error) => (vec![], Some(error)),
+    };
+    Run {
+        direction,
+        entries,
+        duration_ms: 0,
+        error,
+    }
+}
+
+/// Apply `migrator`, which runs in `direction`, printing each migration as it
+/// runs. With `quiet`, only failures that `--force` continues past are printed.
+pub fn apply(migrator: Migrator, direction: Direction, quiet: bool) -> Run {
+    let started = Instant::now();
+    let entries = Arc::new(Mutex::new(vec![]));
+    let result = report_progress(migrator.direction(direction), entries.clone(), quiet);
+    let entries = std::mem::take(&mut *entries.lock().unwrap_or_else(PoisonError::into_inner));
+    Run {
+        direction,
+        entries,
+        duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        error: result.err(),
+    }
+}
+
+fn report_progress(
+    migrator: Migrator,
+    entries: Arc<Mutex<Vec<ReportEntry>>>,
+    quiet: bool,
+) -> migrant_lib::Result<Report> {
     let result = migrator
         .on_progress(move |progress| match progress {
             Progress::Started {
@@ -32,7 +145,13 @@ pub fn apply(migrator: Migrator, quiet: bool) -> migrant_lib::Result<Report> {
                 let _ = io::stdout().flush();
                 LINE_OPEN.store(true, Ordering::Relaxed);
             }
-            Progress::Finished(entry) => finished(entry, quiet),
+            Progress::Finished(entry) => {
+                finished(entry, quiet);
+                entries
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push((*entry).clone());
+            }
             _ => {}
         })
         .apply();
@@ -40,11 +159,6 @@ pub fn apply(migrator: Migrator, quiet: bool) -> migrant_lib::Result<Report> {
         println!("  ✗");
     }
     result
-}
-
-/// Whether a `--force`d run continued past a failure
-pub fn has_failures(report: &Report) -> bool {
-    report.entries().iter().any(|e| e.outcome().is_failure())
 }
 
 fn finished(entry: &ReportEntry, quiet: bool) {
@@ -55,7 +169,10 @@ fn finished(entry: &ReportEntry, quiet: bool) {
         _ => ("✓", ""),
     };
     if !quiet {
-        LINE_OPEN.store(false, Ordering::Relaxed);
+        // A message logged while it ran ended the migration's line.
+        if !LINE_OPEN.swap(false, Ordering::Relaxed) {
+            print!("{}", entry.tag());
+        }
         println!("  {}", result);
     }
     if let Some(error) = entry.error() {
