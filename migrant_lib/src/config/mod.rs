@@ -109,12 +109,7 @@ impl Config {
     ///     .migration_location("/absolute/path/to/migration_dir")
     ///     .build()?;
     /// let config = Config::with_settings(settings);
-    /// // Setup migrations table
-    /// config.setup()?;
-    ///
-    /// // Reload config, ping the database for applied migrations
-    /// let config = config.reload()?;
-    /// # let _ = config;
+    /// migrant_lib::Migrator::with_config(&config).apply()?;
     /// # Ok(())
     /// # }
     /// ```
@@ -302,8 +297,7 @@ impl Config {
     /// # fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// let settings = migrant_lib::Settings::configure_sqlite().memory().build()?;
     /// let config = migrant_lib::Config::with_settings(settings);
-    /// config.setup()?;
-    /// // ... apply migrations ...
+    /// migrant_lib::Migrator::with_config(&config).apply()?;
     /// let conn = config.sqlite_connection()?;
     /// let conn = conn.lock().unwrap();
     /// let n: i64 = conn.query_row("select count(*) from users", [], |r| r.get(0))?;
@@ -375,10 +369,7 @@ impl Config {
     ///         .down(migrations::Custom::down)
     ///         .boxed(),
     /// ])?;
-    ///
-    /// // Load applied migrations
-    /// let config = config.reload()?;
-    /// # let _ = config;
+    /// migrant_lib::Migrator::with_config(&config).apply()?;
     /// # Ok(())
     /// # }
     /// # fn main() { run().unwrap(); }
@@ -426,13 +417,12 @@ impl Config {
     /// Toggle cli compatible tag validation.
     ///
     /// Takes and returns `self` so it can be chained directly onto
-    /// construction, before `use_migrations`/`reload`:
+    /// construction, before `use_migrations`:
     ///
     /// ```rust,no_run
     /// # fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// let config = migrant_lib::Config::from_settings_file("Migrant.toml")?
-    ///     .use_cli_compatible_tags(true)
-    ///     .reload()?;
+    ///     .use_cli_compatible_tags(true);
     /// # let _ = config;
     /// # Ok(())
     /// # }
@@ -483,14 +473,17 @@ impl Config {
         Ok(())
     }
 
-    /// Queries the database to reload the current applied migrations.
+    /// Read the settings file again, if the `Config` was initialized from one,
+    /// and return a new `Config` with the same migrations. It keeps the
+    /// connection unless the settings changed.
+    ///
+    /// Only a changed settings file needs this. Runs, and methods such as
+    /// [`migration_statuses`](Config::migration_statuses), read the applied
+    /// migrations from the database each time.
     ///
     /// **Note:** Make sure any calls to `Config::use_cli_compatible_tags` happen
     /// **before** any calls to `Config::reload` since this is dependent on the
-    /// tag format being used.
-    ///
-    /// If the `Config` was initialized from a settings file, the settings
-    /// will also be reloaded from the file. Returns a new `Config` instance.
+    /// tag format being used: it fails when a recorded tag doesn't have it.
     pub fn reload(&self) -> Result<Config> {
         let mut config = match self.settings_path.as_ref() {
             Some(path) => {
