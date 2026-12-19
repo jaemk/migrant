@@ -11,65 +11,8 @@ use crate::{DbKind, CONFIG_FILE};
 use super::builders::{
     MySqlSettingsBuilder, PostgresSettingsBuilder, ServerSettingsBuilder, SqliteSettingsBuilder,
 };
-
-static SQLITE_CONFIG_TEMPLATE: &str = r#"
-# Required, do not edit
-database_type = "sqlite"
-
-# Required: Absolute or relative path to your database file.
-#           If a relative path is provided, it will be assumed
-#           to be relative to this config file dir: `__CONFIG_DIR__/`
-# ex.) database_name = "db/db.db"
-database_path = "__DB_PATH__"
-
-migration_location = "__MIG_LOC__"  # default "migrations"
-
-"#;
-
-static PG_CONFIG_TEMPLATE: &str = r#"
-# Required, do not edit
-database_type = "postgres"
-
-# Required database info
-database_name = "__DB_NAME__"
-database_user = "__DB_USER__"
-database_password = "__DB_PASS__"
-
-# Configurable database info
-database_host = "__DB_HOST__"         # default "localhost"
-database_port = "__DB_PORT__"              # default "5432"
-migration_location = "__MIG_LOC__"  # default "migrations"
-
-# Optional customer ssl cert file
-# ssl_cert_file = "path/to/certificate.crt.pem.key"
-
-# Extra database connection parameters
-# with the format:
-# [database_params]
-# key = "value"
-[database_params]
-"#;
-
-static MYSQL_CONFIG_TEMPLATE: &str = r#"
-# Required, do not edit
-database_type = "mysql"
-
-# Required database info
-database_name = "__DB_NAME__"
-database_user = "__DB_USER__"
-database_password = "__DB_PASS__"
-
-# Configurable database info
-database_host = "__DB_HOST__"         # default "localhost"
-database_port = "__DB_PORT__"              # default "3306"
-migration_location = "__MIG_LOC__"  # default "migrations"
-
-# Extra database connection parameters
-# with the format:
-# [database_params]
-# key = "value"
-[database_params]
-"#;
+use super::database_url;
+use super::settings::{MYSQL_PORT, POSTGRES_PORT};
 
 #[derive(Debug, Clone)]
 enum DatabaseConfigOptions {
@@ -90,13 +33,19 @@ pub struct SettingsFileInitializer {
     database_options: Option<DatabaseConfigOptions>,
 }
 
-/// Template value resolution: explicit value, `env:VAR` placeholder, or fallback
+/// Template value resolution: explicit value, `env:VAR` placeholder, or
+/// fallback, as a TOML string
 fn value_or(explicit: Option<&str>, with_env: bool, env_var: &str, fallback: &str) -> String {
     match explicit {
-        Some(v) => v.to_string(),
-        None if with_env => format!("env:{}", env_var),
-        None => fallback.to_string(),
+        Some(v) => quote(v),
+        None if with_env => quote(&format!("env:{}", env_var)),
+        None => quote(fallback),
     }
+}
+
+/// `value` as a TOML string, escaped as needed
+fn quote(value: &str) -> String {
+    toml::Value::from(value).to_string()
 }
 
 /// Resolve an optional path option to its UTF-8 string form for template
@@ -114,68 +63,141 @@ fn path_opt_str(opt: Option<&Path>) -> Result<Option<&str>> {
     .transpose()
 }
 
-/// Render the pg/mysql shared template values
-fn render_server_template(
-    template: &str,
-    opts: &ServerSettingsBuilder,
-    with_env: bool,
-    default_port: &str,
-) -> Result<String> {
-    let mut content = template
-        .replace(
-            "__DB_NAME__",
-            &value_or(opts.database_name.as_deref(), with_env, "DATABASE_NAME", ""),
+/// The `database_url` setting. An `env:VAR` value is written as it is;
+/// anything else has to be a URL for `kind`.
+fn render_url(url: &str, kind: DbKind, has_other_settings: bool) -> Result<String> {
+    if has_other_settings {
+        bail!(
+            Config,
+            "A settings file can't have both `database_url` and other connection settings"
         )
-        .replace(
-            "__DB_USER__",
-            &value_or(opts.database_user.as_deref(), with_env, "DATABASE_USER", ""),
-        )
-        .replace(
-            "__DB_PASS__",
-            &value_or(
-                opts.database_password.as_deref(),
-                with_env,
-                "DATABASE_PASSWORD",
-                "",
-            ),
-        )
-        .replace(
-            "__DB_HOST__",
-            &value_or(
-                opts.database_host.as_deref(),
-                with_env,
-                "DATABASE_HOST",
-                "localhost",
-            ),
-        )
-        .replace(
-            "__DB_PORT__",
-            &value_or(
-                opts.database_port.as_deref(),
-                with_env,
-                "DATABASE_PORT",
-                default_port,
-            ),
-        )
-        .replace(
-            "__MIG_LOC__",
-            &value_or(
-                path_opt_str(opts.migration_location.as_deref())?,
-                with_env,
-                "MIGRATION_LOCATION",
-                "migrations",
-            ),
-        );
-    match opts.database_params {
-        Some(ref params) => {
-            for (k, v) in params.iter() {
-                content.push_str(&format!("{} = {:?}\n", k, v));
-            }
-        }
-        None => content.push('\n'),
     }
-    content.push('\n');
+    if !url.starts_with("env:") {
+        match kind {
+            DbKind::Sqlite => database_url::parse_sqlite(url).map(|_| ())?,
+            _ => database_url::parse_server(url, kind).map(|_| ())?,
+        }
+    }
+    Ok(format!(
+        "# Selects the database and how to connect to it\ndatabase_url = {}\n",
+        quote(url)
+    ))
+}
+
+/// The settings every database has
+fn render_common(
+    migration_location: Option<&Path>,
+    migrations_table: Option<&str>,
+    with_env: bool,
+) -> Result<String> {
+    let mut content = format!(
+        "migration_location = {}  # default \"migrations\"\n",
+        value_or(
+            path_opt_str(migration_location)?,
+            with_env,
+            "MIGRATION_LOCATION",
+            "migrations"
+        )
+    );
+    if let Some(table) = migrations_table {
+        content.push_str(&format!("migrations_table = {}\n", quote(table)));
+    }
     Ok(content)
+}
+
+fn render_sqlite(opts: &SqliteSettingsBuilder, with_env: bool) -> Result<String> {
+    let common = render_common(
+        opts.migration_location.as_deref(),
+        opts.migrations_table.as_deref(),
+        with_env,
+    )?;
+    if let Some(ref url) = opts.database_url {
+        let url = render_url(url, DbKind::Sqlite, opts.database_path.is_some())?;
+        return Ok(format!("{url}\n{common}"));
+    }
+    let path = value_or(
+        path_opt_str(opts.database_path.as_deref())?,
+        with_env,
+        "DATABASE_PATH",
+        "",
+    );
+    Ok(format!(
+        r#"# Required, do not edit
+database_type = "sqlite"
+
+# Required: path to the database file. A relative path is resolved from the
+#           directory containing this file.
+# ex.) database_path = "db/db.db"
+database_path = {path}
+
+{common}"#
+    ))
+}
+
+fn render_server(opts: &ServerSettingsBuilder, kind: DbKind, with_env: bool) -> Result<String> {
+    let mut common = render_common(
+        opts.migration_location.as_deref(),
+        opts.migrations_table.as_deref(),
+        with_env,
+    )?;
+    match path_opt_str(opts.ssl_cert_file.as_deref())? {
+        Some(cert) => common.push_str(&format!("ssl_cert_file = {}\n", quote(cert))),
+        None if kind == DbKind::Postgres => common.push_str(
+            "\n# Optional root certificate to verify the server with\n\
+             # ssl_cert_file = \"path/to/certificate.pem\"\n",
+        ),
+        None => {}
+    }
+    if let Some(ref url) = opts.database_url {
+        let has_other_settings = opts.database_name.is_some()
+            || opts.database_user.is_some()
+            || opts.database_password.is_some()
+            || opts.database_host.is_some()
+            || opts.database_port.is_some()
+            || opts.database_params.is_some();
+        let url = render_url(url, kind, has_other_settings)?;
+        return Ok(format!("{url}\n{common}"));
+    }
+
+    let default_port = match kind {
+        DbKind::MySql => MYSQL_PORT,
+        _ => POSTGRES_PORT,
+    }
+    .to_string();
+    let port = opts.database_port.map(|port| port.to_string());
+    let value = |explicit: &Option<String>, env_var: &str, fallback: &str| {
+        value_or(explicit.as_deref(), with_env, env_var, fallback)
+    };
+    let name = value(&opts.database_name, "DATABASE_NAME", "");
+    let user = value(&opts.database_user, "DATABASE_USER", "");
+    let password = value(&opts.database_password, "DATABASE_PASSWORD", "");
+    let host = value(&opts.database_host, "DATABASE_HOST", "localhost");
+    let port = value(&port, "DATABASE_PORT", &default_port);
+    let params: toml::Table = opts
+        .database_params
+        .iter()
+        .flatten()
+        .map(|(k, v)| (k.clone(), toml::Value::from(v.as_str())))
+        .collect();
+    Ok(format!(
+        r#"# Required, do not edit
+database_type = "{kind}"
+
+# Required database info
+database_name = {name}
+database_user = {user}
+
+# Configurable database info
+database_password = {password}
+database_host = {host}  # default "localhost"
+database_port = {port}  # default "{default_port}"
+{common}
+# Extra database connection parameters
+# with the format:
+# key = "value"
+[database_params]
+{params}"#
+    ))
 }
 
 impl SettingsFileInitializer {
@@ -199,13 +221,12 @@ impl SettingsFileInitializer {
     ///
     /// ```rust,no_run
     /// # use std::env;
-    /// use migrant_lib::Config;
-    /// use migrant_lib::config::SqliteSettingsBuilder;
+    /// use migrant_lib::{Config, Settings};
     /// # fn main() { run().unwrap() }
     /// # fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// Config::init_in(env::current_dir()?)
     ///     .with_sqlite_options(
-    ///         SqliteSettingsBuilder::empty()
+    ///         Settings::configure_sqlite()
     ///             .database_path("/abs/path/to/my.db"))
     ///     .initialize()?;
     /// # Ok(())
@@ -222,13 +243,12 @@ impl SettingsFileInitializer {
     ///
     /// ```rust,no_run
     /// # use std::env;
-    /// use migrant_lib::Config;
-    /// use migrant_lib::config::PostgresSettingsBuilder;
+    /// use migrant_lib::{Config, Settings};
     /// # fn main() { run().unwrap() }
     /// # fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// Config::init_in(env::current_dir()?)
     ///     .with_postgres_options(
-    ///         PostgresSettingsBuilder::empty()
+    ///         Settings::configure_postgres()
     ///             .database_name("my_db")
     ///             .database_user("me")
     ///             .database_port(4444))
@@ -247,13 +267,12 @@ impl SettingsFileInitializer {
     ///
     /// ```rust,no_run
     /// # use std::env;
-    /// use migrant_lib::Config;
-    /// use migrant_lib::config::MySqlSettingsBuilder;
+    /// use migrant_lib::{Config, Settings};
     /// # fn main() { run().unwrap() }
     /// # fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// Config::init_in(env::current_dir()?)
     ///     .with_mysql_options(
-    ///         MySqlSettingsBuilder::empty()
+    ///         Settings::configure_mysql()
     ///             .database_name("my_db")
     ///             .database_user("me")
     ///             .database_port(4444))
@@ -281,8 +300,13 @@ impl SettingsFileInitializer {
     }
 
     /// Write the settings file template, overwriting any existing file, and
-    /// return its path. Errors with [`Error::Config`] when no database type
-    /// was chosen.
+    /// return its path.
+    ///
+    /// A `database_url` is written as it was given, and `env:VAR_NAME` is
+    /// accepted there.
+    ///
+    /// Errors with [`Error::Config`] when no database type was chosen, or when
+    /// a `database_url` is invalid or combined with other connection settings.
     pub fn initialize(&self) -> Result<PathBuf> {
         let config_path = self.path();
         let Some(db_options) = self.database_options.as_ref() else {
@@ -292,43 +316,14 @@ impl SettingsFileInitializer {
                  `with_postgres_options`, or `with_mysql_options`"
             )
         };
+        let with_env = self.with_env_defaults;
         let content = match db_options {
-            DatabaseConfigOptions::Postgres(ref opts) => render_server_template(
-                PG_CONFIG_TEMPLATE,
-                &opts.inner,
-                self.with_env_defaults,
-                "5432",
-            )?,
-            DatabaseConfigOptions::MySql(ref opts) => render_server_template(
-                MYSQL_CONFIG_TEMPLATE,
-                &opts.inner,
-                self.with_env_defaults,
-                "3306",
-            )?,
-            DatabaseConfigOptions::Sqlite(ref opts) => {
-                let config_dir = config_path.parent().and_then(Path::to_str).ok_or_else(|| {
-                    err!(Path, "Unable to determine config dir: {:?}", config_path)
-                })?;
-                SQLITE_CONFIG_TEMPLATE
-                    .replace("__CONFIG_DIR__", config_dir)
-                    .replace(
-                        "__DB_PATH__",
-                        &value_or(
-                            path_opt_str(opts.database_path.as_deref())?,
-                            self.with_env_defaults,
-                            "DATABASE_PATH",
-                            "",
-                        ),
-                    )
-                    .replace(
-                        "__MIG_LOC__",
-                        &value_or(
-                            path_opt_str(opts.migration_location.as_deref())?,
-                            self.with_env_defaults,
-                            "MIGRATION_LOCATION",
-                            "migrations",
-                        ),
-                    )
+            DatabaseConfigOptions::Sqlite(opts) => render_sqlite(opts, with_env)?,
+            DatabaseConfigOptions::Postgres(opts) => {
+                render_server(&opts.inner, DbKind::Postgres, with_env)?
+            }
+            DatabaseConfigOptions::MySql(opts) => {
+                render_server(&opts.inner, DbKind::MySql, with_env)?
             }
         };
         write_to_path(&config_path, content.as_bytes())?;
@@ -339,17 +334,18 @@ impl SettingsFileInitializer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Settings;
 
     /// The template renderer's `value_or(... Path::to_str ...)` resolution.
     #[test]
     fn value_or_resolves_explicit_env_and_fallback() {
-        assert_eq!(value_or(Some("v"), false, "VAR", "fallback"), "v");
+        assert_eq!(value_or(Some("v"), false, "VAR", "fallback"), r#""v""#);
         // env-defaults on and no explicit value -> `env:VAR` placeholder
-        assert_eq!(value_or(None, true, "VAR", "fallback"), "env:VAR");
+        assert_eq!(value_or(None, true, "VAR", "fallback"), r#""env:VAR""#);
         // no explicit value, no env-defaults -> the fallback
-        assert_eq!(value_or(None, false, "VAR", "fallback"), "fallback");
+        assert_eq!(value_or(None, false, "VAR", "fallback"), r#""fallback""#);
         // an explicit value wins even with env-defaults on
-        assert_eq!(value_or(Some("v"), true, "VAR", "fallback"), "v");
+        assert_eq!(value_or(Some("v"), true, "VAR", "fallback"), r#""v""#);
     }
 
     /// A non-UTF-8 path explicitly provided to sqlite `init` is rejected with a
@@ -366,7 +362,7 @@ mod tests {
 
         // A non-UTF-8 database_path is rejected.
         let err = SettingsFileInitializer::new(dir.path())
-            .with_sqlite_options(SqliteSettingsBuilder::empty().database_path(&bad))
+            .with_sqlite_options(Settings::configure_sqlite().database_path(&bad))
             .initialize()
             .unwrap_err();
         assert!(
@@ -377,7 +373,7 @@ mod tests {
         // A non-UTF-8 migration_location is rejected too (with a valid db path).
         let err = SettingsFileInitializer::new(dir.path())
             .with_sqlite_options(
-                SqliteSettingsBuilder::empty()
+                Settings::configure_sqlite()
                     .database_path("/abs/db.db")
                     .migration_location(&bad),
             )
@@ -408,7 +404,7 @@ mod tests {
 
         let err = SettingsFileInitializer::new(dir.path())
             .with_postgres_options(
-                PostgresSettingsBuilder::empty()
+                Settings::configure_postgres()
                     .database_name("db")
                     .database_user("me")
                     .database_password("secret")
@@ -435,7 +431,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         SettingsFileInitializer::new(dir.path())
             .with_sqlite_options(
-                SqliteSettingsBuilder::empty()
+                Settings::configure_sqlite()
                     .database_path("db/db.db")
                     .migration_location("migrations/managed"),
             )
@@ -455,7 +451,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         SettingsFileInitializer::new(dir.path())
             .with_postgres_options(
-                PostgresSettingsBuilder::empty()
+                Settings::configure_postgres()
                     .database_name("db")
                     .database_user("me")
                     .database_password("secret"),
@@ -467,5 +463,94 @@ mod tests {
             written.contains(r#"migration_location = "migrations""#),
             "omitted migration_location uses its default: {written}"
         );
+    }
+
+    fn initialized(
+        initializer: impl Fn(SettingsFileInitializer) -> SettingsFileInitializer,
+    ) -> Settings {
+        let dir = tempfile::tempdir().unwrap();
+        let path = initializer(SettingsFileInitializer::new(dir.path()))
+            .initialize()
+            .unwrap();
+        Settings::from_file(path).unwrap()
+    }
+
+    /// Every value set on a builder reads back from the written file, whatever
+    /// characters it has.
+    #[test]
+    fn written_settings_read_back_as_built() {
+        let awkward = r#"a "quoted" \back\slash 'single' # __DB_USER__"#;
+        for value in [awkward, "two\nlines", "caf\u{e9}"] {
+            let options = Settings::configure_postgres()
+                .database_name(value)
+                .database_user(value)
+                .database_password(value)
+                .database_host(value)
+                .database_port(5433)
+                .database_params(&[("options", value), ("dotted.key", "v")])
+                .ssl_cert_file(value)
+                .migration_location(value)
+                .migrations_table("ops.history");
+            assert_eq!(
+                initialized(|init| init.with_postgres_options(options.clone())),
+                options.build().unwrap()
+            );
+
+            let options = Settings::configure_sqlite()
+                .database_path(value)
+                .migration_location(value)
+                .migrations_table("history");
+            assert_eq!(
+                initialized(|init| init.with_sqlite_options(options.clone())),
+                options.build().unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn a_database_url_is_written_and_reads_back() {
+        let options = Settings::configure_mysql()
+            .database_url("mysql://me:p%40ss@db/app?x=y")
+            .migration_location("migrations");
+        assert_eq!(
+            initialized(|init| init.with_mysql_options(options.clone())),
+            options.build().unwrap()
+        );
+        let options = Settings::configure_sqlite()
+            .database_url("sqlite:app.db")
+            .migration_location("migrations");
+        assert_eq!(
+            initialized(|init| init.with_sqlite_options(options.clone())),
+            options.build().unwrap()
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = SettingsFileInitializer::new(dir.path())
+            .with_postgres_options(Settings::configure_postgres().database_url("env:DATABASE_URL"))
+            .initialize()
+            .unwrap();
+        let written = std::fs::read_to_string(path).unwrap();
+        assert!(
+            written.contains(r#"database_url = "env:DATABASE_URL""#),
+            "{written}"
+        );
+    }
+
+    #[test]
+    fn an_unusable_database_url_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        for options in [
+            Settings::configure_postgres().database_url("mysql://me@db/app"),
+            Settings::configure_postgres()
+                .database_url("postgres://me@db/app")
+                .database_name("other"),
+        ] {
+            let err = SettingsFileInitializer::new(dir.path())
+                .with_postgres_options(options)
+                .initialize()
+                .unwrap_err();
+            assert!(err.is_config(), "{err:?}");
+        }
+        assert!(!dir.path().join(crate::CONFIG_FILE).exists());
     }
 }

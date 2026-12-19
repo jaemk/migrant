@@ -869,6 +869,11 @@ impl Config {
         }
     }
 
+    /// Return the connection settings
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
     /// Return the database type
     pub fn database_type(&self) -> DbKind {
         self.settings.inner.db_kind()

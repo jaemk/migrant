@@ -6,9 +6,15 @@ Migrant.toml format, env:VAR value resolution, and automatic .env loading.
 
 `Migrant.toml` keys: `database_type` (sqlite|postgres|mysql), `migration_location`,
 `database_path` (SQLite), `database_name`/`database_user`/`database_password`/
-`database_host`/`database_port` (server databases), `ssl_cert_file` (postgres), and
-`database_params` (key-value connection parameters). `database_port` accepts a TOML
-integer or a string.
+`database_host`/`database_port` (server databases), `ssl_cert_file` (postgres),
+`migrations_table` (SETTIN-9), and `database_params` (key-value connection parameters).
+`database_port` accepts a TOML integer or a string; a value that is not a port is
+`Error::Config`, and an empty string is unset. `database_password` is optional. An empty
+`database_path`, `database_name`, or `database_user` is `Error::Config`.
+
+Any other key, including one that applies to a different database type, is `Error::Config`
+naming the key and its line. Errors for an invalid file never quote its lines, which may hold a
+password.
 
 ## CONFIG-2
 
@@ -40,8 +46,7 @@ A `Migrant.toml` may set `database_url` (resolved through `env:` like any value)
 `database_type` and the connection keys; it parses as `Settings::from_url` does (SETTIN-8).
 Alongside it only `migration_location`, `ssl_cert_file` (server databases; it overrides a
 `sslrootcert` parameter), `migrations_table` (SETTIN-9), and a `database_type` matching the
-URL's scheme are accepted. Any
-other key, a mismatched `database_type`, or `ssl_cert_file` with a sqlite URL is
+URL's scheme are accepted. Any other key, a mismatched `database_type`, or `ssl_cert_file` with a sqlite URL is
 `Error::Config`.
 
 Coverage: unit tests in `migrant_lib/src/config/settings.rs`; `tests/migrant.rs`
