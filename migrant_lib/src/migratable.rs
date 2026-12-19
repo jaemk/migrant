@@ -84,9 +84,14 @@ pub trait Migratable: MigratableClone + Send + Sync {
     /// A unique identifying tag
     fn tag(&self) -> &str;
 
-    /// The lowercase hex sha256 of this migration's raw up-direction SQL bytes,
-    /// recorded in the `checksum` column of `__migrant_migrations` when the
-    /// migration is applied.
+    /// A fingerprint of this migration's up-direction SQL, recorded in the
+    /// `checksum` column of `__migrant_migrations` when the migration is applied.
+    ///
+    /// [`FileMigration`](crate::FileMigration) and
+    /// [`EmbeddedMigration`](crate::EmbeddedMigration) return the lowercase hex
+    /// sha256 of the SQL with `\r\n` line endings hashed as `\n` and a leading
+    /// byte-order mark dropped, so it does not depend on how git checked the file
+    /// out.
     ///
     /// Defaults to `None`. Programmatic migrations (`FnMigration` and custom
     /// implementations) have no SQL to hash, so they store NULL by design.

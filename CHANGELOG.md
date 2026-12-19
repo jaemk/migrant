@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+### Changed
+- A migration whose only change is its line endings (`\r\n` or `\n`) or a leading byte-order mark
+  is no longer a checksum mismatch. See the upgrading guide for migrations an earlier release
+  candidate applied from such files
+
+### Fixed
+- A migration file starting with a UTF-8 byte-order mark applies on postgres, and a directive on
+  its first line is recognized
+
 ## [1.0.0-rc.6]
 ### Added
 - `apply --all` runs every remaining migration in the chosen direction, so `apply --down --all`

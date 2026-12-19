@@ -196,8 +196,10 @@ impl Config {
         self.conn_generation.load(Ordering::SeqCst)
     }
 
-    /// Execute a batch of sql statements on the database
+    /// Execute a batch of sql statements on the database, without a leading
+    /// byte-order mark
     pub(crate) fn execute_sql(&self, sql: &str) -> Result<()> {
+        let sql = crate::migration::strip_bom(sql);
         self.with_conn(|conn| conn.execute_batch(sql))
     }
 
