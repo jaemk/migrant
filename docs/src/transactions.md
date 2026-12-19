@@ -6,6 +6,10 @@ was applied commit or roll back together, so a migration that fails partway
 leaves neither partial schema nor a bookkeeping row. Do not add your own
 `begin`/`commit` to migration SQL; migrant manages the transaction.
 
+On SQLite and PostgreSQL, a migration that ends that transaction itself fails
+and is not recorded. Anything it committed stays, so clean that up before
+retrying. Remove the `commit`, or [opt the migration out](#opting-out-statements-that-cannot-run-in-a-transaction).
+
 ## What is wrapped
 
 Wrapping is resolved per direction (`up` vs `down`). The default is on. It covers

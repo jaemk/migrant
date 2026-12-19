@@ -2211,6 +2211,176 @@ fn an_in_transaction_fn_migration_rolls_back_its_work() {
     assert!(recorded_rows(&config).is_empty());
 }
 
+fn memory_config(migrations: &[Box<dyn Migratable>]) -> Config {
+    let settings = Settings::configure_sqlite().memory().build().unwrap();
+    Config::with_settings(settings)
+        .use_migrations(migrations)
+        .unwrap()
+}
+
+// TXN-6
+#[test]
+fn a_migration_that_ends_its_transaction_fails() {
+    for sql in [
+        "create table a (x integer); commit; create table b (x integer);",
+        "create table a (x integer); rollback;",
+    ] {
+        let config = memory_config(&[EmbeddedMigration::with_tag("ends").up(sql).boxed()]);
+        let err = Migrator::with_config(&config).apply().unwrap_err();
+        assert!(err.is_migration_failed(), "{err:?}");
+        assert_eq!(err.tag(), Some("ends"));
+        assert!(err.to_string().contains("migrant:no-transaction"), "{err}");
+        assert!(recorded_rows(&config).is_empty());
+    }
+
+    // Opted out, the same SQL manages its own transaction.
+    let config = memory_config(&[EmbeddedMigration::with_tag("own")
+        .up("-- migrant:no-transaction\nbegin; create table a (x integer); commit;")
+        .boxed()]);
+    let report = Migrator::with_config(&config).apply().unwrap();
+    assert_eq!(report.tags(), ["own"]);
+}
+
+// TXN-7
+#[test]
+fn a_panicking_migration_rolls_back_and_leaves_the_config_usable() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    fn create_then_panic(conn: ConnConfig) -> Result<(), BoxError> {
+        conn.with_sqlite_connection(|c| {
+            c.execute_batch("create table half_done (x integer);")?;
+            panic!("boom")
+        })
+    }
+    let config = memory_config(&[FnMigration::with_tag("panics")
+        .up(create_then_panic)
+        .in_transaction()
+        .boxed()]);
+    let panicked = catch_unwind(AssertUnwindSafe(|| Migrator::with_config(&config).apply()));
+    assert_eq!(
+        panicked.unwrap_err().downcast_ref::<&str>(),
+        Some(&"boom"),
+        "the migration's own panic resumes"
+    );
+    assert!(!table_exists(&config, "half_done"));
+    assert!(recorded_rows(&config).is_empty());
+
+    let config = config
+        .use_migrations(&[EmbeddedMigration::with_tag("works")
+            .up("create table works (x integer);")
+            .boxed()])
+        .unwrap();
+    let report = Migrator::with_config(&config).apply().unwrap();
+    assert_eq!(report.tags(), ["works"]);
+}
+
+// TXN-8
+#[test]
+fn a_statement_error_the_migration_handles_keeps_its_transaction() {
+    fn tolerant(conn: ConnConfig) -> Result<(), BoxError> {
+        conn.execute("create table kept (x integer);")?;
+        conn.execute("alter table missing add column y integer;")
+            .unwrap_err();
+        conn.execute("insert into kept values (1);")?;
+        Ok(())
+    }
+    fn tolerant_then_fail(conn: ConnConfig) -> Result<(), BoxError> {
+        tolerant(conn)?;
+        Err("boom".into())
+    }
+    let config = memory_config(&[FnMigration::with_tag("tolerant")
+        .up(tolerant_then_fail)
+        .in_transaction()
+        .boxed()]);
+    Migrator::with_config(&config).apply().unwrap_err();
+    assert!(
+        !table_exists(&config, "kept"),
+        "work before the handled error must still roll back"
+    );
+
+    let config = memory_config(&[FnMigration::with_tag("tolerant")
+        .up(tolerant)
+        .in_transaction()
+        .boxed()]);
+    let report = Migrator::with_config(&config).apply().unwrap();
+    assert_eq!(report.tags(), ["tolerant"]);
+    assert!(table_exists(&config, "kept"));
+}
+
+// TXN-9
+#[test]
+fn a_failed_commit_fails_the_migration() {
+    // The foreign key is only checked at commit.
+    let deferred = "create table parent (id integer primary key);
+        create table child (parent_id integer references parent (id)
+            deferrable initially deferred);
+        insert into child values (1);";
+    let migrations = [
+        EmbeddedMigration::with_tag("orphan").up(deferred).boxed(),
+        EmbeddedMigration::with_tag("later")
+            .up("create table later (x integer);")
+            .boxed(),
+    ];
+    let config = memory_config(&migrations);
+    {
+        let handle = config.sqlite_connection().unwrap();
+        let conn = handle.lock().unwrap();
+        conn.execute_batch("pragma foreign_keys = on;").unwrap();
+    }
+    let err = Migrator::with_config(&config).apply().unwrap_err();
+    assert!(err.is_migration_failed(), "{err:?}");
+    assert_eq!(err.tag(), Some("orphan"));
+    assert!(err.driver_error().is_some());
+    assert!(!table_exists(&config, "child"));
+    assert!(recorded_rows(&config).is_empty());
+
+    // A `force` mode continues past it like any other failure.
+    let report = Migrator::with_config(&config)
+        .force(ForceMode::SkipFailures)
+        .apply()
+        .unwrap();
+    assert_eq!(report.skipped_tags(), ["orphan"]);
+    assert_eq!(report.tags(), ["later"]);
+}
+
+// MIGTYPE-11
+#[test]
+fn using_conn_config_inside_a_connection_closure_is_an_error() {
+    fn nested_execute(conn: ConnConfig) -> Result<(), BoxError> {
+        conn.with_sqlite_connection(|_| Ok(conn.execute("create table t (x integer);")?))
+    }
+    fn nested_handle(conn: ConnConfig) -> Result<(), BoxError> {
+        conn.with_sqlite_connection(|_| {
+            conn.sqlite_connection()?;
+            Ok(())
+        })
+    }
+    fn nested_closure(conn: ConnConfig) -> Result<(), BoxError> {
+        conn.with_sqlite_connection(|_| conn.with_sqlite_connection(|_| Ok(())))
+    }
+    // On another thread, so a deadlock fails the test instead of hanging it.
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for up in [nested_execute, nested_handle, nested_closure] {
+            let config = memory_config(&[FnMigration::with_tag("nested").up(up).boxed()]);
+            let err = Migrator::with_config(&config).apply().unwrap_err();
+            // The connection is released once the closure returns.
+            assert!(recorded_rows(&config).is_empty());
+            tx.send(err).unwrap();
+        }
+    });
+    for _ in 0..3 {
+        let err = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("a nested use must not hang");
+        let migrant_lib::Error::MigrationFailed { source, .. } = &err else {
+            panic!("{err:?}")
+        };
+        let source = source.downcast_ref::<migrant_lib::Error>().unwrap();
+        assert!(source.is_config(), "{source:?}");
+    }
+}
+
 /// A custom `Migratable` runs SQL on the migrator's connection through
 /// `ConnConfig::execute`, inside the migrator's transaction by default.
 #[test]
