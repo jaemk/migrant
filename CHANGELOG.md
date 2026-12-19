@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+### Changed
+- `self update` only offers a prerelease to a binary that is one
+
+### Fixed
+- `self update` works in the release binaries. It downloaded the release and failed with `Archive
+  extension 'tar' not supported`. Binaries through 1.0.0-rc.7 have to be replaced by hand
+
 ## [1.0.0-rc.7]
 ### Added
 - `status`, `list`, and `tui` show applied migrations that are not in the migrations directory,

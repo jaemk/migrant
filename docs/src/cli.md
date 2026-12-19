@@ -155,7 +155,8 @@ command.
 ## Maintenance
 
 `migrant self update [--no-confirm]`
-: Replace the running binary with the latest GitHub release. Only works when the
+: Replace the running binary with the latest GitHub release, or prerelease if it
+  is one. Only works when the
   binary was built with the `update` feature (release binaries are; a plain
   `cargo install` is not).
 

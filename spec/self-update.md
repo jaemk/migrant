@@ -12,4 +12,13 @@ the `update` cargo feature.
 Version comparison handles backported releases: an older-versioned release published later
 does not replace a newer installed binary.
 
-Coverage: `update_tests` in `src/main.rs` (backport handling, version comparison).
+## SELFUP-3
+
+A prerelease is only offered to a binary that is a prerelease itself.
+
+## SELFUP-4
+
+The binary is extracted from the release archives as DISTRI-2 publishes them: a `.tar.gz`, or a
+`.zip` on Windows, holding a `migrant-cli-v<version>-<target>/` directory.
+
+Coverage: `tests` in `src/update.rs`, which updates from a local server in both formats.

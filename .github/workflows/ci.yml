@@ -157,7 +157,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: test
-        run: cargo test -p migrant --features sqlite,integration_tests
+        run: cargo test -p migrant --features sqlite,update,integration_tests
       # test-lib runs these on linux
       - name: test (lib, sqlite)
         if: runner.os != 'Linux'
