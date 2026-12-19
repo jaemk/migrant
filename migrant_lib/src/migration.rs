@@ -38,11 +38,32 @@ pub(crate) const NO_TRANSACTION_DIRECTIVE: &str = "migrant:no-transaction";
 /// checksum like any other byte.
 pub(crate) const REPEATABLE_DIRECTIVE: &str = "migrant:repeatable";
 
-/// Compute the lowercase hex sha256 of the given raw bytes. Used to fingerprint
-/// a migration's up-direction SQL for the `checksum` bookkeeping column.
-pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+/// UTF-8 encoding of the byte-order mark some Windows editors put at the start
+/// of a file.
+const BOM: &str = "\u{feff}";
+
+/// `sql` without a leading byte-order mark, which postgres rejects as a syntax
+/// error.
+pub(crate) fn strip_bom(sql: &str) -> &str {
+    sql.strip_prefix(BOM).unwrap_or(sql)
+}
+
+/// The lowercase hex sha256 that fingerprints a migration's up-direction SQL in
+/// the `checksum` bookkeeping column.
+///
+/// A leading byte-order mark is dropped and `\r\n` is hashed as `\n`, so the same
+/// migration checked out with either line ending (git's `core.autocrlf`) has one
+/// checksum. Every other byte counts.
+pub(crate) fn sql_checksum(sql: &[u8]) -> String {
+    let sql = sql.strip_prefix(BOM.as_bytes()).unwrap_or(sql);
     let mut hasher = Sha256::new();
-    hasher.update(bytes);
+    let mut rest = sql;
+    while let Some(at) = rest.windows(2).position(|pair| pair == b"\r\n") {
+        hasher.update(&rest[..at]);
+        // Leave the `\n` to be hashed with what follows it.
+        rest = &rest[at + 1..];
+    }
+    hasher.update(rest);
     let digest = hasher.finalize();
     let mut out = String::with_capacity(digest.len() * 2);
     for byte in digest {
@@ -56,7 +77,7 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
 /// case-insensitively as the first token of a `--` line comment, so a trailing
 /// explanation is allowed (`-- migrant:no-transaction (enum add)`).
 pub(crate) fn sql_declares(sql: &str, directive: &str) -> bool {
-    sql.lines().any(|line| {
+    strip_bom(sql).lines().any(|line| {
         matches!(
             line.trim()
                 .strip_prefix("--")
@@ -226,11 +247,11 @@ impl Migratable for FileMigration {
     }
 
     fn checksum(&self) -> Option<String> {
-        // Hash the raw bytes of the up file. A missing or unreadable file yields
-        // `None`; the apply path surfaces any real read error.
+        // A missing or unreadable file yields `None`; the apply path surfaces any
+        // real read error.
         let up = self.up.as_ref()?;
         let bytes = std::fs::read(up).ok()?;
-        Some(sha256_hex(&bytes))
+        Some(sql_checksum(&bytes))
     }
 
     fn description(&self, direction: Direction) -> String {
@@ -405,8 +426,7 @@ impl Migratable for EmbeddedMigration {
     }
 
     fn checksum(&self) -> Option<String> {
-        // Hash the raw bytes of the up-direction SQL string, if any.
-        self.up.as_ref().map(|up| sha256_hex(up.as_bytes()))
+        self.up.as_ref().map(|up| sql_checksum(up.as_bytes()))
     }
 
     fn use_transaction(&self, direction: Direction) -> bool {
@@ -651,9 +671,8 @@ mod tests {
         let m = EmbeddedMigration::with_tag("m")
             .up("create table t (x integer);")
             .down("drop table t;");
-        // Known sha256 of the exact up-direction bytes (lowercase hex).
         assert_eq!(
-            Some(sha256_hex(b"create table t (x integer);")),
+            Some(sql_checksum(b"create table t (x integer);")),
             m.checksum()
         );
         // The value is a 64-char lowercase hex string.
@@ -686,18 +705,63 @@ mod tests {
         let c = EmbeddedMigration::with_tag("three").up("create table u (x integer);");
         assert_ne!(a.checksum(), c.checksum());
 
-        // A whitespace-only difference is still a different fingerprint (the raw
-        // bytes are hashed, no normalization).
+        // A whitespace-only difference is still a different fingerprint: only line
+        // endings and a byte-order mark are normalized.
         let d = EmbeddedMigration::with_tag("four").up("create table t (x integer); ");
         assert_ne!(a.checksum(), d.checksum());
 
-        // A `FileMigration` hashing the identical bytes yields the identical
-        // checksum as the embedded one (both hash raw up bytes the same way).
+        // A `FileMigration` with the identical SQL yields the identical checksum
+        // as the embedded one.
         let dir = tempfile::tempdir().unwrap();
         let up = dir.path().join("up.sql");
         std::fs::write(&up, b"create table t (x integer);").unwrap();
         let filed = FileMigration::with_tag("filed").up(&up);
         assert_eq!(a.checksum(), filed.checksum());
+    }
+
+    // MIGTYPE-6
+    #[test]
+    fn checksum_ignores_line_endings_and_a_byte_order_mark() {
+        // The sha256 of `select 1;\nselect 2;\n`, computed outside this crate, so
+        // the recorded format cannot change unnoticed.
+        let expected = "061e995aebcb765888ac7580f67ee3815a03b9b9c3fd5ff2dbb40db98b53a737";
+        let variants = [
+            "select 1;\nselect 2;\n",
+            "select 1;\r\nselect 2;\r\n",
+            "select 1;\r\nselect 2;\n",
+            "\u{feff}select 1;\nselect 2;\n",
+            "\u{feff}select 1;\r\nselect 2;\r\n",
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        for (i, sql) in variants.into_iter().enumerate() {
+            let embedded = EmbeddedMigration::with_tag("m").up(sql);
+            assert_eq!(Some(expected), embedded.checksum().as_deref(), "{sql:?}");
+
+            let up = dir.path().join(format!("{i}.sql"));
+            std::fs::write(&up, sql).unwrap();
+            let file = FileMigration::with_tag("m").up(&up);
+            assert_eq!(Some(expected), file.checksum().as_deref(), "{sql:?}");
+        }
+
+        // A lone `\r`, a blank line, and a byte-order mark anywhere else count.
+        for sql in [
+            "select 1;\rselect 2;\n",
+            "select 1;\r\r\nselect 2;\n",
+            "select 1;\r\n\r\nselect 2;\r\n",
+            "select 1;\n\u{feff}select 2;\n",
+        ] {
+            assert_ne!(expected, sql_checksum(sql.as_bytes()), "{sql:?}");
+        }
+    }
+
+    #[test]
+    fn a_byte_order_mark_does_not_hide_a_directive() {
+        assert!(sql_opts_out_of_transaction(
+            "\u{feff}-- migrant:no-transaction\nselect 1;"
+        ));
+        assert!(sql_declares_repeatable(
+            "\u{feff}-- migrant:repeatable\r\nselect 1;\r\n"
+        ));
     }
 
     #[test]
@@ -715,7 +779,7 @@ mod tests {
         std::fs::write(&down, b"select 2;").unwrap();
 
         let m = FileMigration::with_tag("filed").up(&up).down(&down);
-        assert_eq!(Some(sha256_hex(b"select 1;")), m.checksum());
+        assert_eq!(Some(sql_checksum(b"select 1;")), m.checksum());
 
         // A missing up file yields `None` (the apply path surfaces read errors).
         let missing = FileMigration::with_tag("gone")

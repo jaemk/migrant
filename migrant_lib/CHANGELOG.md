@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+### Changed
+- Migration checksums hash `\r\n` as `\n` and leave out a leading UTF-8 byte-order mark, so the
+  same file checked out with other line endings is not a `ChecksumMismatch`. A checksum an
+  earlier release candidate recorded from such a file no longer matches; see the upgrading guide
+
+### Fixed
+- A leading byte-order mark is dropped before SQL runs, and no longer hides a
+  `-- migrant:no-transaction` or `-- migrant:repeatable` directive on the first line
+
 ## [1.0.0-rc.6]
 ### Added
 - `ConnConfig::execute(sql)` runs SQL on the migrator's connection, inside the migration's

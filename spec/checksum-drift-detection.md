@@ -56,5 +56,11 @@ drifted row `(changed since applied)`, and `status --format json` carries `drift
 `checksum`, `recorded_checksum`, and `applied_at` (unix seconds) per row plus a `drifted`
 count.
 
+## DRIFT-8
+
+Line endings and a byte-order mark are not drift: the checksum hashes `\r\n` as `\n` and
+leaves out a leading UTF-8 byte-order mark (MIGTYPE-6), so a migration applied from a Windows
+checkout matches the same file checked out elsewhere. Any other byte difference is drift.
+
 Coverage: `migrant_lib/tests/sqlite.rs`, `server_dbs.rs`, `tests/migrant.rs`; unit tests in
 `migrant_lib/src/migrator.rs`.

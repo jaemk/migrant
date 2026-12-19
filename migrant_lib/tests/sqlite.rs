@@ -995,6 +995,41 @@ fn matching_checksum_does_not_trip_drift_check() {
     assert!(report.is_empty(), "unchanged checksums must not error");
 }
 
+// DRIFT-8
+#[test]
+fn line_endings_and_a_byte_order_mark_are_not_drift() {
+    let dir = tempfile::tempdir().unwrap();
+    let up = dir.path().join("up.sql");
+    let config = |settings: &Settings| {
+        Config::with_settings(settings.clone())
+            .use_migrations(&[FileMigration::with_tag("t").up(&up).boxed()])
+            .unwrap()
+    };
+    let settings = Settings::configure_sqlite()
+        .database_path(dir.path().join("db.db"))
+        .migration_location(dir.path())
+        .build()
+        .unwrap();
+
+    std::fs::write(&up, "\u{feff}create table t (\r\n  x integer\r\n);\r\n").unwrap();
+    config(&settings).setup().unwrap();
+    let report = Migrator::with_config(&config(&settings)).apply().unwrap();
+    assert_eq!(report.tags(), ["t"]);
+
+    std::fs::write(&up, "create table t (\n  x integer\n);\n").unwrap();
+    let statuses = config(&settings).migration_statuses().unwrap();
+    assert!(!statuses[0].drifted(), "{statuses:?}");
+    let report = Migrator::with_config(&config(&settings)).apply().unwrap();
+    assert!(report.is_empty());
+
+    // Any other edit still is.
+    std::fs::write(&up, "create table t (\n  x  integer\n);\n").unwrap();
+    let err = Migrator::with_config(&config(&settings))
+        .apply()
+        .unwrap_err();
+    assert!(err.is_checksum_mismatch(), "{err:?}");
+}
+
 #[test]
 fn null_recorded_checksum_is_not_treated_as_drift() {
     // A programmatic migration records a NULL checksum. Re-running after it is

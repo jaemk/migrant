@@ -19,6 +19,11 @@ rewrites tags that versions before 1.0.0-rc.3 recorded truncated at the first
 `_`. `apply`, `status`, and the library's `Migrator` fail on an un-upgraded
 table. Existing rows get a null checksum, so they are not drift-checked.
 
+Checksums recorded by a 1.0 release candidate through rc.6 hashed line endings as
+they were on disk. A migration applied by one from a file with `\r\n` line
+endings or a byte-order mark now reports a checksum mismatch. Set its `checksum`
+to null in the table to clear it. A repeatable migration re-runs once instead.
+
 A new database needs no setup: an `apply` (or a library `Up` run) creates the
 missing table.
 

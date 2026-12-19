@@ -78,15 +78,17 @@ fn apply_and_unapply(settings: &Settings) {
 
 /// An already-applied migration whose up-SQL later changes is detected as drift:
 /// an up run aborts with `ChecksumMismatch` before applying, and
-/// `allow_checksum_mismatch(true)` proceeds past it. Backend-agnostic, so it
-/// runs as a phase of both the postgres and mysql end-to-end tests, sharing
-/// their database.
+/// `allow_checksum_mismatch(true)` proceeds past it. The same SQL with other line
+/// endings is not drift. Backend-agnostic, so it runs as a phase of both the
+/// postgres and mysql end-to-end tests, sharing their database.
 fn assert_checksum_drift_detected(settings: &Settings) {
     let config = Config::with_settings(settings.clone());
     config.setup().unwrap();
+    // Saved by a Windows editor: a byte-order mark, which postgres itself
+    // rejects, and `\r\n` line endings.
     let config = config
         .use_migrations(&[EmbeddedMigration::with_tag("drift-probe")
-            .up("create table if not exists drift_probe (x integer);")
+            .up("\u{feff}create table if not exists\r\ndrift_probe (x integer);\r\n")
             .down("drop table drift_probe;")
             .boxed()])
         .unwrap();
@@ -96,6 +98,16 @@ fn assert_checksum_drift_detected(settings: &Settings) {
         .show_output(false)
         .apply()
         .unwrap();
+
+    // The same migration checked out with `\n` line endings is unchanged.
+    let config = Config::with_settings(settings.clone())
+        .use_migrations(&[EmbeddedMigration::with_tag("drift-probe")
+            .up("create table if not exists\ndrift_probe (x integer);\n")
+            .down("drop table drift_probe;")
+            .boxed()])
+        .unwrap();
+    let report = Migrator::with_config(&config).apply().unwrap();
+    assert!(report.is_empty());
 
     // Same tag, edited up-SQL: the recorded checksum no longer matches.
     let config = Config::with_settings(settings.clone())

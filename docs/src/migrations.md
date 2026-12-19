@@ -62,6 +62,7 @@ a run to N. `apply --down` reverts the most recently applied one.
 Editing a migration that has already been applied is drift: the next run aborts
 with a checksum mismatch rather than silently building on changed SQL. Either
 revert the edit and write a new migration, or pass `--allow-checksum-mismatch`.
+Line endings (`\r\n` or `\n`) and a leading byte-order mark don't count as an edit.
 Repeatable migrations invert this, see below.
 
 ## Repeatable migrations
