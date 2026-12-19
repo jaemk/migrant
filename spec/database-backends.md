@@ -123,3 +123,8 @@ Coverage: `drivers::tests` table_state_tells_older_newer_and_unrelated_tables_ap
 a_table_with_columns_from_a_newer_version_works,
 a_migrations_table_naming_another_table_is_an_error; `server_dbs.rs` `assert_table_versions`;
 `tests/migrant.rs` apply_upgrades_legacy_migrations_table.
+
+## BACKEND-11
+
+A postgres connection has the `application_name` `migrant` unless the connection parameters set
+one. Coverage: `server_dbs.rs` `assert_pg_client_runs_in_the_migrators_transaction`.

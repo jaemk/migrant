@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use log::warn;
+use serde::ser::{Serialize, SerializeStruct, Serializer};
 
 use crate::config::Config;
 use crate::errors::*;
@@ -183,6 +184,9 @@ fn find_sql_file(dir: &Path) -> Result<Option<PathBuf>> {
 }
 
 /// The status of a single migration
+///
+/// Serializes to a map with a key for each accessor, like a row of
+/// `migrant status --format json`, with `applied_at` in unix seconds.
 #[derive(Debug, Clone)]
 pub struct MigrationStatus {
     tag: String,
@@ -277,11 +281,44 @@ impl MigrationStatus {
     }
 }
 
+impl Serialize for MigrationStatus {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_struct("MigrationStatus", 10)?;
+        map.serialize_field("tag", &self.tag)?;
+        map.serialize_field("applied", &self.applied)?;
+        map.serialize_field("repeatable", &self.repeatable)?;
+        map.serialize_field("pending", &self.pending)?;
+        map.serialize_field("drifted", &self.drifted())?;
+        map.serialize_field("missing", &self.missing)?;
+        map.serialize_field("out_of_order", &self.out_of_order)?;
+        map.serialize_field("applied_at", &self.applied_at.and_then(unix_seconds))?;
+        map.serialize_field("checksum", &self.checksum)?;
+        map.serialize_field("recorded_checksum", &self.recorded_checksum)?;
+        map.end()
+    }
+}
+
+/// `None` before 1970
+fn unix_seconds(time: SystemTime) -> Option<u64> {
+    Some(time.duration_since(UNIX_EPOCH).ok()?.as_secs())
+}
+
+fn serialize_unix_seconds<S: Serializer>(
+    time: &Option<SystemTime>,
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    time.and_then(unix_seconds).serialize(serializer)
+}
+
 /// A migration recorded as applied in the database, from
 /// [`Config::applied_migrations`]
-#[derive(Debug, Clone)]
+///
+/// Serializes to a map with a key for each accessor, with `applied_at` in unix
+/// seconds.
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct AppliedMigration {
     tag: String,
+    #[serde(serialize_with = "serialize_unix_seconds")]
     applied_at: Option<SystemTime>,
     checksum: Option<String>,
     repeatable: bool,
@@ -366,6 +403,38 @@ impl Config {
     /// on each call, as with [`migration_statuses`](Config::migration_statuses).
     pub fn pending_migrations(&self) -> Result<Vec<String>> {
         pending_migrations(self)
+    }
+
+    /// [`migration_statuses`](Config::migration_statuses) on tokio's blocking
+    /// thread pool, for async code. A server database connection is closed before
+    /// returning, as with [`setup_async`](Config::setup_async).
+    #[cfg(feature = "tokio")]
+    pub async fn migration_statuses_async(&self) -> Result<Vec<MigrationStatus>> {
+        self.run_blocking(Config::migration_statuses).await
+    }
+
+    /// [`applied_migrations`](Config::applied_migrations) on tokio's blocking
+    /// thread pool, for async code. A server database connection is closed before
+    /// returning, as with [`setup_async`](Config::setup_async).
+    #[cfg(feature = "tokio")]
+    pub async fn applied_migrations_async(&self) -> Result<Vec<AppliedMigration>> {
+        self.run_blocking(Config::applied_migrations).await
+    }
+
+    /// [`pending_migrations`](Config::pending_migrations) on tokio's blocking
+    /// thread pool, for async code. A server database connection is closed before
+    /// returning, as with [`setup_async`](Config::setup_async).
+    #[cfg(feature = "tokio")]
+    pub async fn pending_migrations_async(&self) -> Result<Vec<String>> {
+        self.run_blocking(Config::pending_migrations).await
+    }
+
+    /// [`check`](Config::check) on tokio's blocking thread pool, for async code.
+    /// A server database connection is closed before returning, as with
+    /// [`setup_async`](Config::setup_async).
+    #[cfg(feature = "tokio")]
+    pub async fn check_async(&self) -> Result<()> {
+        self.run_blocking(Config::check).await
     }
 
     /// Create a new migration with the given tag under `migration_location`,
