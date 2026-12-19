@@ -1,7 +1,7 @@
 /*!
 File-based migration management operations, compatible with the `migrant` CLI tool
 */
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,6 +15,7 @@ use crate::errors::*;
 use crate::macros::{bail, err};
 use crate::migratable::{validate_migrations, Migratable};
 use crate::migration::FileMigration;
+use crate::migrator::Migrator;
 use crate::{stamp, tags, CONFIG_FILE};
 
 /// Search for a `Migrant.toml` settings file in the given directory
@@ -135,6 +136,8 @@ pub struct MigrationStatus {
     applied: bool,
     repeatable: bool,
     pending: bool,
+    missing: bool,
+    out_of_order: bool,
     applied_at: Option<SystemTime>,
     checksum: Option<String>,
     recorded_checksum: Option<String>,
@@ -168,6 +171,24 @@ impl MigrationStatus {
         self.pending
     }
 
+    /// Whether the migration is recorded as applied but is not among those
+    /// being managed. An `Up` run fails on a versioned one with
+    /// [`Error::MigrationNotFound`](crate::Error::MigrationNotFound) unless
+    /// [`allow_unknown_tags`](crate::Migrator::allow_unknown_tags) is set. A
+    /// removed repeatable migration is also reported here, but runs ignore it.
+    pub fn missing(&self) -> bool {
+        self.missing
+    }
+
+    /// Whether the migration is applied while an earlier one in definition
+    /// order is not. An `Up` run fails on it with
+    /// [`Error::MigrationOrdering`](crate::Error::MigrationOrdering) unless
+    /// [`allow_out_of_order`](crate::Migrator::allow_out_of_order) is set.
+    /// Always `false` for a repeatable migration.
+    pub fn out_of_order(&self) -> bool {
+        self.out_of_order
+    }
+
     /// When the migration was applied (for a repeatable migration, when it
     /// last ran), as recorded by the database. `None` when not applied.
     pub fn applied_at(&self) -> Option<SystemTime> {
@@ -175,7 +196,8 @@ impl MigrationStatus {
     }
 
     /// The migration's current checksum (see
-    /// [`Migratable::checksum`](crate::Migratable::checksum))
+    /// [`Migratable::checksum`](crate::Migratable::checksum)). `None` when it
+    /// is [`missing`](MigrationStatus::missing).
     pub fn checksum(&self) -> Option<&str> {
         self.checksum.as_deref()
     }
@@ -202,16 +224,84 @@ impl MigrationStatus {
     }
 }
 
+/// A migration recorded as applied in the database, from
+/// [`Config::applied_migrations`]
+#[derive(Debug, Clone)]
+pub struct AppliedMigration {
+    tag: String,
+    applied_at: Option<SystemTime>,
+    checksum: Option<String>,
+    repeatable: bool,
+    known: bool,
+}
+
+impl AppliedMigration {
+    /// The full migration tag
+    pub fn tag(&self) -> &str {
+        &self.tag
+    }
+
+    /// When the migration was applied (for a repeatable migration, when it
+    /// last ran), as recorded by the database
+    pub fn applied_at(&self) -> Option<SystemTime> {
+        self.applied_at
+    }
+
+    /// The checksum recorded when the migration was applied. `None` for
+    /// programmatic migrations and rows recorded before checksums existed.
+    pub fn checksum(&self) -> Option<&str> {
+        self.checksum.as_deref()
+    }
+
+    /// Whether the migration was repeatable when it was recorded
+    pub fn repeatable(&self) -> bool {
+        self.repeatable
+    }
+
+    /// Whether the migration is among those the [`Config`] manages
+    pub fn known(&self) -> bool {
+        self.known
+    }
+}
+
 impl Config {
     /// Return the status of all migrations being managed: either those
     /// explicitly defined on the config, or file-migrations under
-    /// `migration_location`.
+    /// `migration_location`. Applied migrations that are not among them follow
+    /// in the order they were applied, marked
+    /// [`missing`](MigrationStatus::missing).
     ///
     /// Applied state is read from the database on each call, so no
     /// `Config::reload` is needed after a `Migrator` run. A database without
     /// a `__migrant_migrations` table has nothing applied.
     pub fn migration_statuses(&self) -> Result<Vec<MigrationStatus>> {
         migration_statuses(self)
+    }
+
+    /// Return the migrations the database records as applied, in the order
+    /// they were applied, including any the config does not manage. Read from
+    /// the database on each call, as with
+    /// [`migration_statuses`](Config::migration_statuses).
+    pub fn applied_migrations(&self) -> Result<Vec<AppliedMigration>> {
+        let mut config = self.clone();
+        config.refresh_applied()?;
+        let available = available_migrations(&config)?;
+        Ok(applied_migrations(&config, &available))
+    }
+
+    /// Run the consistency checks an `Up` run starts with, without planning or
+    /// applying anything. The error is the one the run would return:
+    ///
+    /// - [`Error::MigrationNotFound`]: an applied migration is not among those
+    ///   being managed
+    /// - [`Error::MigrationOrdering`]: a migration was applied while an earlier
+    ///   one was not
+    /// - [`Error::ChecksumMismatch`]: an applied migration has changed
+    ///
+    /// Pending migrations are not an error; see
+    /// [`pending_migrations`](Config::pending_migrations).
+    pub fn check(&self) -> Result<()> {
+        Migrator::check_consistency(self)
     }
 
     /// Preview the managed migrations that would run on the next `Up` run, in
@@ -247,55 +337,98 @@ impl Config {
     }
 }
 
+/// The migrations a config manages: either those explicitly defined on it, or
+/// file migrations discovered under `migration_location`.
+///
+/// Explicit sets are validated when registered, but file-discovered ones
+/// declare themselves repeatable through a directive in their SQL, so the same
+/// rules are enforced here. Runs and status queries both load the set through
+/// this, so an unusable one fails in either.
+pub(crate) fn available_migrations(config: &Config) -> Result<Vec<Box<dyn Migratable>>> {
+    let migrations: Vec<Box<dyn Migratable>> = match config.migrations {
+        Some(ref migrations) => migrations.clone(),
+        None => search_for_migrations(&config.migration_location()?)?
+            .into_iter()
+            .map(|m| m.boxed())
+            .collect(),
+    };
+    validate_migrations(&migrations)?;
+    Ok(migrations)
+}
+
 fn migration_statuses(config: &Config) -> Result<Vec<MigrationStatus>> {
     let mut config = config.clone();
     config.refresh_applied()?;
-    let available: Vec<Box<dyn Migratable>> = match config.migrations {
-        Some(ref migs) => migs.clone(),
-        None => {
-            let location = config.migration_location()?;
-            search_for_migrations(&location)?
-                .into_iter()
-                .map(|m| m.boxed())
-                .collect()
-        }
-    };
-    // Report the same errors a run would, so `status`/`list` never render an
-    // unusable migration set as healthy and leave `apply` to be the one that
-    // fails.
-    validate_migrations(&available)?;
-    Ok(available
+    let available = available_migrations(&config)?;
+    let mut statuses = Vec::with_capacity(available.len());
+    // Whether a versioned migration earlier in definition order is un-applied,
+    // which makes any later applied one out of order.
+    let mut gap = false;
+    for m in &available {
+        let tag = m.tag().to_owned();
+        let checksum = m.checksum();
+        // Every applied tag has an entry (`None` for a NULL checksum).
+        let recorded = config.recorded_checksums.get(&tag);
+        let applied = recorded.is_some();
+        let repeatable = m.is_repeatable();
+        // A repeatable migration is due whenever its recorded checksum no
+        // longer matches its current one (or it has never run); a versioned
+        // one is due only until it is applied.
+        let pending = match recorded {
+            None => true,
+            Some(recorded) => repeatable && recorded.as_deref() != checksum.as_deref(),
+        };
+        gap |= !applied && !repeatable;
+        statuses.push(MigrationStatus {
+            recorded_checksum: recorded.cloned().flatten(),
+            applied_at: recorded_at(&config, &tag),
+            tag,
+            applied,
+            repeatable,
+            pending,
+            missing: false,
+            out_of_order: gap && applied && !repeatable,
+            checksum,
+        });
+    }
+    let missing = applied_migrations(&config, &available)
         .into_iter()
-        .map(|m| {
-            let tag = m.tag().to_owned();
-            let checksum = m.checksum();
-            // Every applied tag has an entry (`None` for a NULL checksum).
-            let recorded = config.recorded_checksums.get(&tag);
-            let applied = recorded.is_some();
-            let repeatable = m.is_repeatable();
-            // A repeatable migration is due whenever its recorded checksum no
-            // longer matches its current one (or it has never run); a versioned
-            // one is due only until it is applied.
-            let pending = match recorded {
-                None => true,
-                Some(recorded) => repeatable && recorded.as_deref() != checksum.as_deref(),
-            };
-            let applied_at = config
-                .recorded_applied_at
-                .get(&tag)
-                .and_then(|&secs| u64::try_from(secs).ok())
-                .map(|secs| UNIX_EPOCH + Duration::from_secs(secs));
-            MigrationStatus {
-                recorded_checksum: recorded.cloned().flatten(),
-                tag,
-                applied,
-                repeatable,
-                pending,
-                applied_at,
-                checksum,
-            }
+        .filter(|m| !m.known)
+        .map(|m| MigrationStatus {
+            tag: m.tag,
+            applied: true,
+            repeatable: m.repeatable,
+            pending: false,
+            missing: true,
+            out_of_order: false,
+            applied_at: m.applied_at,
+            checksum: None,
+            recorded_checksum: m.checksum,
+        });
+    statuses.extend(missing);
+    Ok(statuses)
+}
+
+/// The applied migrations loaded on `config`, in recorded order
+fn applied_migrations(config: &Config, available: &[Box<dyn Migratable>]) -> Vec<AppliedMigration> {
+    let known: HashSet<&str> = available.iter().map(|m| m.tag()).collect();
+    config
+        .applied
+        .iter()
+        .map(|tag| AppliedMigration {
+            tag: tag.clone(),
+            applied_at: recorded_at(config, tag),
+            checksum: config.recorded_checksums.get(tag).cloned().flatten(),
+            repeatable: config.recorded_repeatable.contains(tag),
+            known: known.contains(tag.as_str()),
         })
-        .collect())
+        .collect()
+}
+
+/// When the database recorded `tag` as applied
+fn recorded_at(config: &Config, tag: &str) -> Option<SystemTime> {
+    let secs = u64::try_from(*config.recorded_applied_at.get(tag)?).ok()?;
+    Some(UNIX_EPOCH + Duration::from_secs(secs))
 }
 
 fn pending_migrations(config: &Config) -> Result<Vec<String>> {
@@ -405,6 +538,8 @@ mod tests {
             applied: true,
             repeatable: false,
             pending: false,
+            missing: false,
+            out_of_order: false,
             applied_at: Some(at),
             checksum: Some("a".to_string()),
             recorded_checksum: Some("a".to_string()),
@@ -423,6 +558,8 @@ mod tests {
             applied: false,
             repeatable: false,
             pending: true,
+            missing: false,
+            out_of_order: false,
             applied_at: None,
             checksum: Some("b".to_string()),
             recorded_checksum: None,
@@ -447,6 +584,8 @@ mod tests {
             applied: true,
             repeatable: true,
             pending: true,
+            missing: false,
+            out_of_order: false,
             applied_at: Some(at),
             checksum: Some("new".to_string()),
             recorded_checksum: Some("old".to_string()),

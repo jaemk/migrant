@@ -75,7 +75,7 @@ When run interactively (without `--no-confirm`), `setup` will be run automatical
 
 `migrant list` - Display all available .sql files and mark those applied.
 
-`migrant status [--format <text|json>] [--check]` - Report every managed migration's applied/pending state with summary counts, as pretty text (default) or JSON. Repeatable migrations are annotated and marked when due to re-run, and applied migrations whose SQL changed are flagged. `--check` exits 2 when anything is pending or changed.
+`migrant status [--format <text|json>] [--check]` - Report every managed migration's applied/pending state with summary counts, as pretty text (default) or JSON. Repeatable migrations are annotated and marked when due to re-run, and applied migrations whose SQL changed, that were applied out of order, or that are not in the migrations directory are flagged. `--check` exits 2 when anything is pending or flagged.
 
 `migrant apply [--down, --step N, --all, --to TAG, --dry-run, --force, --fake, --no-sync, --lock-timeout SECS, --rerun-repeatable, --allow-unknown-tags, --allow-out-of-order, --allow-checksum-mismatch]` - Apply all pending migrations. `--down` reverses direction and applies a single step by default; `--step N` applies exactly N steps in either direction, and `--all` every remaining one (`--down --all` reverts everything). `--to TAG` stops at a migration: up through TAG, or down to TAG leaving it applied. `--dry-run` prints what would run. `--lock-timeout SECS` fails instead of waiting longer than SECS for another run's lock. `--rerun-repeatable` re-runs every repeatable migration even if its SQL is unchanged. The `--allow-*` flags each bypass one otherwise-fatal consistency check.
 

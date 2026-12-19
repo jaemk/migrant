@@ -99,8 +99,24 @@ with `include_str!`, so directives and checksums match the same files read at ru
 missing directory, a misnamed migration directory, a missing `up.sql`, or a tag used twice is a
 compile error naming the path.
 
+## LIBRAR-15
+
+`Config::applied_migrations()` returns an `AppliedMigration` per bookkeeping row in recorded
+order, with `tag()`, `applied_at()`, `checksum()`, `repeatable()` (as recorded), and `known()`
+(among the managed migrations). `Config::migration_statuses()` returns the managed migrations
+in definition order, then the applied ones that are not known, in recorded order, with
+`missing()` true and no current checksum. `MigrationStatus::out_of_order()` is true for an
+applied versioned migration with an un-applied versioned one before it in definition order.
+
+## LIBRAR-16
+
+`Config::check()` runs the consistency checks of MIGRATOR-7 against the database's current
+state, with none opted out, and returns the error an `Up` run would. Pending migrations pass.
+
 Coverage: LIBRAR-14: `migrant_lib/tests/embed.rs` and unit tests in
-`migrant_macros/src/lib.rs`. Others: `tests/migrant.rs` (init_non_interactive_creates_config,
+`migrant_macros/src/lib.rs`. LIBRAR-15 and LIBRAR-16: `migrant_lib/tests/sqlite.rs`
+`statuses_report_missing_and_out_of_order_migrations`,
+`a_removed_repeatable_migration_is_missing_but_consistent`. Others: `tests/migrant.rs` (init_non_interactive_creates_config,
 init_rejects_invalid_database_type, init --default-from-env); doc examples in
 `migrant_lib/src/config/init.rs`. LIBRAR-6 initializer: `migrant_lib/tests/consumer_api.rs`
 `initializer_writes_without_prompting`. LIBRAR-8: `migrant_lib/tests/consumer_api.rs`
