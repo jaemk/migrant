@@ -42,6 +42,11 @@ pub fn apply(migrator: Migrator, quiet: bool) -> migrant_lib::Result<Report> {
     result
 }
 
+/// Whether a `--force`d run continued past a failure
+pub fn has_failures(report: &Report) -> bool {
+    report.entries().iter().any(|e| e.outcome().is_failure())
+}
+
 fn finished(entry: &ReportEntry, quiet: bool) {
     let (result, consequence) = match entry.outcome() {
         MigrationOutcome::Faked => ("✓ (fake)", ""),

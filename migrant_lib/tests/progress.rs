@@ -52,6 +52,7 @@ fn a_run_reports_progress_and_logs_each_migration() {
     let seen = events.clone();
     let report = Migrator::with_config(&config)
         .force(ForceMode::SkipFailures)
+        .allow_out_of_order(true)
         .on_progress(move |progress| {
             let event = match progress {
                 Progress::Started {

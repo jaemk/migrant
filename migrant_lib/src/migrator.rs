@@ -49,6 +49,10 @@ pub enum ForceMode {
     AcceptFailures,
     /// Continue past a failed migration without recording it. The migration
     /// is skipped for the remainder of this run and retried on the next run.
+    ///
+    /// Later migrations are then applied ahead of it, so a run returns
+    /// [`Error::Config`] unless
+    /// [`allow_out_of_order`](Migrator::allow_out_of_order) is set too.
     SkipFailures,
 }
 
@@ -517,6 +521,7 @@ impl Migrator {
     /// run. `ForceMode::SkipFailures` continues without recording it: the
     /// migration is skipped for the remainder of this run and retried on the
     /// next run, so it must be safe to re-attempt after a partial application.
+    /// It requires [`allow_out_of_order`](Self::allow_out_of_order).
     pub fn force(mut self, force: ForceMode) -> Self {
         self.force = force;
         self
@@ -772,6 +777,13 @@ impl Migrator {
     /// applied state.
     fn run(&self, plan: bool) -> Result<Report> {
         let started = Instant::now();
+        if self.force == ForceMode::SkipFailures && !self.allow_out_of_order {
+            bail!(
+                Config,
+                "`ForceMode::SkipFailures` applies migrations ahead of a failed one, so it \
+                 requires `allow_out_of_order(true)`"
+            )
+        }
         let limit = self.step_limit();
         if limit == Some(0) {
             return Ok(Report::new(self.direction));

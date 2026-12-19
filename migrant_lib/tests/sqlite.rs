@@ -179,6 +179,7 @@ fn force_skip_failures_leaves_failed_migration_unrecorded() {
     let report = Migrator::with_config(&config)
         .all()
         .force(ForceMode::SkipFailures)
+        .allow_out_of_order(true)
         .apply()
         .unwrap();
     assert_eq!(report.tags(), ["later"]);
@@ -1403,6 +1404,7 @@ fn force_skip_failures_retries_a_repeatable_rerun_next_run() {
     let report = Migrator::with_config(&broken)
         .all()
         .force(ForceMode::SkipFailures)
+        .allow_out_of_order(true)
         .apply()
         .unwrap();
     assert!(
@@ -2255,7 +2257,8 @@ fn a_down_run_stops_at_a_migration_with_nothing_to_run() {
         ForceMode::AcceptFailures,
         ForceMode::SkipFailures,
     ] {
-        let err = down(&stopped).force(force).apply().unwrap_err();
+        let run = down(&stopped).force(force).allow_out_of_order(true);
+        let err = run.apply().unwrap_err();
         assert!(err.is_empty_down(), "{err:?}");
         assert_eq!(err.tag(), Some("c"));
     }
@@ -2307,6 +2310,22 @@ fn step_bounds_a_run_in_either_direction() {
     assert_eq!(report.tags(), ["c", "b"]);
 }
 
+// MIGRATOR-3
+#[test]
+fn skipping_failures_requires_allowing_out_of_order() {
+    let config = failing_then_good_config();
+    for direction in [Direction::Up, Direction::Down] {
+        let migrator = Migrator::with_config(&config)
+            .direction(direction)
+            .force(ForceMode::SkipFailures);
+        for err in [migrator.plan().unwrap_err(), migrator.apply().unwrap_err()] {
+            assert!(err.is_config(), "{err:?}");
+            assert!(err.to_string().contains("allow_out_of_order"), "{err}");
+        }
+    }
+    assert!(!table_exists(&config, "__migrant_migrations"));
+}
+
 #[test]
 fn a_skipped_failure_counts_as_a_step() {
     let config = failing_then_good_config();
@@ -2314,6 +2333,7 @@ fn a_skipped_failure_counts_as_a_step() {
 
     let report = Migrator::with_config(&config)
         .force(ForceMode::SkipFailures)
+        .allow_out_of_order(true)
         .step(1)
         .apply()
         .unwrap();
@@ -2325,6 +2345,7 @@ fn a_skipped_failure_counts_as_a_step() {
 
     let report = Migrator::with_config(&config)
         .force(ForceMode::SkipFailures)
+        .allow_out_of_order(true)
         .step(2)
         .apply()
         .unwrap();
@@ -2617,6 +2638,7 @@ fn a_failed_commit_fails_the_migration() {
     // A `force` mode continues past it like any other failure.
     let report = Migrator::with_config(&config)
         .force(ForceMode::SkipFailures)
+        .allow_out_of_order(true)
         .apply()
         .unwrap();
     assert_eq!(report.skipped_tags(), ["orphan"]);

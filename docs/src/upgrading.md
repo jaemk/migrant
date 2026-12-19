@@ -52,7 +52,8 @@ missing table.
   blank fails unless `--allow-empty-down` is passed, which removes only its
   bookkeeping row. A `down.sql` holding a comment needs no flag.
 - `--force` takes a mode: `accept-failures` (bare `--force`) or
-  `skip-failures`.
+  `skip-failures`, which also needs `--allow-out-of-order`. A run that continued
+  past a failure exits with status 4.
 - An up-to-date database is no longer an error.
 - Commands other than `init` error when no `Migrant.toml` is found, instead of
   starting interactive setup.

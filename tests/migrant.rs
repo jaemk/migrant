@@ -790,9 +790,9 @@ fn apply_out_of_order_rejected_then_allowed() {
     // skip-failures leaves `b-good` applied ahead of the still-pending `a-bad`.
     migrant()
         .current_dir(dir.path())
-        .args(["apply", "--force=skip-failures"])
+        .args(["apply", "--force=skip-failures", "--allow-out-of-order"])
         .assert()
-        .success();
+        .code(4);
     migrant()
         .current_dir(dir.path())
         .arg("list")
@@ -817,7 +817,7 @@ fn apply_out_of_order_rejected_then_allowed() {
         .current_dir(dir.path())
         .args(["apply", "--allow-out-of-order", "--force"])
         .assert()
-        .success();
+        .code(4);
     migrant()
         .current_dir(dir.path())
         .arg("list")
@@ -1446,7 +1446,13 @@ fn force_modes_through_the_cli() {
         .current_dir(dir.path())
         .args(["apply", "--force=skip-failures"])
         .assert()
-        .success()
+        .code(2)
+        .stderr(contains("--allow-out-of-order"));
+    migrant()
+        .current_dir(dir.path())
+        .args(["apply", "--force=skip-failures", "--allow-out-of-order"])
+        .assert()
+        .code(4)
         .stdout(contains("_a-bad  ✗ (skipped)"))
         .stderr(
             contains("_a-bad` failed and the next run will retry it")
@@ -1468,7 +1474,7 @@ fn force_modes_through_the_cli() {
         .current_dir(dir.path())
         .args(["apply", "--force", "--allow-out-of-order"])
         .assert()
-        .success()
+        .code(4)
         .stdout(contains("_a-bad  ✗ (recorded)"))
         .stderr(contains("_a-bad` failed and was recorded").and(contains("does_not_exist")));
     migrant()
@@ -1826,10 +1832,10 @@ fn self_completions_cover_each_shell() {
         .stdout(predicates::str::contains("_migrant()"));
 }
 
-// CLIMIG: `status --check` exits 2 while a migration is pending, 0 once
+// CLIMIG-14: `status --check` exits 3 while a migration is pending, 0 once
 // everything is applied.
 #[test]
-fn status_check_exits_2_when_out_of_date() {
+fn status_check_exits_3_when_out_of_date() {
     let dir = sqlite_project();
     new_migration(
         dir.path(),
@@ -1841,7 +1847,7 @@ fn status_check_exits_2_when_out_of_date() {
         .current_dir(dir.path())
         .args(["status", "--check"])
         .assert()
-        .code(2)
+        .code(3)
         .stdout(contains("1 pending"))
         .stderr("");
     migrant()
@@ -1885,7 +1891,7 @@ fn status_and_list_show_an_applied_migration_that_is_missing() {
         .current_dir(dir.path())
         .args(["status", "--check"])
         .assert()
-        .code(2)
+        .code(3)
         .stdout(contains("1 not in migrations"))
         .stdout(row.clone());
     migrant()
@@ -1990,11 +1996,13 @@ fn run_output_and_verbosity() {
             "Error: MigrationFailed: `20200103000000_bad` (Up): ",
         ));
     run(&["apply", "-q", "--force"])
-        .success()
+        .code(4)
         .stdout("")
         .stderr(predicates::str::starts_with(
             "Error: `20200103000000_bad` failed and was recorded",
         ));
+    // Reverts it, then fails to apply it again.
+    run(&["redo", "-q", "--force"]).code(4).stdout("");
     run(&["apply", "--down"])
         .success()
         .stdout(contains("Reverting: 20200103000000_bad  ✓\n"));

@@ -10,6 +10,9 @@
 - `Migrator::allow_empty_down(bool)`, `Error::EmptyDown { tag }`, and `is_empty_down()`
 
 ### Changed
+- `ForceMode::SkipFailures` requires `allow_out_of_order(true)`, and is an `Error::Config` before
+  anything runs without it. The run applies later migrations ahead of the failed one, and the next
+  run already needed the option
 - Removed `Migrator::show_output`. The library prints nothing; use `on_progress` for progress output
 - `Config::setup` logs a created table, and how to create a missing database, at `info`. The log
   record of a migration starting has its tag instead of its description
