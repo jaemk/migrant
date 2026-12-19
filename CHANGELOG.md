@@ -5,8 +5,13 @@
 - A migration whose only change is its line endings (`\r\n` or `\n`) or a leading byte-order mark
   is no longer a checksum mismatch. See the upgrading guide for migrations an earlier release
   candidate applied from such files
+- Projects sharing a mysql server, or a postgres database with different `migrations_table`s,
+  don't wait for each other's runs. A run on mysql, or on postgres with a custom
+  `migrations_table`, does not wait for one from an earlier release candidate
 
 ### Fixed
+- `apply` and `redo` work on MariaDB, where they failed with `could not acquire mysql advisory
+  lock`
 - A migration file starting with a UTF-8 byte-order mark applies on postgres, and a directive on
   its first line is recognized
 

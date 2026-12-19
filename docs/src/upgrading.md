@@ -24,6 +24,11 @@ they were on disk. A migration applied by one from a file with `\r\n` line
 endings or a byte-order mark now reports a checksum mismatch. Set its `checksum`
 to null in the table to clear it. A repeatable migration re-runs once instead.
 
+The advisory lock's name changed after 1.0.0-rc.6 on MySQL, and on PostgreSQL
+with a custom `migrations_table`. A release candidate through rc.6 and a later
+version don't wait for each other there, so don't run both against one database
+at the same time.
+
 A new database needs no setup: an `apply` (or a library `Up` run) creates the
 missing table.
 
