@@ -103,7 +103,8 @@ and return `self`, and `database_path`/`migration_location` no longer return a
   before). Use `.step(1)` for the old behavior. A `Down` run reverts one.
 - `all()` takes no argument: `.all(true)` is `.all()`, and `.all(false)` is
   `.step(1)`.
-- `show_output` defaults to `false`.
+- `show_output` is removed, and a run prints nothing. Use `on_progress` to print
+  each migration.
 - `apply` returns a `Report` of the tags it ran. An empty report means nothing
   was pending; `Error::MigrationComplete` and `swallow_completion` are removed.
 - `force` takes a `ForceMode`.
