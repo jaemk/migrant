@@ -1,6 +1,6 @@
 //! Postgres `sslmode` handling against a TLS server whose certificate is
 //! signed by a throwaway CA and valid for `localhost` only. Needs
-//! `POSTGRES_TLS_TEST_CONN_STR` and `POSTGRES_TLS_TEST_CA`; `test.sh` starts
+//! `POSTGRES_TLS_TEST_CONN_STR` and `TLS_TEST_CA`; `test.sh` starts
 //! the server with `tls-postgres.sh`.
 #![cfg(feature = "postgres")]
 
@@ -35,6 +35,7 @@ mod tls {
 
     use migrant_lib::{Config, FnMigration, Migrator, Settings};
 
+    #[derive(Clone)]
     struct Server {
         user: String,
         password: String,
@@ -45,7 +46,7 @@ mod tls {
 
     fn server() -> Option<Server> {
         let conn_str = std::env::var("POSTGRES_TLS_TEST_CONN_STR").ok()?;
-        let ca = std::env::var("POSTGRES_TLS_TEST_CA").ok()?;
+        let ca = std::env::var("TLS_TEST_CA").ok()?;
         let url = url::Url::parse(&conn_str).expect("POSTGRES_TLS_TEST_CONN_STR is a url");
         Some(Server {
             user: url.username().to_string(),
@@ -66,7 +67,9 @@ mod tls {
         sslmode: Option<&str>,
         with_ca: bool,
     ) -> migrant_lib::Result<bool> {
+        // Each user owns its bookkeeping table.
         let mut settings = Settings::configure_postgres()
+            .migrations_table(format!("tls_{}", server.user))
             .database_name(server.database.as_str())
             .database_user(server.user.as_str())
             .database_password(server.password.as_str())
@@ -110,7 +113,7 @@ mod tls {
     #[test]
     fn sslmode_follows_libpq() {
         let Some(server) = server() else {
-            eprintln!("POSTGRES_TLS_TEST_CONN_STR / POSTGRES_TLS_TEST_CA not set, skipping");
+            eprintln!("POSTGRES_TLS_TEST_CONN_STR / TLS_TEST_CA not set, skipping");
             return;
         };
         let ok = |host, sslmode, with_ca| match connect(&server, host, sslmode, with_ca) {
@@ -122,8 +125,8 @@ mod tls {
             Err(e) => assert!(e.to_string().contains("TLS handshake"), "{e:?}"),
         };
 
-        // No TLS unless asked for.
-        assert!(!ok("localhost", None, false));
+        // TLS when the server offers it, unless turned off.
+        assert!(ok("localhost", None, false));
         assert!(!ok("localhost", Some("disable"), false));
         assert!(!ok("localhost", Some("disable"), true));
 
@@ -146,5 +149,16 @@ mod tls {
         // A root cert alone means `verify-full`.
         assert!(ok("localhost", None, true));
         rejected("127.0.0.1", None, true);
+
+        // A user that `pg_hba.conf` rejects over TLS connects without it.
+        let plain_only = Server {
+            user: "plain_only".into(),
+            ..server
+        };
+        for sslmode in [None, Some("prefer")] {
+            assert!(!connect(&plain_only, "localhost", sslmode, false).unwrap());
+        }
+        let err = connect(&plain_only, "localhost", Some("require"), false).unwrap_err();
+        assert!(err.to_string().contains("pg_hba.conf"), "{err}");
     }
 }

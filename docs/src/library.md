@@ -58,8 +58,7 @@ changes to a settings file.
 - `Settings::configure_postgres()`: `database_name/user/password/host/port`,
   `ssl_cert_file(...)`, `database_params(...)`. Only the name and user are
   required.
-- `Settings::configure_mysql()`: the same name/user/password/host/port and
-  `database_params`.
+- `Settings::configure_mysql()`: the same methods.
 
 Every builder also takes `database_url(...)`, with any other connection
 setter overriding the URL's value. `Settings::from_url(url)` builds settings

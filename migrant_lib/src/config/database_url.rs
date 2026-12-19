@@ -102,10 +102,11 @@ fn server(raw: &str, kind: DbKind) -> Result<ServerSettings> {
         .transpose()?;
 
     let mut params: BTreeMap<String, String> = url.query_pairs().into_owned().collect();
-    // libpq's root certificate parameter maps onto `ssl_cert_file`.
+    // Each client's root certificate parameter maps onto `ssl_cert_file`.
     let ssl_cert_file = match kind {
         DbKind::Postgres => params.remove("sslrootcert").map(PathBuf::from),
-        _ => None,
+        DbKind::MySql => params.remove("ssl-ca").map(PathBuf::from),
+        DbKind::Sqlite => None,
     };
 
     Ok(ServerSettings {
@@ -187,14 +188,14 @@ mod tests {
     }
 
     #[test]
-    fn mysql_url_keeps_every_param() {
-        let DbSettings::MySql(s) = parse("mysql://me@localhost:3307/app?sslrootcert=x").unwrap()
-        else {
+    fn mysql_url_params() {
+        let url = "mysql://me@localhost:3307/app?sslrootcert=x&ssl-ca=ca.pem";
+        let DbSettings::MySql(s) = parse(url).unwrap() else {
             panic!("expected mysql settings")
         };
         assert_eq!(s.database_password, "");
         assert_eq!(s.database_port, Some(3307));
-        assert_eq!(s.ssl_cert_file, None);
+        assert_eq!(s.ssl_cert_file, Some(PathBuf::from("ca.pem")));
         assert_eq!(
             s.database_params
                 .unwrap()

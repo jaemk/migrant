@@ -10,8 +10,10 @@
 | Feature            |    Backend                                          |
 |--------------------|------------------------------------------------------|
 | `postgres`         | Enable postgres connectivity                        |
+| `postgres-rustls`  | Enable `postgres` with TLS through rustls           |
 | `sqlite`           | Enable sqlite connectivity                          |
 | `mysql`            | Enable mysql connectivity                           |
+| `mysql-rustls`     | `mysql` with TLS through rustls, instead of `mysql` |
 | `update`           | Enable `self-update` functionality                  |
 | `vendored-openssl` | Statically vendor OpenSSL (for static/musl builds)  |
 

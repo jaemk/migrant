@@ -142,11 +142,10 @@ fn render_server(opts: &ServerSettingsBuilder, kind: DbKind, with_env: bool) -> 
     )?;
     match path_opt_str(opts.ssl_cert_file.as_deref())? {
         Some(cert) => common.push_str(&format!("ssl_cert_file = {}\n", quote(cert))),
-        None if kind == DbKind::Postgres => common.push_str(
+        None => common.push_str(
             "\n# Optional root certificate to verify the server with\n\
              # ssl_cert_file = \"path/to/certificate.pem\"\n",
         ),
-        None => {}
     }
     if let Some(ref url) = opts.database_url {
         let has_other_settings = opts.database_name.is_some()

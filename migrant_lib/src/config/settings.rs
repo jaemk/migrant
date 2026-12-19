@@ -296,8 +296,8 @@ impl DbSettings {
 
     pub(crate) fn ssl_cert_file(&self) -> Option<PathBuf> {
         match self {
-            DbSettings::Postgres(s) => s.ssl_cert_file.clone(),
-            _ => None,
+            DbSettings::Postgres(s) | DbSettings::MySql(s) => s.ssl_cert_file.clone(),
+            DbSettings::Sqlite(_) => None,
         }
     }
 
@@ -528,7 +528,8 @@ impl Settings {
     ///
     /// - `postgres://user:password@host:port/database?params` (or
     ///   `postgresql://`). A `sslrootcert` parameter sets `ssl_cert_file`.
-    /// - `mysql://user:password@host:port/database?params`
+    /// - `mysql://user:password@host:port/database?params`. An `ssl-ca`
+    ///   parameter sets `ssl_cert_file`.
     /// - `sqlite:path`, `sqlite://path`, `sqlite:///absolute/path`, or
     ///   `sqlite::memory:`
     ///

@@ -266,6 +266,16 @@ macro_rules! server_builder_methods {
             self
         }
 
+        /// Set a PEM file of root certificates to verify the server with.
+        ///
+        /// Unless the connection parameters have an ssl mode, setting this
+        /// requires TLS and verifies the certificate and the hostname. A
+        /// relative path is resolved like `migration_location`.
+        pub fn ssl_cert_file<P: AsRef<Path>>(mut self, file: P) -> Self {
+            self.inner.ssl_cert_file = Some(file.as_ref().to_path_buf());
+            self
+        }
+
         /// Set directory to look for migration files.
         ///
         /// This can be an absolute or relative path. An absolute path should be preferred.
@@ -301,12 +311,6 @@ pub struct PostgresSettingsBuilder {
 
 impl PostgresSettingsBuilder {
     server_builder_methods!();
-
-    /// Set a custom ssl cert file
-    pub fn ssl_cert_file<P: AsRef<Path>>(mut self, file: P) -> Self {
-        self.inner.ssl_cert_file = Some(file.as_ref().to_path_buf());
-        self
-    }
 
     /// Build a `Settings` object
     pub fn build(&self) -> Result<Settings> {

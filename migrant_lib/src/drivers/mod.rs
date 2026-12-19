@@ -102,6 +102,43 @@ pub(crate) mod sql {
     ];
 }
 
+/// Split the params `is_key` matches out of a URL connection string, returning
+/// the last one's value
+#[cfg(any(feature = "postgres", feature = "mysql"))]
+fn split_param(conn_str: &str, is_key: impl Fn(&str) -> bool) -> Result<(String, Option<String>)> {
+    let mut url = url::Url::parse(conn_str)
+        .map_err(|e| crate::macros::err!(Config, "Invalid connection string: {}", e))?;
+    let mut found = None;
+    let rest = url
+        .query_pairs()
+        .filter_map(|(key, value)| {
+            if is_key(&key) {
+                found = Some(value.into_owned());
+                None
+            } else {
+                Some((key.into_owned(), value.into_owned()))
+            }
+        })
+        .collect::<Vec<_>>();
+    url.set_query(None);
+    if !rest.is_empty() {
+        url.query_pairs_mut().extend_pairs(rest);
+    }
+    Ok((url.into(), found))
+}
+
+#[cfg(any(feature = "postgres", feature = "mysql"))]
+fn read_root_cert(path: &std::path::Path) -> Result<Vec<u8>> {
+    std::fs::read(path).map_err(|e| {
+        crate::macros::err!(
+            Config,
+            "Unable to read ssl_cert_file {}: {}",
+            path.display(),
+            e
+        )
+    })
+}
+
 /// The bookkeeping table's default name. The statements in [`sql`] are
 /// written against it and [`render`]ed with the configured name.
 pub(crate) const DEFAULT_TABLE: &str = "__migrant_migrations";
@@ -250,6 +287,8 @@ pub(crate) fn untimed(records: Vec<AppliedRecord>) -> Vec<AppliedRecord> {
 
 #[cfg(feature = "mysql")]
 pub(crate) mod mysql;
+#[cfg(feature = "mysql")]
+mod mysql_tls;
 #[cfg(feature = "postgres")]
 pub(crate) mod pg;
 #[cfg(feature = "postgres")]
@@ -372,8 +411,9 @@ impl DbConnection {
                 #[cfg(feature = "mysql")]
                 {
                     let conn_str = config.connect_string()?;
+                    let cert = config.ssl_cert_file();
                     Ok(DbConnection::MySql(Box::new(
-                        mysql::MySqlConn::connect(&conn_str)?.with_table(table),
+                        mysql::MySqlConn::connect(&conn_str, cert.as_deref())?.with_table(table),
                     )))
                 }
                 #[cfg(not(feature = "mysql"))]

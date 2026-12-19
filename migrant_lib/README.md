@@ -20,10 +20,12 @@
 | `postgres-native-tls` | Enable `postgres` with TLS through the platform library (OpenSSL, Secure Transport, SChannel) |
 | `postgres-rustls` | Enable `postgres` with TLS through rustls; takes precedence over `postgres-native-tls` |
 | `sqlite`    | Enable sqlite connectivity   |
-| `mysql`     | Enable mysql connectivity    |
-| `all`       | Enable `sqlite`, `postgres-native-tls`, and `mysql` |
+| `mysql`     | Enable mysql connectivity, without TLS |
+| `mysql-native-tls` | Enable `mysql` with TLS through the platform library |
+| `mysql-rustls` | Enable `mysql` with TLS through rustls; can't be combined with `mysql-native-tls` |
+| `all`       | Enable `sqlite`, `postgres-native-tls`, and `mysql-native-tls` |
 | `bundled-sqlite` | Enable `sqlite`, compiling and statically linking the sqlite C library |
-| `vendored-openssl` | Statically link OpenSSL for `postgres-native-tls` |
+| `vendored-openssl` | Statically link OpenSSL for `postgres-native-tls` and `mysql-native-tls` |
 | `tokio` | `Migrator::apply_async` and `Config::setup_async` |
 | `embed` | `embed_migrations!`, which embeds a directory of CLI migrations |
 
