@@ -76,7 +76,8 @@ its own directory.
   that is otherwise on by default for PostgreSQL/MySQL; use it when migrations
   are already serialized by an external mechanism. `--lock-timeout SECS` fails
   the run, applying nothing, when another run holds that lock for longer than
-  SECS seconds; without it the run waits. `--rerun-repeatable` re-runs
+  SECS seconds; without it the run waits. On SQLite it bounds each wait for
+  another connection's lock on the database. `--rerun-repeatable` re-runs
   every repeatable migration even if its SQL is unchanged. The three `--allow-*` flags
   each bypass one otherwise-fatal consistency check: an applied tag missing from
   the migration set, a migration applied out of order, and an already-applied
@@ -127,4 +128,5 @@ its own directory.
   default. See [Transactions](transactions.md) and the
   `-- migrant:no-transaction` directive for DDL that cannot run in a transaction.
 - Runs against PostgreSQL/MySQL take an advisory lock so concurrent `migrant`
-  processes serialize. See [Concurrency and locking](concurrency.md).
+  processes serialize. On SQLite they take turns per migration. See
+  [Concurrency and locking](concurrency.md).

@@ -1852,14 +1852,216 @@ fn setup_upgrades_a_legacy_custom_migrations_table() {
     assert_eq!(report.tags(), ["b", "c"]);
 }
 
+/// A config for the database file at `path`, with its own connection
+fn file_config(path: &std::path::Path, migrations: &[Box<dyn Migratable>]) -> Config {
+    let settings = Settings::configure_sqlite()
+        .database_path(path)
+        .build()
+        .unwrap();
+    Config::with_settings(settings)
+        .use_migrations(migrations)
+        .unwrap()
+}
+
+/// `count` migrations, each creating (and dropping) its own table
+fn table_migrations(count: usize) -> Vec<Box<dyn Migratable>> {
+    (0..count)
+        .map(|n| {
+            let up: &'static str = format!("create table t{n} (x integer);").leak();
+            let down: &'static str = format!("drop table t{n};").leak();
+            EmbeddedMigration::with_tag(&format!("m{n}"))
+                .up(up)
+                .down(down)
+                .boxed()
+        })
+        .collect()
+}
+
+// BACKEND-9
 #[test]
-fn lock_timeout_has_no_effect_on_sqlite() {
-    let config = abc_with_table("schema_history");
+fn reading_a_missing_database_file_does_not_create_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("missing/dir/app.db");
+    let config = file_config(&path, &table_migrations(2));
+
+    let config = config.reload().unwrap();
+    assert_eq!(config.pending_migrations().unwrap(), ["m0", "m1"]);
+    assert!(applied_tags(&config).is_empty());
+    let planned = Migrator::with_config(&config).plan().unwrap();
+    assert_eq!(planned.tags(), ["m0", "m1"]);
+    let reverted = Migrator::with_config(&config)
+        .direction(Direction::Down)
+        .apply()
+        .unwrap();
+    assert!(reverted.is_empty());
+    assert!(!dir.path().join("missing").exists());
+
+    // The same config picks the file up once something creates it.
+    let report = Migrator::with_config(&config).apply().unwrap();
+    assert_eq!(report.tags(), ["m0", "m1"]);
+    assert!(path.is_file());
+    assert_eq!(applied_tags(&config), ["m0", "m1"]);
+}
+
+// BACKEND-9
+#[test]
+fn setup_creates_a_missing_database_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("missing/app.db");
+    let config = file_config(&path, &table_migrations(1));
+    assert!(config.setup().unwrap());
+    assert!(path.is_file());
+    assert!(!config.setup().unwrap());
+}
+
+// LOCK-4
+#[test]
+fn concurrent_runs_on_one_file_apply_each_migration_once() {
+    const RUNS: usize = 4;
+    const MIGRATIONS: usize = 12;
+    let dir = tempfile::tempdir().unwrap();
+    // Missing, so the runs also race to create the file and the table.
+    let path = dir.path().join("data/app.db");
+    let run_all = |direction: Direction| {
+        let barrier = std::sync::Barrier::new(RUNS);
+        let mut tags: Vec<String> = std::thread::scope(|scope| {
+            let runs: Vec<_> = (0..RUNS)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let config = file_config(&path, &table_migrations(MIGRATIONS));
+                        barrier.wait();
+                        let report = Migrator::with_config(&config)
+                            .direction(direction)
+                            .all()
+                            .apply()
+                            .unwrap();
+                        report.tags().to_vec()
+                    })
+                })
+                .collect();
+            runs.into_iter()
+                .flat_map(|run| run.join().unwrap())
+                .collect()
+        });
+        tags.sort();
+        tags
+    };
+    let mut expected: Vec<String> = (0..MIGRATIONS).map(|n| format!("m{n}")).collect();
+
+    let applied = run_all(Direction::Up);
+    let config = file_config(&path, &table_migrations(MIGRATIONS));
+    assert_eq!(applied_tags(&config), expected, "recorded in order");
+    expected.sort();
+    assert_eq!(applied, expected, "each was applied by one run");
+
+    assert_eq!(run_all(Direction::Down), expected);
+    assert!(applied_tags(&config).is_empty());
+}
+
+// LOCK-4
+#[test]
+fn a_down_run_stops_at_its_target_when_another_run_reverts_past_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.db");
+    let migrations = table_migrations(3);
+    let config = file_config(&path, &migrations);
+    Migrator::with_config(&config).apply().unwrap();
+
+    // Another process holds the write lock, then commits having reverted m1
+    // and m2, while a run down to m1 waits to revert m2.
+    let other = migrant_lib::rusqlite::Connection::open(&path).unwrap();
+    other
+        .execute_batch(
+            "begin immediate;
+             drop table t2;
+             drop table t1;
+             delete from __migrant_migrations where tag in ('m1', 'm2');",
+        )
+        .unwrap();
+    let err = std::thread::scope(|scope| {
+        let run = scope.spawn(|| {
+            Migrator::with_config(&file_config(&path, &migrations))
+                .direction(Direction::Down)
+                .target("m1")
+                .apply()
+                .unwrap_err()
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        other.execute_batch("commit").unwrap();
+        run.join().unwrap()
+    });
+    assert_eq!(err.tag(), Some("m1"), "{err}");
+    assert_eq!(applied_tags(&config), ["m0"]);
+    assert!(table_exists(&config, "t0"));
+}
+
+// LOCK-4: `begin immediate` holds off other writers before the migration's own
+// first write.
+#[test]
+fn a_migration_holds_the_write_lock_from_its_start() {
+    fn locked(conn: ConnConfig) -> Result<(), BoxError> {
+        let other = migrant_lib::rusqlite::Connection::open(conn.config().database_path()?)?;
+        other.busy_timeout(std::time::Duration::ZERO)?;
+        match other.execute_batch("begin immediate") {
+            Ok(()) => Err("another connection took the write lock".into()),
+            Err(_) => Ok(()),
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.db");
+    let migration = FnMigration::with_tag("locked").up(locked).in_transaction();
+    let config = file_config(&path, &[migration.boxed()]);
+    let report = Migrator::with_config(&config).apply().unwrap();
+    assert_eq!(report.tags(), ["locked"]);
+}
+
+// LOCK-8
+#[test]
+fn lock_timeout_bounds_the_wait_for_a_locked_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.db");
+    let config = file_config(&path, &table_migrations(1));
+    config.setup().unwrap();
+    let busy_timeout = |config: &Config| -> i64 {
+        let handle = config.sqlite_connection().unwrap();
+        let conn = handle.lock().unwrap();
+        conn.query_row("pragma busy_timeout", [], |row| row.get(0))
+            .unwrap()
+    };
+    let before = busy_timeout(&config);
+
+    let other = migrant_lib::rusqlite::Connection::open(&path).unwrap();
+    // `immediate` blocks writers, `exclusive` readers too.
+    for lock in ["immediate", "exclusive"] {
+        other.execute_batch(&format!("begin {lock}")).unwrap();
+        let started = std::time::Instant::now();
+        let err = Migrator::with_config(&config)
+            .lock_timeout(std::time::Duration::from_millis(100))
+            .apply()
+            .unwrap_err();
+        assert!(err.is_lock_timeout(), "{lock}: {err}");
+        // Well short of sqlite's own 5 second busy timeout.
+        assert!(started.elapsed() < std::time::Duration::from_secs(4));
+        assert_eq!(busy_timeout(&config), before, "{lock}: restored");
+        other.execute_batch("rollback").unwrap();
+    }
+
+    // A free database is not a timeout, even with no time to wait.
     let report = Migrator::with_config(&config)
         .lock_timeout(std::time::Duration::ZERO)
         .apply()
         .unwrap();
-    assert_eq!(report.tags(), ["a", "b", "c"]);
+    assert_eq!(report.tags(), ["m0"]);
+}
+
+#[test]
+fn a_panicking_progress_callback_leaves_no_transaction_open() {
+    let config = memory_config(&table_migrations(1));
+    let migrator = Migrator::with_config(&config).on_progress(|_| panic!("boom"));
+    let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| migrator.apply()));
+    assert!(run.is_err());
+    let report = Migrator::with_config(&config).apply().unwrap();
+    assert_eq!(report.tags(), ["m0"]);
 }
 
 #[test]

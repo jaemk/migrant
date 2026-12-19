@@ -12,8 +12,13 @@
   recorded. Remove it, or add a `-- migrant:no-transaction` comment line
 - A migration that fails at commit (e.g. a deferred constraint) is reported with its tag, and
   `--force` applies to it
+- On sqlite, `--lock-timeout SECS` bounds the wait for another connection's lock on the database
 
 ### Fixed
+- Concurrent `apply` runs on one sqlite file apply each migration once. All but one could fail
+  with `table ... already exists` or `database is locked`
+- A sqlite `database_path` in a missing directory works with `apply`. `status`, `list`, `new`, and
+  `apply --dry-run` read a missing database file as nothing applied without creating it
 - `apply` and `redo` work on MariaDB, where they failed with `could not acquire mysql advisory
   lock`
 - A migration file starting with a UTF-8 byte-order mark applies on postgres, and a directive on
