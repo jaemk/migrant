@@ -408,6 +408,7 @@ pub struct Migrator {
     allow_unknown_tags: bool,
     allow_out_of_order: bool,
     allow_checksum_mismatch: bool,
+    allow_empty_down: bool,
     rerun_repeatable: bool,
     target: Option<String>,
     observer: Option<Observer>,
@@ -462,6 +463,7 @@ impl Migrator {
             allow_unknown_tags: false,
             allow_out_of_order: false,
             allow_checksum_mismatch: false,
+            allow_empty_down: false,
             rerun_repeatable: false,
             target: None,
             observer: None,
@@ -663,6 +665,20 @@ impl Migrator {
         self
     }
 
+    /// Allow a `Down` run to revert a migration that has nothing to run in the
+    /// down direction, only removing its record. Default is `false`.
+    ///
+    /// By default a `Down` run stops with [`Error::EmptyDown`] when it reaches
+    /// one (see
+    /// [`Migratable::defines_down`](crate::Migratable::defines_down)), since
+    /// what the migration created stays in place and applying it again is likely
+    /// to fail. Set this to `true` to go on past such migrations, for example to
+    /// revert everything with [`all`](Self::all). A `fake` run doesn't need it.
+    pub fn allow_empty_down(mut self, allow: bool) -> Self {
+        self.allow_empty_down = allow;
+        self
+    }
+
     /// Re-run every repeatable migration on this `Up` run, whether or not its
     /// checksum changed. Default is `false`.
     ///
@@ -707,8 +723,8 @@ impl Migrator {
     ///
     /// The report lists the migrations an `apply` with the same settings
     /// would run, in order, each with [`MigrationOutcome::Planned`]. It runs
-    /// the same checks as `apply` (unknown tags, ordering, checksum drift, a
-    /// bad `target`) and returns their errors. It takes no migration lock and
+    /// the same checks as `apply` (unknown tags, ordering, checksum drift, empty
+    /// down migrations, a bad `target`) and returns their errors. It takes no migration lock and
     /// creates no migrations table, so another migrator can change the
     /// outcome before the real run.
     ///
@@ -1162,6 +1178,13 @@ impl Migrator {
         };
 
         let tag = next.tag().to_owned();
+        if self.direction == Direction::Down
+            && !self.allow_empty_down
+            && !self.fake
+            && !next.defines_down()
+        {
+            return Err(Error::EmptyDown { tag });
+        }
         let index = available
             .position(&tag)
             .expect("the selected migration is available");

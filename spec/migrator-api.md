@@ -151,6 +151,15 @@ SQL or writing bookkeeping: every entry's outcome is `MigrationOutcome::Planned`
 `tags()` like a recorded outcome), and the duration is zero. It runs the same consistency and
 target checks, but takes no advisory lock and does not create a missing migrations table.
 
+## MIGRATOR-13
+
+A `Down` run that reaches a migration whose `defines_down()` is `false` (MIGTYPE-8) stops with
+`Error::EmptyDown { tag }` before reverting it; migrations already reverted by the run stay
+reverted. It is a check, not a failure, so `force` modes don't continue past it.
+`Migrator::allow_empty_down(bool)` (default `false`) reverts the migration by removing its
+bookkeeping row. A `fake` run is not checked. `plan()` is. Coverage: `migrant_lib/tests/sqlite.rs`
+`a_down_run_stops_at_a_migration_with_nothing_to_run`.
+
 Coverage: `migrant_lib/tests/sqlite.rs`, `server_dbs.rs`, `reload_memory.rs`,
 `tests/migrant.rs`; unit tests in `migrant_lib/src/migrator.rs`. MIGRATOR-1 entries:
 `migrant_lib/tests/sqlite.rs` `force_accept_failures_records_failed_migration`,

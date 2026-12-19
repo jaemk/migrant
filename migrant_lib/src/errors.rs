@@ -84,6 +84,25 @@ pub enum Error {
         current: String,
     },
 
+    /// A `Down` run reached a migration with nothing to run in the down
+    /// direction: no down SQL, file, or function, or SQL that is only
+    /// whitespace. Reverting it would remove its record and leave what it
+    /// created in place.
+    ///
+    /// Raised unless [`allow_empty_down`](crate::Migrator::allow_empty_down) is
+    /// set. SQL holding only a comment is not empty. A custom
+    /// [`Migratable`](crate::Migratable) with an `apply_down` must return `true`
+    /// from [`defines_down`](crate::Migratable::defines_down).
+    #[error(
+        "EmptyDown: `{tag}` has no down migration to run, so reverting it would only remove \
+         its record"
+    )]
+    #[non_exhaustive]
+    EmptyDown {
+        /// Tag of the migration to revert
+        tag: String,
+    },
+
     /// Another migration run held the advisory lock, or on sqlite another
     /// connection had the database locked, for longer than
     /// [`lock_timeout`](crate::Migrator::lock_timeout)
@@ -215,6 +234,11 @@ impl Error {
         matches!(self, Error::ChecksumMismatch { .. })
     }
 
+    /// `true` for [`Error::EmptyDown`]
+    pub fn is_empty_down(&self) -> bool {
+        matches!(self, Error::EmptyDown { .. })
+    }
+
     /// `true` for [`Error::LockTimeout`]
     pub fn is_lock_timeout(&self) -> bool {
         matches!(self, Error::LockTimeout { .. })
@@ -242,14 +266,15 @@ impl Error {
 
     /// The tag of the migration this error is about, for
     /// [`Error::MigrationFailed`], [`Error::MigrationNotFound`],
-    /// [`Error::MigrationOrdering`], [`Error::ChecksumMismatch`], and
-    /// [`Error::Tag`]
+    /// [`Error::MigrationOrdering`], [`Error::ChecksumMismatch`],
+    /// [`Error::EmptyDown`], and [`Error::Tag`]
     pub fn tag(&self) -> Option<&str> {
         match self {
             Error::MigrationFailed { tag, .. }
             | Error::MigrationNotFound { tag, .. }
             | Error::MigrationOrdering { tag, .. }
             | Error::ChecksumMismatch { tag, .. }
+            | Error::EmptyDown { tag }
             | Error::Tag { tag, .. } => Some(tag),
             _ => None,
         }
@@ -306,6 +331,11 @@ mod tests {
         };
         assert!(mismatch.is_checksum_mismatch());
         assert_eq!(mismatch.tag(), Some("z"));
+        let empty = Error::EmptyDown {
+            tag: "e".to_string(),
+        };
+        assert!(empty.is_empty_down());
+        assert_eq!(empty.tag(), Some("e"));
         assert!(Error::Path("p".to_string()).is_path());
         assert!(Error::FeatureRequired("sqlite").is_feature_required());
         assert_eq!(Error::Config("c".to_string()).tag(), None);

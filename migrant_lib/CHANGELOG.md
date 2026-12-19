@@ -7,8 +7,15 @@
   `repeatable()`, and `known()`, whether the config manages it)
 - `Config::check()` runs an `Up` run's consistency checks without planning or applying
 - `MigrationStatus::missing()` and `out_of_order()`
+- `Migrator::allow_empty_down(bool)`, `Error::EmptyDown { tag }`, and `is_empty_down()`
 
 ### Changed
+- A `Down` run fails with `Error::EmptyDown` at a migration with nothing to run in the down
+  direction, instead of only removing its record. `allow_empty_down(true)` restores that. `fake`
+  runs are not affected
+- `Migratable::defines_down()` decides it, so a custom `Migratable` with an `apply_down` must
+  return `true`. `FileMigration` and `EmbeddedMigration` return `false` for down-SQL that is only
+  whitespace, so a repeatable migration may have a blank `down.sql`
 - `discover_migrations`, a `Config` without explicit migrations, and `embed_migrations!` read only
   the directories directly in the migrations directory. They read any depth; a `.sql` file outside
   a migration directory is now an `Error::Migration` (a compile error in the macro)
