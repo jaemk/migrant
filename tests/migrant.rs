@@ -351,6 +351,16 @@ fn underscore_in_tag_name_applies_and_reloads() {
 // single `tag` column), keeping its applied migrations applied.
 #[test]
 fn setup_upgrades_legacy_migrations_table() {
+    upgrades_legacy_migrations_table(true);
+}
+
+// BACKEND-10: so does `apply` on its own. `status` names `setup` until then.
+#[test]
+fn apply_upgrades_legacy_migrations_table() {
+    upgrades_legacy_migrations_table(false);
+}
+
+fn upgrades_legacy_migrations_table(with_setup: bool) {
     let dir = sqlite_project();
     raw_migration(
         dir.path(),
@@ -375,11 +385,20 @@ fn setup_upgrades_legacy_migrations_table() {
     .expect("create legacy table");
     drop(db);
 
-    migrant()
-        .current_dir(dir.path())
-        .arg("setup")
-        .assert()
-        .success();
+    if with_setup {
+        migrant()
+            .current_dir(dir.path())
+            .arg("setup")
+            .assert()
+            .success();
+    } else {
+        migrant()
+            .current_dir(dir.path())
+            .arg("status")
+            .assert()
+            .failure()
+            .stderr(contains("migrant setup"));
+    }
     migrant()
         .current_dir(dir.path())
         .arg("apply")

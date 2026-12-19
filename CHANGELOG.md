@@ -12,6 +12,10 @@
   recorded. Remove it, or add a `-- migrant:no-transaction` comment line
 - A migration that fails at commit (e.g. a deferred constraint) is reported with its tag, and
   `--force` applies to it
+- `apply` upgrades a migrations table created by 0.x through 1.0.0-rc.2, so `setup` is no longer
+  needed first. Commands that only read name the fix instead of failing with a driver error
+- A `migrations_table` naming a table migrant didn't create is an error. `setup` added its columns
+  to it, and on sqlite dropped the table's other columns
 - On sqlite, `--lock-timeout SECS` bounds the wait for another connection's lock on the database
 
 ### Fixed
