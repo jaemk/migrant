@@ -109,7 +109,6 @@ Migrator::with_config(&config)
     .force(migrant_lib::ForceMode::Off)    // or AcceptFailures / SkipFailures
     .fake(false)        // record without running SQL
     .synchronized(true) // advisory lock for server databases (default)
-    .show_output(true)  // print each migration (default false)
     .apply()?;
 ```
 
@@ -141,9 +140,8 @@ for entry in report.entries() {
 ```
 
 For progress while a run is going, `on_progress` is called as each migration
-starts and finishes (see the `Migrator::on_progress` docs). Every run also logs
-each migration through the `log` crate, so an application with a logger sees
-them without `show_output`, which prints to stdout.
+starts and finishes (see the `Migrator::on_progress` docs). The library prints
+nothing itself. Every run also logs each migration through the `log` crate.
 
 ## Async applications
 

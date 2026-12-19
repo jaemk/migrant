@@ -56,11 +56,7 @@ fn reload_preserves_in_memory_database() {
     // in-memory connection, so it must be carried across the reload.
     let config = config.reload().unwrap();
 
-    Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    Migrator::with_config(&config).all().apply().unwrap();
 
     // write some application data through the same live connection
     {

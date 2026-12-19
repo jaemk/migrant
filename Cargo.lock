@@ -1630,6 +1630,7 @@ dependencies = [
  "clap_complete",
  "crossterm",
  "dotenvy",
+ "log",
  "migrant_lib",
  "percent-encoding",
  "predicates",

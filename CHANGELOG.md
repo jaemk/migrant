@@ -9,8 +9,17 @@
 - `new` warns when another migration has the same name
 - `apply --allow-empty-down` and `redo --allow-empty-down` revert a migration whose `down.sql` is
   missing or blank by only removing its record
+- What the library logs is printed to stderr: a created or upgraded migrations table, rewritten
+  legacy tags, waiting for a locked sqlite database, and unexpected `.sql` files in a migration
+  directory. It was dropped
+- `-q`/`--quiet` prints only errors and the output a command is for. `-v`/`--verbose` adds debug
+  messages, and `-vv` the database drivers'
 
 ### Changed
+- `apply` and `redo` print each migration's tag as `Applying: <tag>  ✓` (or `Reverting`,
+  `Re-applying`), instead of the path of its file. A failure that `--force` continues past is
+  printed to stderr
+- `setup` says when it is done. It printed nothing
 - A failed postgres migration is reported with the server's message, detail, hint, context, and the
   line of the SQL it failed at. It was only `db error`. A failed connection is reported with its
   cause

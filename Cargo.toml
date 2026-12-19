@@ -67,6 +67,7 @@ clap = { workspace = true }
 clap_complete = { workspace = true }
 crossterm = { workspace = true }
 dotenvy = { workspace = true }
+log = { workspace = true }
 migrant_lib = { workspace = true }
 percent-encoding = { workspace = true }
 ratatui = { workspace = true }

@@ -17,6 +17,8 @@ pub fn run(config: &Config) -> super::Result<()> {
         return Err("`migrant tui` requires an interactive terminal".into());
     }
     let mut app = App::new(config)?;
+    // The logger would write over the interface.
+    log::set_max_level(log::LevelFilter::Off);
     let previous_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |panic_info| {
         ratatui::restore();
@@ -109,7 +111,7 @@ impl App {
         } else {
             migrator.step(1)
         };
-        let res = migrator.show_output(false).apply();
+        let res = migrator.apply();
         let message = match res {
             Ok(report) if report.is_empty() => match direction {
                 Direction::Up => "No un-applied migrations".to_string(),

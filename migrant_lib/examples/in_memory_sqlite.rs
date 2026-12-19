@@ -38,10 +38,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     // `apply` creates the migrations table and reads applied state itself, so
     // no `setup` or `reload` is needed first.
-    Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()?;
+    Migrator::with_config(&config).all().apply()?;
 
     // The application can now use the same live in-memory database
     let handle = config.sqlite_connection()?;

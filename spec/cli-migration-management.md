@@ -86,6 +86,21 @@ drifted, out of order, or missing, except a missing repeatable one, which runs i
 `list`, `status`, `apply`, and `redo` warn on stderr when the migrations directory doesn't
 exist, and otherwise treat it as empty. Coverage: `migrations_directory_problems_are_reported`.
 
+## CLIMIG-13
+
+`apply` and `redo` print `Applying: <tag>`, `Re-applying: <tag>` (a repeatable migration with a
+row), or `Reverting: <tag>` to stdout as each migration starts, through `Migrator::on_progress`
+(MIGRATOR-4), and its result on the same line: `✓`, `✓ (fake)`, `✗` (the run aborts),
+`✗ (recorded)`, or `✗ (skipped)`. A failure that `--force` continues past is also printed to
+stderr with its error. The `list` output follows.
+
+Records the library and CLI log at `info` and above go to stderr, warnings prefixed `Warning: `
+and printed once per command, except the migrator's own, which the above covers. The global
+`--quiet`/`-q` limits them to errors, and drops what `apply`, `redo`, `setup`, and the list after
+`new` print to stdout; output that is a command's purpose stays. The global `--verbose`/`-v` adds
+`debug`, and twice, `trace` and other crates' records. They conflict. `tui` logs nothing.
+Coverage: `run_output_and_verbosity`, `force_modes_through_the_cli`.
+
 ## CLIMIG-12
 
 `apply` and `redo` accept `--allow-empty-down`, which sets `Migrator::allow_empty_down`
