@@ -125,7 +125,7 @@ fn render_sqlite(opts: &SqliteSettingsBuilder, with_env: bool) -> Result<String>
         path_opt_str(opts.database_path.as_deref())?,
         with_env,
         "DATABASE_PATH",
-        "",
+        "app.db",
     );
     Ok(format!(
         r#"# Required, do not edit

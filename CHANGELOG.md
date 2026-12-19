@@ -4,8 +4,16 @@
 ### Added
 - `repair` accepts applied migrations that have changed and forgets ones that were deleted, by
   updating the migrations table without running any SQL
+- `new --edit` opens the new `up.sql` in the editor
+- Hints for a database that doesn't exist, and for SQL that can't run in a transaction
 
 ### Changed
+- `new` doesn't connect to the database, or print the list of migrations
+- `edit` opens the editor without waiting for ENTER
+- The template that `init --type sqlite` writes has `database_path = "app.db"` instead of an empty
+  path, which had to be edited first
+- `which-config` doesn't read the file, so it works for one that is invalid
+- `connect-string` only percent-encodes what a URL reserves. It encoded `.`, `-`, `_`, and `~` too
 - `self update` only offers a prerelease to a binary that is one
 - `apply` fails at a migration whose `up.sql` is blank. It recorded it with a warning, and writing the
   SQL afterwards was a checksum mismatch. A comment is enough if there is nothing to run, or pass

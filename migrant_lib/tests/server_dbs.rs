@@ -566,6 +566,11 @@ fn assert_pg_errors_have_detail(conn_str: &str, settings: &Settings) {
     let context = "ERROR: no\nHINT: try yes\nCONTEXT: PL/pgSQL function";
     assert!(err.to_string().contains(context), "{err}");
 
+    // the CLI looks for this, to say how to run it without one
+    let err = fail(embedded("vacuum;"), ForceMode::Off).unwrap_err();
+    let reason = "cannot run inside a transaction block";
+    assert!(err.to_string().contains(reason), "{err}");
+
     // The function returns the driver's own error.
     fn insert_duplicate(conn: ConnConfig) -> Result<(), BoxError> {
         conn.with_postgres_client(|client| {
@@ -588,11 +593,19 @@ fn assert_pg_errors_have_detail(conn_str: &str, settings: &Settings) {
 
     let mut url = url::Url::parse(conn_str).unwrap();
     url.set_path("/no_such_db");
-    let err = Config::with_settings(Settings::from_url(url.as_str()).unwrap())
-        .setup()
-        .unwrap_err();
+    let migration = EmbeddedMigration::with_tag("unused")
+        .up("select 1;")
+        .boxed();
+    let config = Config::with_settings(Settings::from_url(url.as_str()).unwrap())
+        .use_migrations(&[migration])
+        .unwrap();
+    let err = config.setup().unwrap_err();
     assert!(err.is_config(), "{err:?}");
+    // the CLI looks for this in the error of a run, to say how to create it
     let reason = "database \"no_such_db\" does not exist";
+    assert!(err.to_string().contains(reason), "{err}");
+    let err = Migrator::with_config(&config).apply().unwrap_err();
+    assert!(err.is_driver(), "{err:?}");
     assert!(err.to_string().contains(reason), "{err}");
 }
 
@@ -1097,6 +1110,18 @@ fn mysql_end_to_end() {
     // the same database through `Settings::from_url`
     apply_and_unapply(&Settings::from_url(&conn_str).unwrap());
     drop_mysql_migration_table(&conn_str);
+    // a database that doesn't exist, or that the user may not know about
+    let mut url = url::Url::parse(&conn_str).unwrap();
+    url.set_path("/no_such_db");
+    let migration = EmbeddedMigration::with_tag("unused")
+        .up("select 1;")
+        .boxed();
+    let config = Config::with_settings(Settings::from_url(url.as_str()).unwrap())
+        .use_migrations(&[migration])
+        .unwrap();
+    let err = Migrator::with_config(&config).apply().unwrap_err();
+    assert!(err.is_driver(), "{err:?}");
+    assert!(err.to_string().contains("no_such_db"), "{err}");
     // a custom `migrations_table`, also against the same database
     assert_mysql_custom_migrations_table(&conn_str, &parts);
 }

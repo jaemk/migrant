@@ -36,7 +36,7 @@ fn builders_are_reachable_from_the_root_and_take_owned_strings() {
     // Every component is percent-encoded; the drivers decode it.
     assert_eq!(
         config.connect_string().unwrap(),
-        "postgres://app%5Fuser:secret@db%2Einternal:5432/app"
+        "postgres://app_user:secret@db.internal:5432/app"
     );
 
     Settings::configure_mysql()

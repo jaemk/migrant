@@ -898,6 +898,20 @@ fn new_reports_created_paths() {
         );
 }
 
+// CLIMIG-1: `new` doesn't connect to the database.
+#[test]
+fn new_needs_no_database() {
+    let dir = sqlite_project();
+    let assert = migrant()
+        .current_dir(dir.path())
+        .args(["new", "offline"])
+        .assert()
+        .success();
+    let stdout = String::from_utf8(assert.get_output().stdout.clone()).expect("utf8 stdout");
+    assert_eq!(stdout.lines().count(), 2, "{stdout}");
+    assert!(!dir.path().join("db.db").exists());
+}
+
 /// Create a repeatable migration via `migrant new --repeatable` and overwrite
 /// its up file, keeping the `-- migrant:repeatable` directive.
 fn new_repeatable_migration(dir: &std::path::Path, tag: &str, up: &str) {
@@ -1351,6 +1365,65 @@ fn init_non_interactive_creates_config() {
     let config = std::fs::read_to_string(dir.path().join("Migrant.toml"))
         .expect("Migrant.toml must be created");
     assert!(config.contains("database_type = \"sqlite\""));
+
+    // The sqlite template works as it is written.
+    migrant()
+        .current_dir(dir.path())
+        .arg("setup")
+        .assert()
+        .success();
+    assert!(dir.path().join("app.db").exists());
+}
+
+// CLIPRO-1: interactively, the template opens in the editor and `setup` runs. A
+// file that can't be used yet says what to do next.
+#[cfg(unix)]
+#[test]
+fn init_opens_the_template_and_runs_setup() {
+    let init = |dir: &std::path::Path, db_type: &str| {
+        migrant()
+            .current_dir(dir)
+            .env("VISUAL", "true")
+            .args(["init", "--type", db_type])
+            .write_stdin("y\n\n")
+            .assert()
+    };
+    let dir = tempfile::tempdir().expect("create tempdir");
+    init(dir.path(), "sqlite")
+        .success()
+        .stdout(contains("Running: `true ").and(contains("Setup complete")));
+
+    let dir = tempfile::tempdir().expect("create tempdir");
+    init(dir.path(), "postgres").code(1).stderr(
+        contains("Migrant.toml` was written. Edit it, then run `migrant setup`")
+            .and(contains("`database_name` is empty (in "))
+            .and(contains("Migrant.toml)")),
+    );
+}
+
+// CLIPRO-3: `which-config` helps to find out why a file can't be used.
+#[test]
+fn which_config_does_not_read_the_file() {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let settings = dir.path().join("Migrant.toml");
+    for content in [
+        "not toml",
+        "database_type = \"sqlite\"\ndatabase_path = \"env:MIGRANT_TEST_UNSET\"\n",
+    ] {
+        std::fs::write(&settings, content).expect("write Migrant.toml");
+        migrant()
+            .current_dir(dir.path())
+            .arg("which-config")
+            .assert()
+            .success()
+            .stdout(contains("Migrant.toml"));
+        migrant()
+            .current_dir(dir.path())
+            .arg("list")
+            .assert()
+            .code(1)
+            .stderr(contains("ConfigError").and(contains("Migrant.toml")));
+    }
 }
 
 #[test]
@@ -1535,6 +1608,37 @@ fn edit_opens_the_named_migration() {
     edit("no-such-editor --wait", &["users"], "\n")
         .code(1)
         .stderr(contains("Error running editor `no-such-editor --wait`"));
+
+    // `new --edit` opens the file it created, without asking for anything.
+    for args in [&["new", "opened", "--edit"][..], &["new", "-e", "again"]] {
+        migrant()
+            .current_dir(dir.path())
+            .env("VISUAL", "")
+            .env("EDITOR", editor)
+            .args(args)
+            .assert()
+            .success()
+            .stdout(predicates::str::is_match(r"edited: /.*_(opened|again)/up\.sql").unwrap());
+    }
+}
+
+// CLIMIG-7: SQL that can't run in a transaction names the directive that helps.
+#[test]
+fn sql_that_needs_no_transaction_has_a_hint() {
+    let dir = sqlite_project();
+    raw_migration(
+        dir.path(),
+        "20260101000000",
+        "compact",
+        "vacuum;",
+        "-- none",
+    );
+    let apply = || migrant().current_dir(dir.path()).arg("apply").assert();
+    apply()
+        .code(1)
+        .stderr(contains("hint: ").and(contains("`-- migrant:no-transaction`")));
+    edit_migration_up(dir.path(), "compact", "-- migrant:no-transaction\nvacuum;");
+    apply().success();
 }
 
 // CLIMIG-1: `new` validates tags before creating anything.

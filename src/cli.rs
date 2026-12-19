@@ -421,6 +421,13 @@ pub fn build_cli() -> Command {
                              `-- migrant:repeatable` directive and no `down.sql`. It re-runs \
                              whenever the file's checksum changes",
                         ),
+                )
+                .arg(
+                    Arg::new("edit")
+                        .long("edit")
+                        .short('e')
+                        .action(ArgAction::SetTrue)
+                        .help("Open the new `up.sql` in `$VISUAL` or `$EDITOR`"),
                 ),
         )
         .subcommand(Command::new("shell").about("Open a repl connection"))
