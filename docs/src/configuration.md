@@ -18,7 +18,8 @@ Keys:
   `database_password` (none is sent without it), `database_host` (default
   `localhost`), and `database_port` (default 5432, or 3306 for MySQL).
 - `database_params`: a table of extra connection parameters.
-- `ssl_cert_file` (PostgreSQL): path to a custom SSL certificate.
+- `ssl_cert_file` (server databases): a PEM file of root certificates to verify
+  the server with. A relative path resolves against the config file's directory.
 - `migrations_table`: the table that records applied migrations. Default
   `__migrant_migrations`. Lowercase letters, digits, and `_`; on PostgreSQL it
   may be `schema.table` (the schema must already exist).
@@ -63,7 +64,8 @@ migration_location = "migrations"
 
 - `postgres://user:password@host:port/database?sslmode=require` (or
   `postgresql://`). A `sslrootcert` parameter sets `ssl_cert_file`.
-- `mysql://user:password@host:port/database`
+- `mysql://user:password@host:port/database?ssl-mode=REQUIRED`. An `ssl-ca`
+  parameter sets `ssl_cert_file`.
 - `sqlite:db/app.db`, `sqlite:///absolute/app.db`, or `sqlite::memory:`
 
 The user, password, and database name are percent-decoded; other query
@@ -97,4 +99,5 @@ characters in passwords and params are safe.
 For PostgreSQL, `sslmode` follows libpq: `require` encrypts without verifying,
 `verify-ca` verifies the certificate chain, and `verify-full` also verifies the
 hostname. `ssl_cert_file` sets the root certificate to verify against instead of
-the system roots. See [Database backends](backends.md).
+the system roots. MySQL's `ssl-mode` takes the same values as the MySQL clients.
+Without either, TLS is used when the server offers it. See [Database backends](backends.md).

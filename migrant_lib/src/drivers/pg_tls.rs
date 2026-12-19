@@ -5,7 +5,7 @@ Postgres connection setup: `sslmode` handling and the TLS backends.
 
 | `sslmode`     | TLS        | verifies                                            |
 |---------------|------------|-----------------------------------------------------|
-| absent        | no         | as `verify-full` when `ssl_cert_file` is set        |
+| absent        | if offered | nothing, or as `verify-full` with `ssl_cert_file`   |
 | `disable`     | no         | -                                                   |
 | `prefer`      | if offered | nothing                                             |
 | `require`     | yes        | nothing, or the chain when `ssl_cert_file` is set   |
@@ -13,15 +13,27 @@ Postgres connection setup: `sslmode` handling and the TLS backends.
 | `verify-full` | yes        | the chain and the hostname                          |
 
 The chain is checked against `ssl_cert_file` when set, otherwise the system
-roots.
+roots. Without a TLS backend compiled in, an absent `sslmode` connects without
+TLS.
 */
 use std::path::Path;
 
+use log::debug;
 use postgres::config::SslMode;
+use postgres::error::SqlState;
 use postgres::{Client, NoTls};
 
+use super::{read_root_cert, split_param};
 use crate::errors::*;
-use crate::macros::{bail, err};
+use crate::macros::bail;
+#[cfg(all(feature = "postgres-native-tls", not(feature = "postgres-rustls")))]
+use crate::macros::err;
+
+/// Whether a TLS backend is compiled in
+const HAS_TLS: bool = cfg!(any(
+    feature = "postgres-native-tls",
+    feature = "postgres-rustls"
+));
 
 /// How much of the server certificate to verify
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,7 +51,11 @@ pub(crate) struct TlsPlan {
 }
 
 /// Resolve an `sslmode` value. `None` means connect without TLS.
-pub(crate) fn tls_plan(sslmode: Option<&str>, has_root_cert: bool) -> Result<Option<TlsPlan>> {
+pub(crate) fn tls_plan(
+    sslmode: Option<&str>,
+    has_root_cert: bool,
+    has_tls: bool,
+) -> Result<Option<TlsPlan>> {
     let require = |verify| TlsPlan {
         mode: SslMode::Require,
         verify,
@@ -52,8 +68,9 @@ pub(crate) fn tls_plan(sslmode: Option<&str>, has_root_cert: bool) -> Result<Opt
     let sslmode = sslmode.map(str::to_ascii_lowercase);
     let plan = match sslmode.as_deref() {
         None if has_root_cert => require(Verify::Full),
-        None | Some("disable") => return Ok(None),
-        Some("prefer") => TlsPlan {
+        None if !has_tls => return Ok(None),
+        Some("disable") => return Ok(None),
+        None | Some("prefer") => TlsPlan {
             mode: SslMode::Prefer,
             verify: Verify::Nothing,
         },
@@ -73,49 +90,45 @@ pub(crate) fn tls_plan(sslmode: Option<&str>, has_root_cert: bool) -> Result<Opt
 /// Split the `sslmode` param out of a URL connection string, since the
 /// driver only understands `disable`, `prefer`, and `require`.
 pub(crate) fn split_sslmode(conn_str: &str) -> Result<(String, Option<String>)> {
-    let mut url = url::Url::parse(conn_str)
-        .map_err(|e| err!(Config, "Invalid postgres connection string: {}", e))?;
-    let mut sslmode = None;
-    let rest = url
-        .query_pairs()
-        .filter_map(|(key, value)| {
-            if key.eq_ignore_ascii_case("sslmode") {
-                sslmode = Some(value.into_owned());
-                None
-            } else {
-                Some((key.into_owned(), value.into_owned()))
-            }
-        })
-        .collect::<Vec<_>>();
-    url.set_query(None);
-    if !rest.is_empty() {
-        url.query_pairs_mut().extend_pairs(rest);
-    }
-    Ok((url.into(), sslmode))
+    split_param(conn_str, |key| key.eq_ignore_ascii_case("sslmode"))
 }
 
 /// Connect with the TLS backend and verification the `sslmode` asks for.
 pub(crate) fn connect(conn_str: &str, root_cert: Option<&Path>) -> Result<Client> {
     let (conn_str, sslmode) = split_sslmode(conn_str)?;
     let mut config: postgres::Config = conn_str.parse().driver()?;
-    let Some(plan) = tls_plan(sslmode.as_deref(), root_cert.is_some())? else {
-        config.ssl_mode(SslMode::Disable);
-        return config.connect(NoTls).driver();
+    let Some(plan) = tls_plan(sslmode.as_deref(), root_cert.is_some(), HAS_TLS)? else {
+        return connect_plain(&mut config);
     };
     config.ssl_mode(plan.mode);
     let root_cert = root_cert.map(read_root_cert).transpose()?;
-    connect_tls(&config, plan.verify, root_cert.as_deref())
+    match connect_tls(&config, plan.verify, root_cert.as_deref()) {
+        Err(e) if plan.mode == SslMode::Prefer && plain_may_work(&e) => {
+            debug!("Connecting to postgres without TLS, since it failed with TLS: {e}");
+            connect_plain(&mut config)
+        }
+        res => res,
+    }
 }
 
-fn read_root_cert(path: &Path) -> Result<Vec<u8>> {
-    std::fs::read(path).map_err(|e| {
-        err!(
-            Config,
-            "Unable to read ssl_cert_file {}: {}",
-            path.display(),
-            e
-        )
-    })
+fn connect_plain(config: &mut postgres::Config) -> Result<Client> {
+    config.ssl_mode(SslMode::Disable);
+    config.connect(NoTls).driver()
+}
+
+/// Whether a connection that failed with TLS is worth another try without: the
+/// handshake failed, or `pg_hba.conf` only lets the user in without TLS. The
+/// driver itself only goes on without TLS when the server doesn't offer it.
+fn plain_may_work(e: &Error) -> bool {
+    let Some(e) = e
+        .driver_error()
+        .and_then(|e| e.downcast_ref::<postgres::Error>())
+    else {
+        return false;
+    };
+    e.code() == Some(&SqlState::INVALID_AUTHORIZATION_SPECIFICATION)
+        // The error's kind is only public through its message.
+        || e.to_string().starts_with("error performing TLS handshake")
 }
 
 #[cfg(feature = "postgres-rustls")]
@@ -356,7 +369,7 @@ mod tests {
         use SslMode::{Prefer, Require};
         use Verify::*;
         let cases: &[(Option<&str>, bool, Option<TlsPlan>)] = &[
-            (None, false, None),
+            (None, false, plan(Prefer, Nothing)),
             (None, true, plan(Require, Full)),
             (Some("disable"), false, None),
             (Some("disable"), true, None),
@@ -371,13 +384,14 @@ mod tests {
         ];
         for &(sslmode, has_root_cert, expected) in cases {
             assert_eq!(
-                tls_plan(sslmode, has_root_cert).unwrap(),
+                tls_plan(sslmode, has_root_cert, true).unwrap(),
                 expected,
                 "sslmode {sslmode:?}, root cert {has_root_cert}"
             );
         }
-        let err = tls_plan(Some("allow"), false).unwrap_err();
+        let err = tls_plan(Some("allow"), false, true).unwrap_err();
         assert!(err.is_config(), "{err:?}");
+        assert_eq!(tls_plan(None, false, false).unwrap(), None);
     }
 
     #[test]

@@ -41,7 +41,8 @@ predicates = "3"
 
 # library-only
 log = "0.4"
-mysql = "28"
+# 28.0.4: rustls connections that skip the hostname check
+mysql = "28.0.4"
 native-tls = "0.2"
 percent-encoding = "2"
 postgres = "0.19"
@@ -87,7 +88,10 @@ sqlite = ["migrant_lib/sqlite", "migrant_lib/bundled-sqlite"]
 postgres = ["migrant_lib/postgres-native-tls"]
 # postgres TLS through rustls instead of the platform library
 postgres-rustls = ["migrant_lib/postgres-rustls"]
-mysql = ["migrant_lib/mysql"]
+mysql = ["migrant_lib/mysql-native-tls"]
+# mysql TLS through rustls instead of the platform library. Can't be combined with
+# `mysql`
+mysql-rustls = ["migrant_lib/mysql-rustls"]
 update = ["dep:self_update"]
 vendored-openssl = ["migrant_lib/vendored-openssl"]
 integration_tests = []

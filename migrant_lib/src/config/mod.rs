@@ -917,8 +917,16 @@ impl Config {
         self.settings.inner.connect_string()
     }
 
-    /// Return the custom ssl cert file, if any (postgres only)
+    /// Return the root certificate file to verify the server with, if one was
+    /// set (postgres and mysql only).
+    ///
+    /// A relative path is resolved like [`migration_location`](Config::migration_location).
     pub fn ssl_cert_file(&self) -> Option<PathBuf> {
-        self.settings.inner.ssl_cert_file()
+        let path = self.settings.inner.ssl_cert_file()?;
+        match self.relative_base_dir() {
+            // Joining an absolute path replaces the base.
+            Ok(base) => Some(base.join(path)),
+            Err(_) => Some(path),
+        }
     }
 }

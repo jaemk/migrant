@@ -70,8 +70,13 @@ migrant_lib = { version = "1", features = ["sqlite"] }
 
 - Features are `sqlite`, `postgres`, `mysql`, and `all` (the `d-*` names are
   removed). `bundled-sqlite` compiles in SQLite.
+- `mysql` has no TLS. `mysql-native-tls` (included in `all`) and `mysql-rustls`
+  add it.
 - `postgres` has no TLS. Use `postgres-native-tls` (the 0.x behavior, included
   in `all`) or `postgres-rustls` to connect with an `sslmode`.
+- With a TLS feature, a connection without an `sslmode` (postgres) or `ssl-mode`
+  (mysql) uses TLS when the server offers it, without verifying the certificate.
+  Set `disable` or `DISABLED` to turn it off.
 - Postgres `sslmode` follows libpq: `require` no longer verifies the
   certificate unless `ssl_cert_file` is set, so use `verify-full` for full
   verification. `ssl_cert_file` replaces the system roots instead of adding to

@@ -6,7 +6,7 @@ Migrant.toml format, env:VAR value resolution, and automatic .env loading.
 
 `Migrant.toml` keys: `database_type` (sqlite|postgres|mysql), `migration_location`,
 `database_path` (SQLite), `database_name`/`database_user`/`database_password`/
-`database_host`/`database_port` (server databases), `ssl_cert_file` (postgres),
+`database_host`/`database_port` (server databases), `ssl_cert_file`,
 `migrations_table` (SETTIN-9), and `database_params` (key-value connection parameters).
 `database_port` accepts a TOML integer or a string; a value that is not a port is
 `Error::Config`, and an empty string is unset. `database_password` is optional. An empty

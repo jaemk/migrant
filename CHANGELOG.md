@@ -14,9 +14,15 @@
   directory. It was dropped
 - `-q`/`--quiet` prints only errors and the output a command is for. `-v`/`--verbose` adds debug
   messages, and `-vv` the database drivers'
+- TLS connections to mysql, with the mysql clients' `ssl-mode` values and `ssl_cert_file`. The
+  `mysql-rustls` build feature is an alternative to `mysql` that uses rustls
+- `shell` passes `ssl_cert_file` on to `psql` and the mysql clients, and `ssl-mode` to the latter
 - `status --format json` has a `schema_version`, now 1. Adding a field doesn't change it
 
 ### Changed
+- Postgres and mysql connections use TLS when the server offers it, without verifying the
+  certificate, unless `sslmode` or `ssl-mode` says otherwise. They never did
+- A relative `ssl_cert_file` resolves against the directory of `Migrant.toml`
 - An unknown key in `Migrant.toml` is an error, as is a key for a different database. It was ignored,
   so a misspelled setting had no effect
 - `database_password` is optional. `shell` then leaves `PGPASSWORD` and `MYSQL_PWD` as they are

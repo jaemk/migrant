@@ -25,10 +25,10 @@ jobs:
         run: cargo clippy -p migrant_lib --all-targets -- -D warnings
       - name: clippy (macros)
         run: cargo clippy -p migrant_macros --all-targets -- -D warnings
-      - name: clippy (lib, postgres without tls)
-        run: cargo clippy -p migrant_lib --all-targets --features postgres -- -D warnings
+      - name: clippy (lib, without tls)
+        run: cargo clippy -p migrant_lib --all-targets --features postgres,mysql -- -D warnings
       - name: clippy (lib, rustls)
-        run: cargo clippy -p migrant_lib --all-targets --features sqlite,postgres-rustls,mysql -- -D warnings
+        run: cargo clippy -p migrant_lib --all-targets --features sqlite,postgres-rustls,mysql-rustls -- -D warnings
       - name: clippy (cli)
         run: cargo clippy -p migrant --all-targets --features sqlite,postgres,mysql,update,integration_tests -- -D warnings
       - name: docs
@@ -84,13 +84,17 @@ jobs:
       POSTGRES_TEST_CONN_STR: postgres://migrant:pass@localhost:5432/migrant_test
       MYSQL_TEST_CONN_STR: mysql://migrant:pass@localhost:3306/migrant_test
       POSTGRES_TLS_TEST_CONN_STR: postgres://migrant:pass@localhost:5433/migrant_test
-      POSTGRES_TLS_TEST_CA: /tmp/pg-tls/ca.crt
+      MYSQL_TLS_TEST_CONN_STR: mysql://root:rootpass@localhost:3308/migrant_test
+      TLS_TEST_CA: /tmp/tls/ca.crt
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: start tls postgres
-        run: bash migrant_lib/tls-postgres.sh migrant-test-pg-tls 5433 /tmp/pg-tls
+      - name: start tls postgres and mysql
+        run: |
+          bash migrant_lib/tls-certs.sh /tmp/tls
+          bash migrant_lib/tls-postgres.sh migrant-test-pg-tls 5433 /tmp/tls
+          bash migrant_lib/tls-mysql.sh migrant-test-mysql-tls 3308 /tmp/tls
       - name: test (no db features)
         run: cargo test -p migrant_lib
       - name: test (all db features)
@@ -101,10 +105,10 @@ jobs:
           MYSQL_TEST_CONN_STR: mysql://migrant:pass@localhost:3307/migrant_test
       - name: test (macros)
         run: cargo test -p migrant_macros
-      - name: test (postgres rustls)
-        run: cargo test -p migrant_lib --features sqlite,postgres-rustls --test pg_tls --test server_dbs
-      - name: test (postgres without tls)
-        run: cargo test -p migrant_lib --features postgres --test pg_tls
+      - name: test (rustls)
+        run: cargo test -p migrant_lib --features sqlite,postgres-rustls,mysql-rustls --test pg_tls --test mysql_tls --test server_dbs
+      - name: test (without tls)
+        run: cargo test -p migrant_lib --features postgres,mysql --test pg_tls --test mysql_tls
       - name: examples
         run: cargo run -p migrant_lib --example in_memory_sqlite --features sqlite
 
