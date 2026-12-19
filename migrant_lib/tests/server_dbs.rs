@@ -560,9 +560,20 @@ fn assert_pg_lock_timeout(conn_str: &str, settings: &Settings) {
 #[cfg(feature = "mysql")]
 fn assert_mysql_lock_timeout(conn_str: &str, settings: &Settings) {
     use mysql::prelude::Queryable;
-    let mut client = mysql::Conn::new(mysql::Opts::from_url(conn_str).unwrap()).unwrap();
+    use sha2::{Digest, Sha256};
+    let opts = mysql::Opts::from_url(conn_str).unwrap();
+    // Must match `lock_name` in `src/drivers/mysql.rs`.
+    let identity = format!("{}\0__migrant_migrations", opts.get_db_name().unwrap());
+    let id: String = Sha256::digest(identity.as_bytes())[..16]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let mut client = mysql::Conn::new(opts).unwrap();
     let got: Option<i64> = client
-        .query_first("select get_lock('__migrant_migrations', 0)")
+        .exec_first(
+            "select get_lock(?, 0)",
+            (format!("__migrant_migrations:{id}"),),
+        )
         .unwrap();
     assert_eq!(got, Some(1), "test precondition: lock must be acquirable");
     assert_held_lock_times_out(settings);

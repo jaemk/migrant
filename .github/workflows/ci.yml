@@ -66,6 +66,20 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_ROOT_PASSWORD: rootpass
+          MARIADB_DATABASE: migrant_test
+          MARIADB_USER: migrant
+          MARIADB_PASSWORD: pass
+        ports:
+          - 3307:3306
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     env:
       POSTGRES_TEST_CONN_STR: postgres://migrant:pass@localhost:5432/migrant_test
       MYSQL_TEST_CONN_STR: mysql://migrant:pass@localhost:3306/migrant_test
@@ -81,6 +95,10 @@ jobs:
         run: cargo test -p migrant_lib
       - name: test (all db features)
         run: cargo test -p migrant_lib --features all,tokio,embed
+      - name: test (mariadb)
+        run: cargo test -p migrant_lib --features all,tokio,embed --lib --test server_dbs mysql
+        env:
+          MYSQL_TEST_CONN_STR: mysql://migrant:pass@localhost:3307/migrant_test
       - name: test (macros)
         run: cargo test -p migrant_macros
       - name: test (postgres rustls)
