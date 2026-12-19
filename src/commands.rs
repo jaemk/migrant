@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use migrant_lib::config::{MySqlSettingsBuilder, PostgresSettingsBuilder, SqliteSettingsBuilder};
-use migrant_lib::{Config, DbKind, Direction, FileMigration, MigrationStatus, Report};
+use migrant_lib::{Config, DbKind, Direction, FileMigration, Report};
 
+use crate::status::StatusRow;
 use crate::Result;
 
 const CONFIG_FILE: &str = "Migrant.toml";
@@ -212,34 +213,9 @@ pub fn list(config: &Config) -> Result<()> {
     }
     println!("Current Migration Status:");
     for mig in &statuses {
-        println!(" -> [{}] {}{}", mark(mig), mig.tag(), note(mig));
+        println!(" -> {}", StatusRow::from(mig).render_text());
     }
     Ok(())
-}
-
-/// The status mark for a migration row: applied, pending, or a repeatable
-/// migration that is due to re-run.
-fn mark(status: &MigrationStatus) -> char {
-    match (status.applied(), status.pending()) {
-        (true, true) => '~',
-        (true, false) => '✓',
-        (false, _) => ' ',
-    }
-}
-
-/// The trailing annotation for a migration row. Empty for versioned migrations.
-/// A repeatable migration that has never run "will run"; only one with a
-/// recorded row it no longer matches "will re-run".
-fn note(status: &MigrationStatus) -> &'static str {
-    if status.drifted() {
-        return "  (changed since applied)";
-    }
-    match (status.repeatable(), status.pending(), status.applied()) {
-        (false, _, _) => "",
-        (true, true, true) => "  (repeatable, will re-run)",
-        (true, true, false) => "  (repeatable, will run)",
-        (true, false, _) => "  (repeatable)",
-    }
 }
 
 /// Open the up or down file of the migration whose tag contains `tag`,

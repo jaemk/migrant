@@ -305,7 +305,7 @@ fn warn_redo_skips_repeatable(config: &migrant_lib::Config, rerun_repeatable: bo
     let applied_repeatable = config
         .migration_statuses()?
         .into_iter()
-        .filter(|s| s.repeatable() && s.applied())
+        .filter(|s| s.repeatable() && s.applied() && !s.missing())
         .map(|s| s.tag().to_string())
         .collect::<Vec<_>>();
     if applied_repeatable.is_empty() {
