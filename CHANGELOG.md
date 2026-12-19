@@ -11,6 +11,11 @@
   missing or blank by only removing its record
 
 ### Changed
+- A failed postgres migration is reported with the server's message, detail, hint, context, and the
+  line of the SQL it failed at. It was only `db error`. A failed connection is reported with its
+  cause
+- An invalid tag is reported as ``TagError: `<tag>`: <reason>``, so that `apply --to` with an unknown
+  tag no longer calls it invalid
 - `apply --down` and `redo` fail at a migration whose `down.sql` is missing or blank. They removed
   its record and left its changes in place, so the next `apply` failed. A `down.sql` holding a
   comment is enough to say there is nothing to undo

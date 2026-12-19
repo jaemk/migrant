@@ -4,6 +4,7 @@ Postgres driver
 use std::borrow::Cow;
 use std::path::Path;
 
+use postgres::error::ErrorPosition;
 use postgres::Client;
 
 use super::{lock_digest, render, sql, AppliedRecord, TableSetup, TableState, DEFAULT_TABLE};
@@ -32,6 +33,54 @@ fn lock_key(table: &str) -> i64 {
 fn setup_lock_key(table: &str) -> i64 {
     let digest = lock_digest(&format!("migrant-setup\0{}", table));
     i64::from_be_bytes(digest[..8].try_into().expect("8 of 32 bytes"))
+}
+
+/// The message of a driver error, which displays as only "db error" or "error
+/// connecting to server" itself: the server's message with the parts `psql`
+/// prints, or the underlying causes of a client-side error
+pub(crate) fn error_message(error: &postgres::Error, line: Option<usize>) -> String {
+    let Some(db) = error.as_db_error() else {
+        let mut message = error.to_string();
+        let mut cause = std::error::Error::source(error);
+        while let Some(error) = cause {
+            let text = error.to_string();
+            if !message.contains(&text) {
+                message.push_str(": ");
+                message.push_str(&text);
+            }
+            cause = error.source();
+        }
+        return message;
+    };
+    let mut message = format!("{}: {}", db.severity(), db.message());
+    if let Some(line) = line {
+        message.push_str(&format!(" (line {})", line));
+    }
+    for (label, text) in [
+        ("DETAIL", db.detail()),
+        ("HINT", db.hint()),
+        ("CONTEXT", db.where_()),
+    ] {
+        if let Some(text) = text {
+            message.push_str(&format!("\n{}: {}", label, text));
+        }
+    }
+    message
+}
+
+/// The line of `sql` that a server error points at
+fn error_line(error: &postgres::Error, sql: &str) -> Option<usize> {
+    match error.as_db_error()?.position()? {
+        ErrorPosition::Original(position) => Some(line_at(sql, *position)),
+        // in a query that a function ran, which `CONTEXT` describes
+        ErrorPosition::Internal { .. } => None,
+    }
+}
+
+/// The line of the character at `position`, both counting from 1
+fn line_at(sql: &str, position: u32) -> usize {
+    let before = usize::try_from(position).map_or(usize::MAX, |p| p.saturating_sub(1));
+    1 + sql.chars().take(before).filter(|&c| c == '\n').count()
 }
 
 /// A live postgres connection
@@ -169,7 +218,12 @@ impl PgConn {
         if stmt.is_empty() {
             return Ok(());
         }
-        self.client.batch_execute(stmt).driver()
+        self.client
+            .batch_execute(stmt)
+            .map_err(|error| Error::Driver {
+                line: error_line(&error, stmt),
+                error: Box::new(error),
+            })
     }
 
     pub(crate) fn begin(&mut self) -> Result<()> {
@@ -382,6 +436,18 @@ mod tests {
 
         conn.execute_batch("drop table __migrant_migrations;")
             .unwrap();
+    }
+
+    // ERRORH-6
+    #[test]
+    fn line_at_counts_characters() {
+        let sql = "select 1;\n-- \u{e9}\u{e9}\u{e9}\r\nselect nope;";
+        assert_eq!(1, line_at(sql, 1));
+        assert_eq!(1, line_at(sql, 10), "the newline ends its line");
+        assert_eq!(2, line_at(sql, 11));
+        assert_eq!(2, line_at(sql, 18));
+        assert_eq!(3, line_at(sql, 19));
+        assert_eq!(3, line_at(sql, 1000), "past the end, e.g. at end of input");
     }
 
     // LOCK-9

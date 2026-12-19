@@ -73,7 +73,8 @@ pub(crate) fn tls_plan(sslmode: Option<&str>, has_root_cert: bool) -> Result<Opt
 /// Split the `sslmode` param out of a URL connection string, since the
 /// driver only understands `disable`, `prefer`, and `require`.
 pub(crate) fn split_sslmode(conn_str: &str) -> Result<(String, Option<String>)> {
-    let mut url = url::Url::parse(conn_str)?;
+    let mut url = url::Url::parse(conn_str)
+        .map_err(|e| err!(Config, "Invalid postgres connection string: {}", e))?;
     let mut sslmode = None;
     let rest = url
         .query_pairs()
