@@ -24,6 +24,7 @@
 - `Report`, `ReportEntry`, `MigrationStatus`, `AppliedMigration`, `Direction`, `MigrationOutcome`,
   and `DbKind` implement `serde::Serialize`
 - `Config` is `UnwindSafe` and `RefUnwindSafe`
+- Applying a `FileMigration` or `EmbeddedMigration` with blank up-SQL logs a warning
 
 ### Changed
 - Postgres connections have the `application_name` `migrant` unless the parameters set one
@@ -111,6 +112,7 @@
 - A panic in a migration rolls its transaction back. It stayed open, and the next `apply` failed
 - An `in_transaction()` function migration that handles a failed `execute` keeps its transaction.
   It was rolled back, losing the function's earlier work, and the migration was still recorded
+- SQL holding only whitespace runs as nothing on mysql. It failed with `Query was empty`
 - Runs work on MariaDB, which failed with `could not acquire mysql advisory lock`
 - A leading byte-order mark is dropped before SQL runs, and no longer hides a
   `-- migrant:no-transaction` or `-- migrant:repeatable` directive on the first line

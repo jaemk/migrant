@@ -79,6 +79,14 @@ fn is_blank(sql: &str) -> bool {
     strip_bom(sql).trim().is_empty()
 }
 
+/// Warn that the migration `tag` is recorded as applied without doing anything,
+/// e.g. because its `up.sql` from `migrant new` was never written
+fn warn_if_blank(tag: &str, up_sql: &str) {
+    if is_blank(up_sql) {
+        log::warn!("`{}` has blank up SQL, so applying it runs nothing", tag);
+    }
+}
+
 /// Return `true` if `sql` carries `directive` on a comment line. It is matched
 /// case-insensitively as the first token of a `--` line comment, so a trailing
 /// explanation is allowed (`-- migrant:no-transaction (enum add)`).
@@ -228,26 +236,23 @@ impl FileMigration {
     pub fn down_path(&self) -> Option<&Path> {
         self.down.as_deref()
     }
-
-    fn apply_file(
-        conn: ConnConfig<'_>,
-        file: &Option<PathBuf>,
-    ) -> std::result::Result<(), BoxError> {
-        if let Some(file) = file {
-            let sql = std::fs::read_to_string(file)?;
-            conn.execute(&sql)?;
-        }
-        Ok(())
-    }
 }
 
 impl Migratable for FileMigration {
     fn apply_up(&self, conn: ConnConfig<'_>) -> std::result::Result<(), BoxError> {
-        Self::apply_file(conn, &self.up)
+        if let Some(ref up) = self.up {
+            let sql = std::fs::read_to_string(up)?;
+            warn_if_blank(&self.tag, &sql);
+            conn.execute(&sql)?;
+        }
+        Ok(())
     }
 
     fn apply_down(&self, conn: ConnConfig<'_>) -> std::result::Result<(), BoxError> {
-        Self::apply_file(conn, &self.down)
+        if let Some(ref down) = self.down {
+            conn.execute(&std::fs::read_to_string(down)?)?;
+        }
+        Ok(())
     }
 
     fn tag(&self) -> &str {
@@ -420,6 +425,7 @@ impl EmbeddedMigration {
 impl Migratable for EmbeddedMigration {
     fn apply_up(&self, conn: ConnConfig<'_>) -> std::result::Result<(), BoxError> {
         if let Some(ref up) = self.up {
+            warn_if_blank(&self.tag, up);
             conn.execute(up.as_ref())?;
         }
         Ok(())

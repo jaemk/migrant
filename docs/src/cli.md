@@ -77,7 +77,16 @@ command.
   marked `[!]`. `--check` exits with status 3 when anything is pending or `apply`
   would fail one of its consistency checks, for CI and deploy gates.
 
-`migrant apply [--down] [--step <N> | --all] [--to <TAG>] [--dry-run] [--force[=<mode>]] [--fake] [--no-sync | --lock-timeout <SECS>] [--rerun-repeatable] [--allow-unknown-tags] [--allow-out-of-order] [--allow-checksum-mismatch] [--allow-empty-down]`
+`migrant check [DIR]`
+: Check the migration files without connecting to a database, e.g. in CI for a
+  pull request. It fails for anything that would make a run fail before its SQL
+  does (a misnamed directory, a missing `up.sql`, a `.sql` file in the wrong
+  place, a file that isn't UTF-8, a repeatable migration with a `down.sql`) and
+  for a blank `up.sql`. A blank `down.sql` is a warning. `DIR` is the migrations
+  directory to check, and then no `Migrant.toml` or `env:VAR` it refers to is
+  needed. To compare with a database use `status --check`.
+
+`migrant apply [--down] [--step <N> | --all] [--to <TAG>] [--dry-run] [--format <text|json>] [--force[=<mode>]] [--fake] [--no-sync | --lock-timeout <SECS>] [--rerun-repeatable] [--allow-unknown-tags] [--allow-out-of-order] [--allow-checksum-mismatch] [--allow-empty-down]`
 : Apply every pending migration. `--down` reverts instead of applying, and
   defaults to a single migration. `--step N` limits either direction to N, and
   `--all` runs every remaining one (`--down --all` reverts everything).
@@ -87,6 +96,14 @@ command.
   TAG applied. `--step` still bounds it. `--dry-run` prints the migrations the
   run would apply or revert and changes nothing.
   Each migration is printed with its result, then the same list as `list`.
+  Applying a blank `up.sql` prints a warning. `--format json` prints one
+  document instead, once the run ends:
+  `{ schema_version, direction, entries: [{ tag, outcome, repeatable,
+  duration_ms, error }], duration_ms, error }`. `outcome` is `applied` (also for
+  a reverted migration), `faked`, `failed_recorded`, `failed_skipped`, or, with
+  `--dry-run`, `planned`. A run that fails prints it too, with the migrations
+  that finished before the failure and the message in `error`. An error before
+  the run, such as an invalid `Migrant.toml`, is only on stderr.
   `--force` continues past a failed migration: bare `--force` (or
   `--force=accept-failures`) records the failed migration as applied anyway, so
   it is not retried on later runs; `--force=skip-failures` leaves it unrecorded
@@ -105,7 +122,7 @@ command.
   `down.sql` is missing or blank. The last only removes the migration's record
   and leaves its changes in place.
 
-`migrant redo [--all] [--force[=<mode>]] [--no-sync | --lock-timeout <SECS>] [--rerun-repeatable] [--allow-unknown-tags] [--allow-out-of-order] [--allow-checksum-mismatch] [--allow-empty-down]`
+`migrant redo [--all] [--format <text|json>] [--force[=<mode>]] [--no-sync | --lock-timeout <SECS>] [--rerun-repeatable] [--allow-unknown-tags] [--allow-out-of-order] [--allow-checksum-mismatch] [--allow-empty-down]`
 : Shortcut for the latest `down` then `up`. Useful while iterating on a migration
   you are still writing. `--all` redoes every applied migration. `--no-sync`
   disables the advisory lock for both the down and up runs, and `--lock-timeout`
@@ -114,7 +131,8 @@ command.
   recent versioned migration instead; the up phase then re-runs a repeatable
   migration only if its SQL changed, or unconditionally with
   `--rerun-repeatable`. `redo` prints a note naming the repeatable migrations it
-  will not revert.
+  will not revert. `--format json` prints `{ schema_version, down, up }`, each
+  run as `apply` prints it, with `up` null when `down` failed.
 
 ## Inspect and connect
 
