@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use log::{debug, error, info, warn};
+use log::{debug, info, warn};
 
 use crate::drivers::{self, AppliedRecord, DbConnection, TableSetup, TableState};
 use crate::errors::*;
@@ -767,7 +767,7 @@ impl Config {
     /// Like every `Config` method that touches the database, this blocks; see
     /// `setup_async` (`tokio` feature) for async code.
     pub fn setup(&self) -> Result<bool> {
-        debug!(" ** Confirming database credentials...");
+        debug!("Connecting to the {} database", self.database_type());
         match self.settings.inner {
             // Connecting creates a missing file and its directory.
             DbSettings::Sqlite(_) => self.with_conn(|_| Ok(()))?,
@@ -777,15 +777,13 @@ impl Config {
                     if !e.is_driver() {
                         return Err(e);
                     }
-                    error!(" ERROR: Unable to connect to postgres database");
-                    error!("        Please initialize your database and user and then run `setup`");
-                    error!("\n  ex) sudo -u postgres createdb {}", s.database_name);
-                    error!("      sudo -u postgres createuser {}", s.database_user);
-                    error!(
-                        "      sudo -u postgres psql -c \"alter user {} with password '****'\"",
-                        s.database_user
+                    info!(
+                        "If the database or user doesn't exist, create it, e.g:\
+                         \n  sudo -u postgres createdb {}\
+                         \n  sudo -u postgres createuser {}\
+                         \n  sudo -u postgres psql -c \"alter user {} with password '****'\"",
+                        s.database_name, s.database_user, s.database_user
                     );
-                    error!("");
                     bail!(
                         Config,
                         "Cannot connect to postgres database. \
@@ -793,7 +791,6 @@ impl Config {
                         e
                     );
                 }
-                debug!("    - Connection confirmed ✓");
             }
             DbSettings::MySql(ref s) => {
                 if let Err(e) = self.with_conn(|_| Ok(())) {
@@ -802,22 +799,14 @@ impl Config {
                     }
                     let localhost = String::from("localhost");
                     let host = s.database_host.as_ref().unwrap_or(&localhost);
-                    error!(" ERROR: Unable to connect to mysql database");
-                    error!("        Please initialize your database and user and then run `setup`");
-                    error!(
-                        "\n  ex) mysql -u root -p -e \"create database {};\"",
-                        s.database_name
+                    info!(
+                        "If the database or user doesn't exist, create it, e.g:\
+                         \n  mysql -u root -p -e \"create database {db};\"\
+                         \n  mysql -u root -p -e \"create user '{user}'@'{host}' identified by '****';\"\
+                         \n  mysql -u root -p -e \"grant all privileges on {db}.* to '{user}'@'{host}';\"",
+                        db = s.database_name,
+                        user = s.database_user,
                     );
-                    error!(
-                        "      mysql -u root -p -e \"create user '{}'@'{}' identified by '*****';\"",
-                        s.database_user, host
-                    );
-                    error!(
-                        "      mysql -u root -p -e \"grant all privileges on {}.* to '{}'@'{}';\"",
-                        s.database_name, s.database_user, host
-                    );
-                    error!("      mysql -u root -p -e \"flush privileges;\"");
-                    error!("");
                     bail!(
                         Config,
                         "Cannot connect to mysql database. \
@@ -825,23 +814,20 @@ impl Config {
                         e
                     );
                 }
-                debug!("    - Connection confirmed ✓");
             }
         }
 
-        debug!("\n ** Setting up migrations table");
         let outcome = self.with_conn(|conn| conn.setup_migration_table())?;
         let table = self.migrations_table();
         match outcome {
             TableSetup::Created => {
-                debug!("    - migrations table missing");
-                debug!("    - `{}` table created ✓", table);
+                info!("Created the `{}` table", table);
             }
             TableSetup::Upgraded => {
-                info!("Upgraded `{}` table to the current schema", table);
+                info!("Upgraded the `{}` table to the current schema", table);
             }
             TableSetup::Current => {
-                debug!("    - `{}` table already exists ✓", table);
+                debug!("The `{}` table already exists", table);
             }
         }
         if outcome != TableSetup::Created {

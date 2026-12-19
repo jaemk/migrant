@@ -7,6 +7,7 @@ use migrant_lib::{Config, DbKind, Direction, ForceMode, Migrator};
 
 mod cli;
 mod commands;
+mod output;
 mod status;
 mod tui;
 
@@ -30,6 +31,7 @@ static APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 fn main() {
     dotenvy::dotenv().ok();
     let matches = cli::build_cli().get_matches();
+    output::init_logger(matches.get_flag("quiet"), matches.get_count("verbose"));
     let result = env::current_dir()
         .map_err(Into::into)
         .and_then(|dir| run(&dir, &matches));
@@ -117,13 +119,14 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
         },
     };
     let config = Config::from_settings_file(&config_path)?.use_cli_compatible_tags(true);
+    let quiet = matches.get_flag("quiet");
 
     if let Some("list" | "status" | "apply" | "redo") = matches.subcommand_name() {
         commands::warn_missing_migrations_dir(&config)?;
     }
     match matches.subcommand() {
         Some(("setup", _)) => {
-            config.setup()?;
+            commands::setup(&config, quiet)?;
         }
         Some(("connect-string", _)) => match config.database_type() {
             DbKind::Sqlite => {
@@ -164,8 +167,8 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
 
             let tag = matches.get_one::<String>("tag").expect("required arg");
             for existing in commands::tags_named(&config, tag)? {
-                eprintln!(
-                    "Warning: `{}` has the same name. `apply --to` will need the full tag",
+                log::warn!(
+                    "`{}` has the same name. `apply --to` will need the full tag",
                     existing
                 );
             }
@@ -178,7 +181,9 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             if let Some(down) = new_migration.down_path() {
                 println!("Created: {}", down.display());
             }
-            commands::list(&config)?;
+            if !quiet {
+                commands::list(&config)?;
+            }
         }
         Some(("apply", matches)) => {
             // The run reads the applied migrations itself, after upgrading a
@@ -202,7 +207,6 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
                 .direction(direction)
                 .force(force)
                 .fake(fake)
-                .show_output(true)
                 .synchronized(!no_sync)
                 .rerun_repeatable(rerun_repeatable)
                 .allow_unknown_tags(allow_unknown_tags)
@@ -221,9 +225,10 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             if matches.get_flag("dry-run") {
                 commands::print_plan(&migrator.plan()?);
             } else {
-                migrator.apply()?;
-                let config = config.reload()?;
-                commands::list(&config)?;
+                output::apply(migrator, quiet)?;
+                if !quiet {
+                    commands::list(&config.reload()?)?;
+                }
             }
         }
         Some(("redo", matches)) => {
@@ -249,31 +254,32 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
                 }
             };
 
-            steps(Migrator::with_config(&config))
+            let down = steps(Migrator::with_config(&config))
                 .direction(Direction::Down)
                 .force(force)
-                .show_output(true)
                 .synchronized(!no_sync)
                 .allow_unknown_tags(allow_unknown_tags)
                 .allow_out_of_order(allow_out_of_order)
                 .allow_checksum_mismatch(allow_checksum_mismatch)
-                .allow_empty_down(matches.get_flag("allow-empty-down"))
-                .apply()?;
+                .allow_empty_down(matches.get_flag("allow-empty-down"));
+            output::apply(down, quiet)?;
             let config = config.reload()?;
-            commands::list(&config)?;
+            if !quiet {
+                commands::list(&config)?;
+            }
 
-            steps(Migrator::with_config(&config))
+            let up = steps(Migrator::with_config(&config))
                 .direction(Direction::Up)
                 .force(force)
-                .show_output(true)
                 .synchronized(!no_sync)
                 .rerun_repeatable(rerun_repeatable)
                 .allow_unknown_tags(allow_unknown_tags)
                 .allow_out_of_order(allow_out_of_order)
-                .allow_checksum_mismatch(allow_checksum_mismatch)
-                .apply()?;
-            let config = config.reload()?;
-            commands::list(&config)?;
+                .allow_checksum_mismatch(allow_checksum_mismatch);
+            output::apply(up, quiet)?;
+            if !quiet {
+                commands::list(&config.reload()?)?;
+            }
         }
         Some(("shell", _)) => {
             commands::shell(&config)?;
@@ -326,7 +332,7 @@ fn warn_redo_skips_repeatable(config: &migrant_lib::Config, rerun_repeatable: bo
     if applied_repeatable.is_empty() {
         return Ok(());
     }
-    eprintln!(
+    log::info!(
         "Note: `redo` does not revert repeatable migrations ({}); it targets the most \
          recent versioned migration instead. The up phase re-runs a repeatable migration \
          only if its SQL changed -- pass `--rerun-repeatable` to run them regardless.",

@@ -93,7 +93,7 @@ fn kitchen_sink() {
         .arg("apply")
         .assert()
         .success()
-        .stdout(contains("Applying[Up]:"))
+        .stdout(contains("Applying: "))
         .stdout(contains("Current Migration Status:"))
         .stdout(contains("[✓] 20170812145327_initial"))
         .stdout(contains("[✓] 20171126194042_second"));
@@ -110,19 +110,19 @@ fn kitchen_sink() {
         .arg("redo")
         .assert()
         .success()
-        .stdout(contains("Applying[Down]:"))
+        .stdout(contains("Reverting: "))
         .stdout(contains("[ ] 20171126194042_second"))
-        .stdout(contains("Applying[Up]:"))
+        .stdout(contains("Applying: "))
         .stdout(contains("[✓] 20171126194042_second"));
 
     migrant()
         .args(["redo", "--all"])
         .assert()
         .success()
-        .stdout(contains("Applying[Down]:"))
+        .stdout(contains("Reverting: "))
         .stdout(contains("[ ] 20170812145327_initial"))
         .stdout(contains("[ ] 20171126194042_second"))
-        .stdout(contains("Applying[Up]:"))
+        .stdout(contains("Applying: "))
         .stdout(contains("[✓] 20170812145327_initial"))
         .stdout(contains("[✓] 20171126194042_second"));
 
@@ -1018,7 +1018,7 @@ fn repeatable_migration_reruns_through_the_cli() {
         .arg("apply")
         .assert()
         .success()
-        .stdout(contains("Re-applying[Up]"));
+        .stdout(contains("Re-applying: "));
 
     // Both seeds ran, and the tag still has exactly one bookkeeping row.
     let db = rusqlite::Connection::open(dir.path().join("db.db")).expect("open db");
@@ -1089,7 +1089,7 @@ fn apply_rerun_repeatable_runs_unchanged_migrations() {
         .args(["apply", "--rerun-repeatable"])
         .assert()
         .success()
-        .stdout(contains("Re-applying[Up]"));
+        .stdout(contains("Re-applying: "));
 
     let db = rusqlite::Connection::open(dir.path().join("db.db")).expect("open db");
     let count: i64 = db
@@ -1447,7 +1447,11 @@ fn force_modes_through_the_cli() {
         .args(["apply", "--force=skip-failures"])
         .assert()
         .success()
-        .stdout(contains("skip-failures"));
+        .stdout(contains("_a-bad  ✗ (skipped)"))
+        .stderr(
+            contains("_a-bad` failed and the next run will retry it")
+                .and(contains("does_not_exist")),
+        );
     migrant()
         .current_dir(dir.path())
         .arg("list")
@@ -1464,7 +1468,9 @@ fn force_modes_through_the_cli() {
         .current_dir(dir.path())
         .args(["apply", "--force", "--allow-out-of-order"])
         .assert()
-        .success();
+        .success()
+        .stdout(contains("_a-bad  ✗ (recorded)"))
+        .stderr(contains("_a-bad` failed and was recorded").and(contains("does_not_exist")));
     migrant()
         .current_dir(dir.path())
         .arg("list")
@@ -1502,7 +1508,7 @@ fn apply_no_sync_applies_migrations() {
         .args(["apply", "--no-sync"])
         .assert()
         .success()
-        .stdout(contains("Applying[Up]:"));
+        .stdout(contains("Applying: "));
 
     migrant()
         .current_dir(dir.path())
@@ -1518,8 +1524,8 @@ fn apply_no_sync_applies_migrations() {
         .args(["redo", "--all", "--no-sync"])
         .assert()
         .success()
-        .stdout(contains("Applying[Down]:"))
-        .stdout(contains("Applying[Up]:"));
+        .stdout(contains("Reverting: "))
+        .stdout(contains("Applying: "));
 
     migrant()
         .current_dir(dir.path())
@@ -1914,11 +1920,91 @@ fn migrations_directory_problems_are_reported() {
         .stderr(contains("20200101000000_old").and(contains("nested too deep")));
 }
 
+// CLIMIG-13: runs print each tag with its result, library logs go to stderr
+// once each, and `--quiet` leaves only errors.
+#[test]
+fn run_output_and_verbosity() {
+    let dir = sqlite_project();
+    for (stamp, name, up) in [
+        ("20200101000000", "a", "create table a (x integer);"),
+        ("20200102000000", "b", "create table b (x integer);"),
+    ] {
+        let down = format!("drop table {name};");
+        raw_migration(dir.path(), stamp, name, up, &down);
+    }
+    let notes = dir.path().join("migrations/20200101000000_a/notes.sql");
+    std::fs::write(&notes, "select 1;").expect("write notes.sql");
+    let run = |args: &[&str]| migrant().current_dir(dir.path()).args(args).assert();
+    let status = |mark: &str| {
+        format!(
+            "Current Migration Status:\n -> [{mark}] 20200101000000_a\n -> [{mark}] 20200102000000_b\n"
+        )
+    };
+
+    let assert = run(&["apply"]).success().stdout(format!(
+        "Applying: 20200101000000_a  ✓\nApplying: 20200102000000_b  ✓\n{}",
+        status("✓")
+    ));
+    let stderr = String::from_utf8(assert.get_output().stderr.clone()).expect("utf8 stderr");
+    let lines: Vec<&str> = stderr.lines().collect();
+    assert_eq!(lines.len(), 2, "{stderr}");
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("Warning: ") && l.contains("notes.sql")),
+        "{stderr}"
+    );
+    assert!(
+        lines.contains(&"Created the `__migrant_migrations` table"),
+        "{stderr}"
+    );
+    run(&["setup"])
+        .success()
+        .stdout("Setup complete. Applied migrations are recorded in `__migrant_migrations`\n");
+
+    // Before or after the subcommand.
+    run(&["--quiet", "apply", "--down", "--all"])
+        .success()
+        .stdout("")
+        .stderr("");
+    run(&["apply", "-q"]).success().stdout("").stderr("");
+    run(&["redo", "-q"]).success().stdout("").stderr("");
+    run(&["setup", "-q"]).success().stdout("").stderr("");
+    run(&["list", "-q"])
+        .success()
+        .stdout(status("✓"))
+        .stderr("");
+    run(&["status", "-v"])
+        .success()
+        .stderr(contains("notes.sql"));
+    run(&["setup", "-v"]).success().stderr(contains(
+        "debug: The `__migrant_migrations` table already exists",
+    ));
+    run(&["status", "-q", "-v"]).code(2);
+
+    raw_migration(dir.path(), "20200103000000", "bad", "nope;", "select 1;");
+    run(&["apply"])
+        .failure()
+        .stdout("Applying: 20200103000000_bad  ✗\n")
+        .stderr(contains(
+            "Error: MigrationFailed: `20200103000000_bad` (Up): ",
+        ));
+    run(&["apply", "-q", "--force"])
+        .success()
+        .stdout("")
+        .stderr(predicates::str::starts_with(
+            "Error: `20200103000000_bad` failed and was recorded",
+        ));
+    run(&["apply", "--down"])
+        .success()
+        .stdout(contains("Reverting: 20200103000000_bad  ✓\n"));
+}
+
 // CLIMIG-12
 #[test]
 fn reverting_an_empty_down_needs_the_flag() {
     let dir = sqlite_project();
-    // The blank down.sql that `new` creates, and one that was deleted.
+    // `new` creates an empty down.sql.
     new_migration(
         dir.path(),
         "no-down",

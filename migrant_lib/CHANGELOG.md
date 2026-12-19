@@ -10,6 +10,9 @@
 - `Migrator::allow_empty_down(bool)`, `Error::EmptyDown { tag }`, and `is_empty_down()`
 
 ### Changed
+- Removed `Migrator::show_output`. The library prints nothing; use `on_progress` for progress output
+- `Config::setup` logs a created table, and how to create a missing database, at `info`. The log
+  record of a migration starting has its tag instead of its description
 - `Error::Driver` is a struct variant, `Driver { error, line }`. For a postgres error it displays the
   server's message, detail, hint, and context, and the line of the SQL from `line`, where it was only
   `db error`. `Error::MigrationFailed` and `ReportEntry::error()` do the same for a

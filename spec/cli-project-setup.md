@@ -15,7 +15,8 @@ interactive prompts.
 tracking table if it does not exist. An existing table missing any current column (as
 created by 0.x through 1.0.0-rc.2) is upgraded in place; see
 [database-backends.md](database-backends.md) BACKEND-7. Applied tags recorded in the
-legacy-truncated form (before 1.0.0-rc.3) are rewritten to the full tag; see BACKEND-8.
+legacy-truncated form (before 1.0.0-rc.3) are rewritten to the full tag; see BACKEND-8. It
+prints the name of the table, and logs whether it was created or upgraded (CLIMIG-13).
 
 ## CLIPRO-3
 

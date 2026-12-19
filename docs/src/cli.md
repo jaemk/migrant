@@ -8,6 +8,12 @@ run from anywhere inside the project; migrant searches upward for the config.
 settings file instead of searching. Relative paths in it still resolve against
 its own directory.
 
+Results are printed to stdout, and errors, warnings, and other messages to
+stderr. With `--quiet` (`-q`) `apply`, `redo`, and `setup` print only errors, and
+commands such as `status` only their result. `--verbose` (`-v`) adds debug
+messages; `-vv` adds those of the database drivers. Both work before or after the
+command.
+
 ## Project setup
 
 `migrant init [--type <sqlite|postgres|mysql>] [--location <dir>] [--default-from-env] [--no-confirm]`
@@ -72,6 +78,7 @@ its own directory.
   migrations; with `--down` it reverts everything applied after TAG and leaves
   TAG applied. `--step` still bounds it. `--dry-run` prints the migrations the
   run would apply or revert and changes nothing.
+  Each migration is printed with its result, then the same list as `list`.
   `--force` continues past a failed migration: bare `--force` (or
   `--force=accept-failures`) records the failed migration as applied anyway, so
   it is not retried on later runs; `--force=skip-failures` leaves it unrecorded
@@ -116,7 +123,7 @@ its own directory.
 
 ## Maintenance
 
-`migrant self update [--no-confirm] [--quiet]`
+`migrant self update [--no-confirm]`
 : Replace the running binary with the latest GitHub release. Only works when the
   binary was built with the `update` feature (release binaries are; a plain
   `cargo install` is not).

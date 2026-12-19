@@ -115,6 +115,23 @@ pub fn build_cli() -> Command {
                      the current directory. Also read from `MIGRANT_CONFIG`",
                 ),
         )
+        .arg(
+            Arg::new("quiet")
+                .long("quiet")
+                .short('q')
+                .global(true)
+                .action(ArgAction::SetTrue)
+                .help("Print only errors and the output that a command is for"),
+        )
+        .arg(
+            Arg::new("verbose")
+                .long("verbose")
+                .short('v')
+                .global(true)
+                .action(ArgAction::Count)
+                .conflicts_with("quiet")
+                .help("Print debug messages to stderr. Give it twice for the database drivers' too"),
+        )
         .subcommand(
             Command::new("self")
                 .about("Self referential things")
@@ -126,13 +143,6 @@ pub fn build_cli() -> Command {
                                 .help("Skip download/update confirmation")
                                 .long("no-confirm")
                                 .short('y')
-                                .action(ArgAction::SetTrue),
-                        )
-                        .arg(
-                            Arg::new("quiet")
-                                .help("Suppress unnecessary download output (progress bar)")
-                                .long("quiet")
-                                .short('q')
                                 .action(ArgAction::SetTrue),
                         ),
                 )

@@ -136,7 +136,6 @@ fn force_accept_failures_records_failed_migration() {
     let report = Migrator::with_config(&config)
         .all()
         .force(ForceMode::AcceptFailures)
-        .show_output(false)
         .apply()
         .unwrap();
     assert_eq!(report.tags(), ["bad", "later"]);
@@ -180,7 +179,6 @@ fn force_skip_failures_leaves_failed_migration_unrecorded() {
     let report = Migrator::with_config(&config)
         .all()
         .force(ForceMode::SkipFailures)
-        .show_output(false)
         .apply()
         .unwrap();
     assert_eq!(report.tags(), ["later"]);
@@ -214,10 +212,7 @@ fn force_skip_failures_leaves_failed_migration_unrecorded() {
     // The skipped `bad` migration was left unrecorded, so `later` is now applied
     // ahead of the still-pending `bad`. Under the strict default a following run
     // surfaces that gap as an ordering error rather than silently proceeding.
-    let err = Migrator::with_config(&config)
-        .show_output(false)
-        .apply()
-        .unwrap_err();
+    let err = Migrator::with_config(&config).apply().unwrap_err();
     assert!(
         err.is_migration_ordering(),
         "the unrecorded skipped migration leaves an out-of-order gap on the next run, got: {err:?}"
@@ -227,7 +222,6 @@ fn force_skip_failures_leaves_failed_migration_unrecorded() {
     // again without force.
     let res = Migrator::with_config(&config)
         .allow_out_of_order(true)
-        .show_output(false)
         .apply();
     assert!(
         res.is_err(),
@@ -245,17 +239,11 @@ fn apply_refreshes_applied_state_without_manual_reload() {
     config.setup().unwrap();
 
     // First single apply: create-users.
-    Migrator::with_config(&config)
-        .show_output(false)
-        .apply()
-        .unwrap();
+    Migrator::with_config(&config).apply().unwrap();
 
     // Second single apply on the same, never-reloaded config: must pick
     // seed-users, not fail re-running create-users.
-    Migrator::with_config(&config)
-        .show_output(false)
-        .apply()
-        .unwrap();
+    Migrator::with_config(&config).apply().unwrap();
 
     let config = config.reload().unwrap();
     assert_eq!(
@@ -273,11 +261,7 @@ fn in_memory_database_end_to_end() {
     let config = config.reload().unwrap();
 
     // apply everything
-    Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    Migrator::with_config(&config).all().apply().unwrap();
 
     // the same live connection sees the migrated schema and data
     let config = config.reload().unwrap();
@@ -291,7 +275,6 @@ fn in_memory_database_end_to_end() {
     Migrator::with_config(&config)
         .all()
         .direction(Direction::Down)
-        .show_output(false)
         .apply()
         .unwrap();
 
@@ -363,7 +346,7 @@ fn failed_migration_rolls_back_atomically() {
     config.setup().unwrap();
     let config = config.reload().unwrap();
 
-    let res = Migrator::with_config(&config).show_output(false).apply();
+    let res = Migrator::with_config(&config).apply();
     assert!(res.is_err(), "a migration with invalid sql must fail");
 
     let config = config.reload().unwrap();
@@ -385,7 +368,7 @@ fn no_transaction_migration_leaves_partial_state() {
     config.setup().unwrap();
     let config = config.reload().unwrap();
 
-    let res = Migrator::with_config(&config).show_output(false).apply();
+    let res = Migrator::with_config(&config).apply();
     assert!(res.is_err(), "a migration with invalid sql must fail");
 
     let config = config.reload().unwrap();
@@ -416,7 +399,7 @@ fn embedded_directive_opts_up_out_of_transaction() {
     config.setup().unwrap();
     let config = config.reload().unwrap();
 
-    let res = Migrator::with_config(&config).show_output(false).apply();
+    let res = Migrator::with_config(&config).apply();
     assert!(res.is_err(), "a migration with invalid sql must fail");
 
     let config = config.reload().unwrap();
@@ -442,16 +425,12 @@ fn directive_applies_per_direction() {
     config.setup().unwrap();
     let config = config.reload().unwrap();
 
-    Migrator::with_config(&config)
-        .show_output(false)
-        .apply()
-        .unwrap();
+    Migrator::with_config(&config).apply().unwrap();
     let config = config.reload().unwrap();
     assert_eq!(vec!["thing".to_string()], applied_tags(&config));
 
     let res = Migrator::with_config(&config)
         .direction(Direction::Down)
-        .show_output(false)
         .apply();
     assert!(res.is_err(), "the failing down migration must error");
 
@@ -483,7 +462,7 @@ fn file_migration_reads_no_transaction_directive() {
     config.setup().unwrap();
     let config = config.reload().unwrap();
 
-    let res = Migrator::with_config(&config).show_output(false).apply();
+    let res = Migrator::with_config(&config).apply();
     assert!(res.is_err(), "a migration with invalid sql must fail");
 
     let config = config.reload().unwrap();
@@ -507,11 +486,7 @@ fn file_database_end_to_end() {
     assert!(db_path.exists(), "setup creates the database file");
 
     let config = config.reload().unwrap();
-    Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    Migrator::with_config(&config).all().apply().unwrap();
 
     let config = config.reload().unwrap();
     assert_eq!(2, applied_tags(&config).len());
@@ -528,11 +503,7 @@ fn checksum_recorded_for_embedded_null_for_fn_and_ordered_by_id() {
     config.setup().unwrap();
     let config = config.reload().unwrap();
 
-    Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    Migrator::with_config(&config).all().apply().unwrap();
 
     let rows = recorded_rows(&config);
     assert_eq!(2, rows.len());
@@ -564,10 +535,7 @@ fn file_migration_checksum_is_recorded() {
     config.setup().unwrap();
     let config = config.reload().unwrap();
 
-    Migrator::with_config(&config)
-        .show_output(false)
-        .apply()
-        .unwrap();
+    Migrator::with_config(&config).apply().unwrap();
 
     let rows = recorded_rows(&config);
     assert_eq!(1, rows.len());
@@ -584,15 +552,10 @@ fn down_reverts_last_applied_by_recorded_order() {
     config.setup().unwrap();
     let config = config.reload().unwrap();
 
-    Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    Migrator::with_config(&config).all().apply().unwrap();
 
     Migrator::with_config(&config)
         .direction(Direction::Down)
-        .show_output(false)
         .apply()
         .unwrap();
 
@@ -608,17 +571,11 @@ fn unknown_applied_tag_errors_and_allow_unknown_tags_opts_out() {
     let config = config.reload().unwrap();
 
     // Apply the first migration, then record a tag the code does not manage.
-    Migrator::with_config(&config)
-        .show_output(false)
-        .apply()
-        .unwrap();
+    Migrator::with_config(&config).apply().unwrap();
     raw_insert_tag(&config, "ghost");
 
     // A default Up run aborts on the unknown applied tag.
-    let err = Migrator::with_config(&config)
-        .show_output(false)
-        .apply()
-        .unwrap_err();
+    let err = Migrator::with_config(&config).apply().unwrap_err();
     assert!(
         err.is_migration_not_found(),
         "unknown applied tag must raise MigrationNotFound, got: {err:?}"
@@ -628,7 +585,6 @@ fn unknown_applied_tag_errors_and_allow_unknown_tags_opts_out() {
     Migrator::with_config(&config)
         .allow_unknown_tags(true)
         .all()
-        .show_output(false)
         .apply()
         .unwrap();
     let config = config.reload().unwrap();
@@ -676,7 +632,6 @@ fn same_second_file_migrations_apply_deterministically_under_strict_checks() {
     // Must not raise `MigrationOrdering` under the default strict checks.
     Migrator::with_config(&config)
         .all()
-        .show_output(false)
         .apply()
         .expect("same-second migrations must apply cleanly under strict ordering");
 
@@ -723,10 +678,7 @@ fn out_of_order_applied_tag_errors_and_allow_out_of_order_opts_out() {
     Migrator::with_config(&config).step(1).apply().unwrap();
     raw_insert_tag(&config, "c");
 
-    let err = Migrator::with_config(&config)
-        .show_output(false)
-        .apply()
-        .unwrap_err();
+    let err = Migrator::with_config(&config).apply().unwrap_err();
     assert!(
         err.is_migration_ordering(),
         "out-of-order application must raise MigrationOrdering, got: {err:?}"
@@ -735,7 +687,6 @@ fn out_of_order_applied_tag_errors_and_allow_out_of_order_opts_out() {
     // Opting out applies the intervening `b`.
     Migrator::with_config(&config)
         .allow_out_of_order(true)
-        .show_output(false)
         .apply()
         .unwrap();
     assert!(
@@ -767,7 +718,7 @@ fn file_migration_missing_up_file_fails_and_records_nothing() {
     config.setup().unwrap();
     let config = config.reload().unwrap();
 
-    let res = Migrator::with_config(&config).show_output(false).apply();
+    let res = Migrator::with_config(&config).apply();
     assert!(
         res.is_err(),
         "applying a migration whose up file is missing must error, not silently succeed"
@@ -817,7 +768,6 @@ fn recorded_order_reflects_out_of_order_run_and_down_reverts_last_applied() {
     let config = config.reload().unwrap();
     Migrator::with_config(&config)
         .allow_out_of_order(true)
-        .show_output(false)
         .apply()
         .unwrap();
 
@@ -836,7 +786,6 @@ fn recorded_order_reflects_out_of_order_run_and_down_reverts_last_applied() {
     // A default Down reverts the most recently applied by recorded order: `b`.
     Migrator::with_config(&config)
         .direction(Direction::Down)
-        .show_output(false)
         .apply()
         .unwrap();
     let config = config.reload().unwrap();
@@ -883,10 +832,7 @@ fn custom_migratable_applies_and_records_null_checksum() {
     config.setup().unwrap();
     let config = config.reload().unwrap();
 
-    Migrator::with_config(&config)
-        .show_output(false)
-        .apply()
-        .unwrap();
+    Migrator::with_config(&config).apply().unwrap();
 
     let config = config.reload().unwrap();
     assert!(
@@ -915,11 +861,7 @@ fn checksum_drift_aborts_up_run_and_opt_out_applies() {
             .boxed()])
         .unwrap();
     config.setup().unwrap();
-    Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    Migrator::with_config(&config).all().apply().unwrap();
     let recorded = recorded_rows(&config)[0].1.clone();
     assert!(
         recorded.is_some(),
@@ -934,11 +876,7 @@ fn checksum_drift_aborts_up_run_and_opt_out_applies() {
             .boxed()])
         .unwrap();
 
-    let err = Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap_err();
+    let err = Migrator::with_config(&config).all().apply().unwrap_err();
     assert!(
         err.is_checksum_mismatch(),
         "an edited already-applied migration must abort the run, got: {err:?}"
@@ -959,7 +897,6 @@ fn checksum_drift_aborts_up_run_and_opt_out_applies() {
     // run has nothing to do and simply reports empty instead of erroring.
     let report = Migrator::with_config(&config)
         .all()
-        .show_output(false)
         .allow_checksum_mismatch(true)
         .apply()
         .unwrap();
@@ -980,18 +917,10 @@ fn matching_checksum_does_not_trip_drift_check() {
             .boxed()])
         .unwrap();
     config.setup().unwrap();
-    Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    Migrator::with_config(&config).all().apply().unwrap();
     // A second up run over the unchanged set validates checksums and finds no
     // drift, returning an empty report rather than erroring.
-    let report = Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    let report = Migrator::with_config(&config).all().apply().unwrap();
     assert!(report.is_empty(), "unchanged checksums must not error");
 }
 
@@ -1038,11 +967,7 @@ fn null_recorded_checksum_is_not_treated_as_drift() {
     let settings = Settings::configure_sqlite().memory().build().unwrap();
     let config = migrations_config(&settings);
     config.setup().unwrap();
-    Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    Migrator::with_config(&config).all().apply().unwrap();
     // `seed-users` is an `FnMigration` recorded with a NULL checksum.
     let rows = recorded_rows(&config);
     assert!(
@@ -1050,11 +975,7 @@ fn null_recorded_checksum_is_not_treated_as_drift() {
             .any(|(tag, sum)| tag == "seed-users" && sum.is_none()),
         "the programmatic migration records a NULL checksum: {rows:?}"
     );
-    let report = Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    let report = Migrator::with_config(&config).all().apply().unwrap();
     assert!(
         report.is_empty(),
         "a NULL recorded checksum is skipped, not treated as drift"
@@ -1110,21 +1031,13 @@ fn repeatable_migration_reruns_only_when_its_checksum_changes() {
     config.setup().unwrap();
 
     // First run: the versioned migration, then the repeatable one.
-    let report = Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    let report = Migrator::with_config(&config).all().apply().unwrap();
     assert_eq!(report.tags(), ["create-roles", "seed-roles"]);
     assert_eq!(report.repeatable_tags(), ["seed-roles"]);
     assert_eq!(role_names(&config), ["admin"]);
 
     // Second run over unchanged SQL: nothing re-runs.
-    let report = Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    let report = Migrator::with_config(&config).all().apply().unwrap();
     assert!(
         report.is_empty(),
         "an unchanged repeatable migration must not re-run"
@@ -1152,11 +1065,7 @@ fn repeatable_migration_reruns_only_when_its_checksum_changes() {
                 .boxed(),
         ])
         .unwrap();
-    let report = Migrator::with_config(&changed)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    let report = Migrator::with_config(&changed).all().apply().unwrap();
     assert_eq!(report.tags(), ["seed-roles"]);
     assert_eq!(report.repeatable_tags(), ["seed-roles"]);
     assert_eq!(role_names(&changed), ["admin", "editor"]);
@@ -1180,11 +1089,7 @@ fn a_changed_repeatable_migration_is_not_checksum_drift() {
     let settings = Settings::configure_sqlite().memory().build().unwrap();
     let config = repeatable_config(&settings, "insert into roles (name) values ('admin');");
     config.setup().unwrap();
-    Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    Migrator::with_config(&config).all().apply().unwrap();
 
     let changed = config
         .clone()
@@ -1201,7 +1106,6 @@ fn a_changed_repeatable_migration_is_not_checksum_drift() {
         .unwrap();
     let report = Migrator::with_config(&changed)
         .all()
-        .show_output(false)
         .apply()
         .expect("a repeatable migration's changed checksum is not drift");
     assert_eq!(report.repeatable_tags(), ["seed-roles"]);
@@ -1213,11 +1117,7 @@ fn down_runs_never_revert_repeatable_migrations() {
     let settings = Settings::configure_sqlite().memory().build().unwrap();
     let config = repeatable_config(&settings, "insert into roles (name) values ('admin');");
     config.setup().unwrap();
-    Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    Migrator::with_config(&config).all().apply().unwrap();
     let config = config.reload().unwrap();
     assert_eq!(applied_tags(&config), ["create-roles", "seed-roles"]);
 
@@ -1226,7 +1126,6 @@ fn down_runs_never_revert_repeatable_migrations() {
     let report = Migrator::with_config(&config)
         .direction(Direction::Down)
         .all()
-        .show_output(false)
         .apply()
         .unwrap();
     assert_eq!(report.tags(), ["create-roles"]);
@@ -1237,11 +1136,7 @@ fn down_runs_never_revert_repeatable_migrations() {
 
     // REPEAT-11: re-applying restores the versioned migration, and the
     // unchanged repeatable one stays skipped.
-    let report = Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    let report = Migrator::with_config(&config).all().apply().unwrap();
     assert_eq!(report.tags(), ["create-roles"]);
     assert!(
         report.repeatable_tags().is_empty(),
@@ -1257,11 +1152,7 @@ fn an_all_run_terminates_with_repeatable_migrations_present() {
     let settings = Settings::configure_sqlite().memory().build().unwrap();
     let config = repeatable_config(&settings, "insert into roles (name) values ('admin');");
     config.setup().unwrap();
-    let report = Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    let report = Migrator::with_config(&config).all().apply().unwrap();
     assert_eq!(report.repeatable_tags(), ["seed-roles"]);
     assert_eq!(role_names(&config), ["admin"], "the seed ran exactly once");
 }
@@ -1284,11 +1175,7 @@ fn statuses_report_repeatable_and_pending_state() {
         ["create-roles", "seed-roles"]
     );
 
-    Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    Migrator::with_config(&config).all().apply().unwrap();
     let config = config.reload().unwrap();
     let statuses = config.migration_statuses().unwrap();
     assert!(
@@ -1397,11 +1284,7 @@ fn repeatable_migrations_run_after_all_pending_versioned_ones() {
         .unwrap();
     config.setup().unwrap();
 
-    let report = Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    let report = Migrator::with_config(&config).all().apply().unwrap();
     assert_eq!(
         report.tags(),
         ["create-roles", "add-index", "seed-roles"],
@@ -1415,11 +1298,7 @@ fn a_failed_repeatable_rerun_rolls_back_with_its_bookkeeping() {
     let settings = Settings::configure_sqlite().memory().build().unwrap();
     let config = repeatable_config(&settings, "insert into roles (name) values ('admin');");
     config.setup().unwrap();
-    Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    Migrator::with_config(&config).all().apply().unwrap();
     let before = recorded_repeatable_rows(&config);
 
     // Re-run with SQL that inserts a row and then fails. Both the insert and
@@ -1437,10 +1316,7 @@ fn a_failed_repeatable_rerun_rolls_back_with_its_bookkeeping() {
                 .boxed(),
         ])
         .unwrap();
-    let res = Migrator::with_config(&broken)
-        .all()
-        .show_output(false)
-        .apply();
+    let res = Migrator::with_config(&broken).all().apply();
     assert!(res.is_err(), "the failing re-run must abort the run");
     assert_eq!(
         role_names(&broken),
@@ -1460,11 +1336,7 @@ fn fake_records_a_repeatable_rerun_without_running_its_sql() {
     let settings = Settings::configure_sqlite().memory().build().unwrap();
     let config = repeatable_config(&settings, "insert into roles (name) values ('admin');");
     config.setup().unwrap();
-    Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    Migrator::with_config(&config).all().apply().unwrap();
     assert_eq!(role_names(&config), ["admin"]);
 
     // A faked re-run updates the recorded checksum without executing the SQL,
@@ -1485,7 +1357,6 @@ fn fake_records_a_repeatable_rerun_without_running_its_sql() {
     let report = Migrator::with_config(&changed)
         .all()
         .fake(true)
-        .show_output(false)
         .apply()
         .unwrap();
     assert_eq!(report.repeatable_tags(), ["seed-roles"]);
@@ -1512,11 +1383,7 @@ fn force_skip_failures_retries_a_repeatable_rerun_next_run() {
     let settings = Settings::configure_sqlite().memory().build().unwrap();
     let config = repeatable_config(&settings, "insert into roles (name) values ('admin');");
     config.setup().unwrap();
-    Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    Migrator::with_config(&config).all().apply().unwrap();
 
     // A failing re-run under skip-failures leaves the recorded checksum alone,
     // and the run still terminates rather than retrying the same migration.
@@ -1536,7 +1403,6 @@ fn force_skip_failures_retries_a_repeatable_rerun_next_run() {
     let report = Migrator::with_config(&broken)
         .all()
         .force(ForceMode::SkipFailures)
-        .show_output(false)
         .apply()
         .unwrap();
     assert!(
@@ -1559,11 +1425,7 @@ fn force_accept_failures_records_a_failed_repeatable_rerun_in_place() {
     let settings = Settings::configure_sqlite().memory().build().unwrap();
     let config = repeatable_config(&settings, "insert into roles (name) values ('admin');");
     config.setup().unwrap();
-    Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    Migrator::with_config(&config).all().apply().unwrap();
     let before = recorded_repeatable_rows(&config);
 
     // Under accept-failures the re-run fails, its SQL is rolled back, but the
@@ -1585,7 +1447,6 @@ fn force_accept_failures_records_a_failed_repeatable_rerun_in_place() {
     let report = Migrator::with_config(&broken)
         .all()
         .force(ForceMode::AcceptFailures)
-        .show_output(false)
         .apply()
         .unwrap();
     assert_eq!(report.repeatable_tags(), ["seed-roles"]);
@@ -1617,26 +1478,17 @@ fn rerun_repeatable_reruns_an_unchanged_migration() {
     let settings = Settings::configure_sqlite().memory().build().unwrap();
     let config = repeatable_config(&settings, "insert into roles (name) values ('admin');");
     config.setup().unwrap();
-    Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    Migrator::with_config(&config).all().apply().unwrap();
     assert_eq!(role_names(&config), ["admin"]);
     let before = recorded_repeatable_rows(&config);
 
     // Without the override an unchanged repeatable migration is skipped.
-    let report = Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    let report = Migrator::with_config(&config).all().apply().unwrap();
     assert!(report.is_empty());
 
     // With it, the SQL runs again even though nothing changed.
     let report = Migrator::with_config(&config)
         .all()
-        .show_output(false)
         .rerun_repeatable(true)
         .apply()
         .unwrap();
@@ -1659,7 +1511,6 @@ fn rerun_repeatable_reruns_an_unchanged_migration() {
     // The run terminates: the override does not defeat the once-per-run guard.
     let report = Migrator::with_config(&config)
         .all()
-        .show_output(false)
         .rerun_repeatable(true)
         .apply()
         .unwrap();
@@ -1677,17 +1528,12 @@ fn rerun_repeatable_does_not_re_apply_versioned_migrations() {
     let settings = Settings::configure_sqlite().memory().build().unwrap();
     let config = repeatable_config(&settings, "insert into roles (name) values ('admin');");
     config.setup().unwrap();
-    Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    Migrator::with_config(&config).all().apply().unwrap();
 
     // `create-roles` would fail if re-applied (the table exists), so a passing
     // run proves the override left it alone.
     let report = Migrator::with_config(&config)
         .all()
-        .show_output(false)
         .rerun_repeatable(true)
         .apply()
         .unwrap();
@@ -1750,11 +1596,7 @@ fn file_migrations_declare_repeatable_through_the_up_file_directive() {
         .unwrap();
     config.setup().unwrap();
 
-    let report = Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    let report = Migrator::with_config(&config).all().apply().unwrap();
     assert_eq!(
         report.repeatable_tags(),
         ["seed-roles"],
@@ -1767,11 +1609,7 @@ fn file_migrations_declare_repeatable_through_the_up_file_directive() {
         b"-- migrant:repeatable\ninsert into roles (name) values ('editor');",
     )
     .unwrap();
-    let report = Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    let report = Migrator::with_config(&config).all().apply().unwrap();
     assert_eq!(report.repeatable_tags(), ["seed-roles"]);
     assert_eq!(role_names(&config), ["admin", "editor"]);
 }
