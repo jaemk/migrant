@@ -462,6 +462,7 @@ pub struct Migrator {
     allow_out_of_order: bool,
     allow_checksum_mismatch: bool,
     allow_empty_down: bool,
+    allow_empty_up: bool,
     rerun_repeatable: bool,
     target: Option<String>,
     only: Option<HashSet<String>>,
@@ -517,6 +518,7 @@ impl Migrator {
             allow_out_of_order: false,
             allow_checksum_mismatch: false,
             allow_empty_down: false,
+            allow_empty_up: false,
             rerun_repeatable: false,
             target: None,
             only: None,
@@ -760,6 +762,20 @@ impl Migrator {
         self
     }
 
+    /// Allow an `Up` run to apply a migration that has nothing to run in the up
+    /// direction, only recording it. Default is `false`.
+    ///
+    /// By default an `Up` run stops with [`Error::EmptyUp`] when it reaches one
+    /// (see [`Migratable::defines_up`](crate::Migratable::defines_up)), since it
+    /// is likely unfinished, and writing its SQL once it is recorded is a
+    /// checksum mismatch. Set this to `true` to record such migrations, for
+    /// example ones applied before this check existed. A `fake` run doesn't need
+    /// it.
+    pub fn allow_empty_up(mut self, allow: bool) -> Self {
+        self.allow_empty_up = allow;
+        self
+    }
+
     /// Re-run every repeatable migration on this `Up` run, whether or not its
     /// checksum changed. Default is `false`.
     ///
@@ -805,9 +821,9 @@ impl Migrator {
     /// The report lists the migrations an `apply` with the same settings
     /// would run, in order, each with [`MigrationOutcome::Planned`]. It runs
     /// the same checks as `apply` (unknown tags, ordering, checksum drift, empty
-    /// down migrations, a bad `target`) and returns their errors. It takes no migration lock and
-    /// creates no migrations table, so another migrator can change the
-    /// outcome before the real run.
+    /// migrations, a bad `target`) and returns their errors. It takes no
+    /// migration lock and creates no migrations table, so another migrator can
+    /// change the outcome before the real run.
     ///
     /// ```rust,no_run
     /// # fn run(config: &migrant_lib::Config) -> migrant_lib::Result<()> {
@@ -1288,12 +1304,16 @@ impl Migrator {
         };
 
         let tag = next.tag().to_owned();
-        if self.direction == Direction::Down
-            && !self.allow_empty_down
-            && !self.fake
-            && !next.defines_down()
-        {
-            return Err(Error::EmptyDown { tag });
+        if !self.fake {
+            match self.direction {
+                Direction::Up if !self.allow_empty_up && !next.defines_up() => {
+                    return Err(Error::EmptyUp { tag });
+                }
+                Direction::Down if !self.allow_empty_down && !next.defines_down() => {
+                    return Err(Error::EmptyDown { tag });
+                }
+                _ => {}
+            }
         }
         let index = available
             .position(&tag)

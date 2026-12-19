@@ -277,6 +277,7 @@ fn assert_sql_without_statements_runs(settings: &Settings) {
             let result = Migrator::with_config(&config)
                 .direction(direction)
                 .force(ForceMode::AcceptFailures)
+                .allow_empty_up(true)
                 .allow_empty_down(true)
                 .apply();
             match result {

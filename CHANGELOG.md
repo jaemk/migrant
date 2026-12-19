@@ -3,6 +3,9 @@
 ## [Unreleased]
 ### Changed
 - `self update` only offers a prerelease to a binary that is one
+- `apply` fails at a migration whose `up.sql` is blank. It recorded it with a warning, and writing the
+  SQL afterwards was a checksum mismatch. A comment is enough if there is nothing to run, or pass
+  `--allow-empty-up`
 - `redo` fails before reverting anything when it could not finish, e.g. because another applied
   migration has changed
 

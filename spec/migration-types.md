@@ -117,10 +117,15 @@ being run.
 
 ## MIGTYPE-15
 
-SQL with no statements, blank or only comments, runs as nothing on every backend. Applying a
-`FileMigration` or `EmbeddedMigration` whose up-SQL is blank logs a warning. Coverage:
-`server_dbs.rs` `assert_sql_without_statements_runs`; `tests/migrant.rs`
-`applying_a_blank_up_file_warns`.
+SQL with no statements, blank or only comments, runs as nothing on every backend. Coverage:
+`server_dbs.rs` `assert_sql_without_statements_runs`.
+
+## MIGTYPE-16
+
+`Migratable::defines_up()` (default `true`) reports whether a migration has an up direction to run.
+`FileMigration`, `EmbeddedMigration`, and `FnMigration` decide it as they do `defines_down()`
+(MIGTYPE-8). An `Up` run stops at a migration returning `false` (MIGRATOR-15). Coverage:
+`defines_down_reports_the_down_direction` in `migrant_lib/src/migration.rs`.
 
 Coverage: `migrant_lib/tests/sqlite.rs`, `server_dbs.rs`, `reload_memory.rs`. MIGTYPE-13 and
 MIGTYPE-14: `sqlite.rs` `a_closure_migration_knows_its_tag_and_direction`.

@@ -103,6 +103,20 @@ pub enum Error {
         tag: String,
     },
 
+    /// An `Up` run reached a migration with nothing to run: no up SQL or
+    /// function, or SQL that is only whitespace, such as the `up.sql` that
+    /// `migrant new` creates. Applying it would record it, and the SQL written
+    /// later would be a change to an applied migration.
+    ///
+    /// Raised unless [`allow_empty_up`](crate::Migrator::allow_empty_up) is set.
+    /// SQL holding only a comment is not empty.
+    #[error("EmptyUp: `{tag}` has no up migration to run, so applying it would only record it")]
+    #[non_exhaustive]
+    EmptyUp {
+        /// Tag of the migration to apply
+        tag: String,
+    },
+
     /// Another migration run held the advisory lock, or on sqlite another
     /// connection had the database locked, for longer than
     /// [`lock_timeout`](crate::Migrator::lock_timeout)
@@ -261,6 +275,11 @@ impl Error {
         matches!(self, Error::EmptyDown { .. })
     }
 
+    /// `true` for [`Error::EmptyUp`]
+    pub fn is_empty_up(&self) -> bool {
+        matches!(self, Error::EmptyUp { .. })
+    }
+
     /// `true` for [`Error::LockTimeout`]
     pub fn is_lock_timeout(&self) -> bool {
         matches!(self, Error::LockTimeout { .. })
@@ -284,7 +303,7 @@ impl Error {
     /// The tag of the migration this error is about, for
     /// [`Error::MigrationFailed`], [`Error::MigrationNotFound`],
     /// [`Error::MigrationOrdering`], [`Error::ChecksumMismatch`],
-    /// [`Error::EmptyDown`], and [`Error::Tag`]
+    /// [`Error::EmptyDown`], [`Error::EmptyUp`], and [`Error::Tag`]
     pub fn tag(&self) -> Option<&str> {
         match self {
             Error::MigrationFailed { tag, .. }
@@ -292,6 +311,7 @@ impl Error {
             | Error::MigrationOrdering { tag, .. }
             | Error::ChecksumMismatch { tag, .. }
             | Error::EmptyDown { tag }
+            | Error::EmptyUp { tag }
             | Error::Tag { tag, .. } => Some(tag),
             _ => None,
         }
@@ -353,6 +373,11 @@ mod tests {
         };
         assert!(empty.is_empty_down());
         assert_eq!(empty.tag(), Some("e"));
+        let empty = Error::EmptyUp {
+            tag: "u".to_string(),
+        };
+        assert!(empty.is_empty_up() && !empty.is_empty_down());
+        assert_eq!(empty.tag(), Some("u"));
         assert!(Error::Path("p".to_string()).is_path());
         assert!(Error::FeatureRequired("sqlite").is_feature_required());
         assert_eq!(Error::Config("c".to_string()).tag(), None);

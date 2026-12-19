@@ -173,6 +173,14 @@ applied nor in the way: the out-of-order check (MIGRATOR-7) is off, and the othe
 Coverage: `migrant_lib/tests/sqlite.rs` `only_runs_the_named_migrations`,
 `only_covers_repeatable_migrations`.
 
+## MIGRATOR-15
+
+An `Up` run that reaches a migration whose `defines_up()` is `false` (MIGTYPE-16) stops with
+`Error::EmptyUp { tag }`, under the same terms as MIGRATOR-13: earlier migrations of the run stay
+applied, `force` modes don't continue past it, `plan()` is checked, and a `fake` run is not.
+`Migrator::allow_empty_up(bool)` (default `false`) records the migration. Coverage:
+`migrant_lib/tests/sqlite.rs` `an_up_run_stops_at_a_migration_with_nothing_to_run`.
+
 Coverage: `migrant_lib/tests/sqlite.rs`, `server_dbs.rs`, `reload_memory.rs`,
 `tests/migrant.rs`; unit tests in `migrant_lib/src/migrator.rs`. MIGRATOR-1 entries:
 `migrant_lib/tests/sqlite.rs` `force_accept_failures_records_failed_migration`,

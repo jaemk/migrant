@@ -51,6 +51,9 @@ missing table.
 - `down.sql` is optional. Reverting a migration whose `down.sql` is missing or
   blank fails unless `--allow-empty-down` is passed, which removes only its
   bookkeeping row. A `down.sql` holding a comment needs no flag.
+- Applying a migration whose `up.sql` is blank fails unless `--allow-empty-up` is
+  passed. If one was already applied somewhere, pass the flag when creating a new
+  database rather than editing the file, which is then a checksum mismatch.
 - `--force` takes a mode: `accept-failures` (bare `--force`) or
   `skip-failures`, which also needs `--allow-out-of-order`. A run that continued
   past a failure exits with status 4.
@@ -144,9 +147,9 @@ fn seed(conn: ConnConfig) -> Result<(), migrant_lib::BoxError> { ... }
 
 `anyhow::Result<()>` and concrete error types also work.
 
-Reverting a function migration with no `down` is `Error::EmptyDown`. Pass
-`migrant_lib::noop` if there is nothing to undo, or set
-`Migrator::allow_empty_down(true)`.
+Applying a migration with no `up` is `Error::EmptyUp`, and reverting one with no
+`down` is `Error::EmptyDown`. Pass `migrant_lib::noop` if there is nothing to do,
+or set `Migrator::allow_empty_up(true)` or `allow_empty_down(true)`.
 
 `FnMigration` is no longer generic, so an up-only migration needs no type
 annotation. It runs outside a transaction unless built with

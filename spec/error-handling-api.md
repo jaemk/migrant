@@ -10,6 +10,7 @@ set or state), `MigrationFailed` (a migration's own failure; see ERRORH-7), `Mig
 `ChecksumMismatch` (an already-applied migration's SQL changed since it was
 recorded; see [checksum-drift-detection.md](checksum-drift-detection.md)),
 `EmptyDown` (a migration to revert has no down direction; see MIGRATOR-13),
+`EmptyUp` (a migration to apply has no up direction; see MIGRATOR-15),
 `Tag` (invalid or duplicate tag, or one that can't be a run's target), `Path`, `InvalidDbKind`,
 `FeatureRequired` (operation needs a disabled cargo feature), `Config` (including
 an unparseable settings file or connection string, an invalid `ForceMode` string, and an unreadable or
@@ -27,6 +28,7 @@ offending values, so a caller reads them without parsing the message:
 - `MigrationOrdering { tag, pending }`: `tag` was applied while the earlier `pending` was not.
 - `ChecksumMismatch { tag, recorded, current }`.
 - `EmptyDown { tag }`.
+- `EmptyUp { tag }`.
 - `Tag { tag, reason }`: from `Config::use_migrations` (invalid or duplicate tag), a tag
   recorded in the database, a discovered migration directory name, and
   `create_migration`/`create_repeatable_migration`, or given to `Migrator::target`
@@ -40,7 +42,7 @@ library- or CLI-specific remedy; the CLI adds its flag hints (CLIMIG-7).
 
 `Error` exposes predicate methods for branching without matching the
 `#[non_exhaustive]` enum: `is_config`, `is_migration`, `is_migration_failed`, `is_migration_not_found`,
-`is_migration_ordering`, `is_checksum_mismatch`, `is_empty_down`, `is_path`, `is_tag`,
+`is_migration_ordering`, `is_checksum_mismatch`, `is_empty_down`, `is_empty_up`, `is_path`, `is_tag`,
 `is_io`, `is_invalid_db_kind`, `is_feature_required`, `is_driver`.
 
 ## ERRORH-6

@@ -86,7 +86,7 @@ command.
   directory to check, and then no `Migrant.toml` or `env:VAR` it refers to is
   needed. To compare with a database use `status --check`.
 
-`migrant apply [--down] [--step <N> | --all] [--to <TAG>] [--dry-run] [--format <text|json>] [--force[=<mode>]] [--fake] [--no-sync | --lock-timeout <SECS>] [--rerun-repeatable] [--allow-unknown-tags] [--allow-out-of-order] [--allow-checksum-mismatch] [--allow-empty-down]`
+`migrant apply [--down] [--step <N> | --all] [--to <TAG>] [--dry-run] [--format <text|json>] [--force[=<mode>]] [--fake] [--no-sync | --lock-timeout <SECS>] [--rerun-repeatable] [--allow-unknown-tags] [--allow-out-of-order] [--allow-checksum-mismatch] [--allow-empty-up] [--allow-empty-down]`
 : Apply every pending migration. `--down` reverts instead of applying, and
   defaults to a single migration. `--step N` limits either direction to N, and
   `--all` runs every remaining one (`--down --all` reverts everything).
@@ -96,7 +96,7 @@ command.
   TAG applied. `--step` still bounds it. `--dry-run` prints the migrations the
   run would apply or revert and changes nothing.
   Each migration is printed with its result, then the same list as `list`.
-  Applying a blank `up.sql` prints a warning. `--format json` prints one
+  `--format json` prints one
   document instead, once the run ends:
   `{ schema_version, direction, entries: [{ tag, outcome, repeatable,
   duration_ms, error }], duration_ms, error }`. `outcome` is `applied` (also for
@@ -118,11 +118,11 @@ command.
   every repeatable migration even if its SQL is unchanged. The `--allow-*` flags
   each bypass one otherwise-fatal check: an applied tag missing from the
   migration set, a migration applied out of order, an already-applied migration
-  whose SQL has changed since it was recorded, and reverting a migration whose
-  `down.sql` is missing or blank. The last only removes the migration's record
-  and leaves its changes in place.
+  whose SQL has changed since it was recorded, applying a migration whose
+  `up.sql` is blank, and reverting one whose `down.sql` is missing or blank. The
+  last two only add or remove the migration's record.
 
-`migrant redo [--all] [--format <text|json>] [--force[=<mode>]] [--no-sync | --lock-timeout <SECS>] [--rerun-repeatable] [--allow-unknown-tags] [--allow-out-of-order] [--allow-checksum-mismatch] [--allow-empty-down]`
+`migrant redo [--all] [--format <text|json>] [--force[=<mode>]] [--no-sync | --lock-timeout <SECS>] [--rerun-repeatable] [--allow-unknown-tags] [--allow-out-of-order] [--allow-checksum-mismatch] [--allow-empty-up] [--allow-empty-down]`
 : Revert the latest migration and apply it again. Useful while iterating on a
   migration you are still writing. Other pending migrations stay pending.
   `--all` reverts every applied migration and then applies every migration. It

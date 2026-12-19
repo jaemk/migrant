@@ -114,7 +114,7 @@ FnMigration::with_tag("seed-users")
 
 `down` is optional. Reverting a function migration without one fails with
 `Error::EmptyDown` unless `Migrator::allow_empty_down(true)` is set, which only
-removes its bookkeeping row.
+removes its bookkeeping row. Applying one without an `up` is `Error::EmptyUp`.
 
 ## Repeatable migrations
 
