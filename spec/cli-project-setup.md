@@ -28,7 +28,7 @@ starting the interactive config-creation flow.
 ## CLIPRO-5
 
 The top-level `--config <path>` (`-c`) selects the settings file instead of searching; when it
-is absent, the `MIGRANT_CONFIG` environment variable does. A relative path resolves against the
+is absent, the `MIGRANT_CONFIG` environment variable does, unless it is empty. A relative path resolves against the
 current directory, and a missing file is an error naming it. Paths inside the file still resolve
 against its directory. `--config` with `init` is an error pointing at `init --location`.
 Coverage: `tests/migrant.rs` `config_flag_and_env_select_the_settings_file`.

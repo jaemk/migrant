@@ -5,8 +5,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use migrant_lib::config::{MySqlSettingsBuilder, PostgresSettingsBuilder, SqliteSettingsBuilder};
-use migrant_lib::{Config, DbKind, Direction, FileMigration, Report};
+use migrant_lib::{Config, DbKind, Direction, FileMigration, Report, Settings};
 
 use crate::status::StatusRow;
 use crate::Result;
@@ -132,21 +131,21 @@ pub fn init(
     let initializer = Config::init_in(&dir).with_env_defaults(env_defaults);
     let initializer = match db_kind {
         DbKind::Sqlite => {
-            let mut options = SqliteSettingsBuilder::empty();
+            let mut options = Settings::configure_sqlite();
             if let Some(loc) = migrations {
                 options = options.migration_location(loc);
             }
             initializer.with_sqlite_options(options)
         }
         DbKind::Postgres => {
-            let mut options = PostgresSettingsBuilder::empty();
+            let mut options = Settings::configure_postgres();
             if let Some(loc) = migrations {
                 options = options.migration_location(loc);
             }
             initializer.with_postgres_options(options)
         }
         DbKind::MySql => {
-            let mut options = MySqlSettingsBuilder::empty();
+            let mut options = Settings::configure_mysql();
             if let Some(loc) = migrations {
                 options = options.migration_location(loc);
             }
@@ -372,18 +371,24 @@ fn build_shell_command(config: &Config, mysqlsh_available: bool) -> Result<Shell
     let password = decode(url.password().unwrap_or_default())?;
     url.set_password(None)
         .map_err(|_| "Unable to strip password from database connection string")?;
+    // Without a password, the client keeps its own ways to find one, e.g.
+    // `PGPASSWORD` or `.pgpass`.
+    let password_env = |name: &str| match password.as_str() {
+        "" => vec![],
+        password => vec![(name.to_string(), password.to_string())],
+    };
     match config.database_type() {
         // psql reads the password from `PGPASSWORD`.
         DbKind::Postgres => Ok(ShellCommandSpec {
             program: "psql".to_string(),
             args: vec![url.to_string()],
-            envs: vec![("PGPASSWORD".to_string(), password)],
+            envs: password_env("PGPASSWORD"),
         }),
         // Both mysql clients read `MYSQL_PWD` for classic-protocol auth.
         DbKind::MySql if mysqlsh_available => Ok(ShellCommandSpec {
             program: "mysqlsh".to_string(),
             args: vec!["--sql".to_string(), "--uri".to_string(), url.to_string()],
-            envs: vec![("MYSQL_PWD".to_string(), password)],
+            envs: password_env("MYSQL_PWD"),
         }),
         // The classic `mysql` client does not accept a URI.
         DbKind::MySql => Ok(ShellCommandSpec {
@@ -398,7 +403,7 @@ fn build_shell_command(config: &Config, mysqlsh_available: bool) -> Result<Shell
                 "-D".to_string(),
                 decode(url.path().trim_start_matches('/'))?,
             ],
-            envs: vec![("MYSQL_PWD".to_string(), password)],
+            envs: password_env("MYSQL_PWD"),
         }),
         other => Err(format!("shell is not supported for {}", other).into()),
     }
@@ -407,7 +412,6 @@ fn build_shell_command(config: &Config, mysqlsh_available: bool) -> Result<Shell
 #[cfg(test)]
 mod tests {
     use super::*;
-    use migrant_lib::Settings;
 
     // A password with characters that must be percent-encoded in a URL: `@`
     // becomes `%40` and the space becomes `%20`. If the raw or encoded form
@@ -465,6 +469,19 @@ mod tests {
         assert_no_password_in_args(&spec.args);
         assert!(spec.args.iter().any(|a| a.starts_with("postgres://")));
         assert!(has_env(&spec, "PGPASSWORD"), "{:?}", spec.envs);
+    }
+
+    #[test]
+    fn shell_without_a_password_leaves_the_client_to_find_one() {
+        for (url, mysqlsh) in [
+            ("postgres://me@localhost/app", false),
+            ("mysql://me@localhost/app", false),
+            ("mysql://me@localhost/app", true),
+        ] {
+            let config = Config::with_settings(Settings::from_url(url).unwrap());
+            let spec = build_shell_command(&config, mysqlsh).unwrap();
+            assert!(spec.envs.is_empty(), "{:?}", spec.envs);
+        }
     }
 
     #[test]

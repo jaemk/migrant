@@ -9,9 +9,7 @@ NOTE: The feature-gates are only required here so the example will compile when 
 This should be run with `cargo run --example settings_file_programmable --features sqlite`
 */
 #[cfg(feature = "sqlite")]
-use migrant_lib::config::SqliteSettingsBuilder;
-#[cfg(feature = "sqlite")]
-use migrant_lib::{Config, Direction, EmbeddedMigration, Migrator};
+use migrant_lib::{Config, Direction, EmbeddedMigration, Migrator, Settings};
 #[cfg(feature = "sqlite")]
 use std::env;
 
@@ -31,7 +29,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         None => {
             let path = Config::init_in(&dir)
                 .with_sqlite_options(
-                    SqliteSettingsBuilder::empty()
+                    Settings::configure_sqlite()
                         .database_path("db/db.db")
                         .migration_location("migrations/managed"),
                 )

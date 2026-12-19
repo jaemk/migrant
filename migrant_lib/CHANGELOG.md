@@ -8,8 +8,20 @@
 - `Config::check()` runs an `Up` run's consistency checks without planning or applying
 - `MigrationStatus::missing()` and `out_of_order()`
 - `Migrator::allow_empty_down(bool)`, `Error::EmptyDown { tag }`, and `is_empty_down()`
+- `Settings` accessors: `database_type()`, `database_path()`, `database_name()`, `database_user()`,
+  `database_host()`, `database_port()`, `migration_location()`, and `migrations_table()`.
+  `Config::settings()` returns the settings
+- `SqliteSettingsBuilder::database_url`
+- `Direction` implements `FromStr`
 
 ### Changed
+- An unknown key in a settings file is an `Error::Config`, as is a key for a different database. It
+  was ignored unless `database_url` was set
+- `database_password` is optional in a settings file and on the builders
+- An empty `database_path`, `database_name`, or `database_user`, and a `database_port` that is not a
+  port, are `Error::Config` when settings are built or loaded
+- Removed `empty()` from the settings builders. Use `Settings::configure_sqlite()`,
+  `configure_postgres()`, or `configure_mysql()`
 - `ForceMode::SkipFailures` requires `allow_out_of_order(true)`, and is an `Error::Config` before
   anything runs without it. The run applies later migrations ahead of the failed one, and the next
   run already needed the option
@@ -59,6 +71,11 @@
   lock on the database. Without it a run waits instead of failing with `database is locked`
 
 ### Fixed
+- `Debug` output of `Settings`, `Config`, and the settings builders, and the error for an invalid
+  settings file, no longer include the password
+- `SettingsFileInitializer` escapes the values it writes. One with a `"` or `\` made an invalid file.
+  It also writes `migrations_table`, `ssl_cert_file`, and `database_url`, which it left out
+- `database_type` in a settings file accepts `env:VAR_NAME`
 - `Config::create_migration` and `create_repeatable_migration` return an error instead of
   truncating the files of a migration created with the same tag in the same second
 - Concurrent runs on one sqlite file apply each migration once. Each checks the migrations table

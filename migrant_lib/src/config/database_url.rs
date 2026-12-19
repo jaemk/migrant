@@ -32,17 +32,29 @@ pub(crate) fn parse(raw: &str) -> Result<DbSettings> {
     }
 }
 
-/// Parse a URL that must be for the given backend
+fn wrong_backend(found: &DbSettings, kind: DbKind) -> Error {
+    err!(
+        Config,
+        "`database_url` is for {}, not {}",
+        found.db_kind(),
+        kind
+    )
+}
+
+/// Parse a URL that must be for the given server backend
 pub(crate) fn parse_server(raw: &str, kind: DbKind) -> Result<ServerSettings> {
     match parse(raw)? {
         DbSettings::Postgres(s) if kind == DbKind::Postgres => Ok(s),
         DbSettings::MySql(s) if kind == DbKind::MySql => Ok(s),
-        other => bail!(
-            Config,
-            "`database_url` is for {}, not {}",
-            other.db_kind(),
-            kind
-        ),
+        other => Err(wrong_backend(&other, kind)),
+    }
+}
+
+/// Parse a URL that must be for sqlite
+pub(crate) fn parse_sqlite(raw: &str) -> Result<SqliteSettings> {
+    match parse(raw)? {
+        DbSettings::Sqlite(s) => Ok(s),
+        other => Err(wrong_backend(&other, DbKind::Sqlite)),
     }
 }
 
@@ -101,7 +113,7 @@ fn server(raw: &str, kind: DbKind) -> Result<ServerSettings> {
         database_user,
         database_password,
         database_host,
-        database_port: url.port().map(|p| p.to_string()),
+        database_port: url.port(),
         database_params: (!params.is_empty()).then_some(params),
         ssl_cert_file,
         migration_location: None,
@@ -146,7 +158,7 @@ mod tests {
         assert_eq!(s.database_user, "us@er");
         assert_eq!(s.database_password, "p:ss");
         assert_eq!(s.database_host.as_deref(), Some("db.example.com"));
-        assert_eq!(s.database_port.as_deref(), Some("6543"));
+        assert_eq!(s.database_port, Some(6543));
         assert_eq!(s.database_name, "my db");
         assert_eq!(s.ssl_cert_file, Some(PathBuf::from("/certs/ca.pem")));
         let params = s.database_params.unwrap();
@@ -169,7 +181,7 @@ mod tests {
         assert_eq!(s.database_password, "p@ss");
         assert_eq!(s.database_port, None);
         assert_eq!(
-            s.connect_string("postgres", "5432").unwrap(),
+            s.connect_string("postgres", 5432).unwrap(),
             "postgres://me:p%40ss@localhost:5432/app"
         );
     }
@@ -181,7 +193,7 @@ mod tests {
             panic!("expected mysql settings")
         };
         assert_eq!(s.database_password, "");
-        assert_eq!(s.database_port.as_deref(), Some("3307"));
+        assert_eq!(s.database_port, Some(3307));
         assert_eq!(s.ssl_cert_file, None);
         assert_eq!(
             s.database_params

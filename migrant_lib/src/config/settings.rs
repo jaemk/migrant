@@ -3,9 +3,11 @@ Connection settings
 */
 use std::collections::BTreeMap;
 use std::env;
+use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use serde::de::IgnoredAny;
 use serde::Deserialize;
 
 use crate::errors::*;
@@ -14,6 +16,9 @@ use crate::util::encode;
 use crate::{DbKind, SQLITE_MEMORY_PATH};
 
 use super::builders::{MySqlSettingsBuilder, PostgresSettingsBuilder, SqliteSettingsBuilder};
+
+pub(super) const POSTGRES_PORT: u16 = 5432;
+pub(super) const MYSQL_PORT: u16 = 3306;
 
 /// Resolve `env:VAR_NAME` values from the environment.
 ///
@@ -49,6 +54,17 @@ fn resolve_env_path_opt(value: &Option<PathBuf>) -> Result<Option<PathBuf>> {
         .transpose()
 }
 
+/// Parse a port, treating an empty value as unset
+fn parse_port(value: Option<String>) -> Result<Option<u16>> {
+    match value.as_deref() {
+        None | Some("") => Ok(None),
+        Some(port) => port
+            .parse()
+            .map(Some)
+            .map_err(|_| err!(Config, "Invalid `database_port`: {:?}", port)),
+    }
+}
+
 /// Deserialize an optional port from either a TOML integer or a string,
 /// so both `database_port = 5432` and `database_port = "5432"` work.
 fn de_port_opt<'de, D>(deserializer: D) -> std::result::Result<Option<String>, D::Error>
@@ -69,26 +85,56 @@ where
     )
 }
 
+/// Deserialize the password. serde's own error for a value that isn't a string
+/// includes the value.
+fn de_password_opt<'de, D>(deserializer: D) -> std::result::Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    match toml::Value::deserialize(deserializer)? {
+        toml::Value::String(s) => Ok(Some(s)),
+        _ => Err(serde::de::Error::custom(
+            "`database_password` must be a string",
+        )),
+    }
+}
+
+/// Stands in for a value that may hold a password in `Debug` output
+pub(super) struct Redacted;
+
+impl fmt::Debug for Redacted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("<redacted>")
+    }
+}
+
+/// `database_params` for `Debug` output, without the values of keys like
+/// `password` and `sslpassword`
+pub(super) fn redact_params(
+    params: Option<&BTreeMap<String, String>>,
+) -> Option<BTreeMap<&str, &dyn fmt::Debug>> {
+    let redact = |(k, v)| -> (&str, &dyn fmt::Debug) {
+        let (k, v): (&String, &String) = (k, v);
+        if k.to_ascii_lowercase().contains("pass") {
+            (k, &Redacted)
+        } else {
+            (k, v)
+        }
+    };
+    params.map(|params| params.iter().map(redact).collect())
+}
+
 /// Sqlite connection settings
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SqliteSettings {
     pub(crate) database_path: String,
     pub(crate) migration_location: Option<String>,
-    #[serde(default)]
     pub(crate) migrations_table: Option<String>,
 }
 
 impl SqliteSettings {
     pub(crate) fn is_memory(&self) -> bool {
         self.database_path == SQLITE_MEMORY_PATH
-    }
-
-    fn resolve_env_vars(&self) -> Result<Self> {
-        Ok(Self {
-            database_path: resolve_env(&self.database_path)?,
-            migration_location: resolve_env_opt(&self.migration_location)?,
-            migrations_table: resolve_env_opt(&self.migrations_table)?,
-        })
     }
 }
 
@@ -124,50 +170,59 @@ pub(crate) fn check_migrations_table(name: &str, kind: DbKind) -> Result<()> {
 }
 
 /// Connection settings for server-based databases (postgres, mysql)
-#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct ServerSettings {
     pub(crate) database_name: String,
     pub(crate) database_user: String,
+    /// Empty when there is none
     pub(crate) database_password: String,
     pub(crate) database_host: Option<String>,
-    #[serde(default, deserialize_with = "de_port_opt")]
-    pub(crate) database_port: Option<String>,
+    pub(crate) database_port: Option<u16>,
     pub(crate) database_params: Option<BTreeMap<String, String>>,
     pub(crate) ssl_cert_file: Option<PathBuf>,
     pub(crate) migration_location: Option<String>,
-    #[serde(default)]
     pub(crate) migrations_table: Option<String>,
+}
+
+impl fmt::Debug for ServerSettings {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ServerSettings")
+            .field("database_name", &self.database_name)
+            .field("database_user", &self.database_user)
+            .field("database_password", &Redacted)
+            .field("database_host", &self.database_host)
+            .field("database_port", &self.database_port)
+            .field(
+                "database_params",
+                &redact_params(self.database_params.as_ref()),
+            )
+            .field("ssl_cert_file", &self.ssl_cert_file)
+            .field("migration_location", &self.migration_location)
+            .field("migrations_table", &self.migrations_table)
+            .finish()
+    }
 }
 
 impl ServerSettings {
     /// The configured host, or `localhost` when unset/empty
-    pub(crate) fn host_or_default(&self) -> String {
+    pub(crate) fn host_or_default(&self) -> &str {
         match self.database_host.as_deref() {
-            Some(host) if !host.is_empty() => host.to_string(),
-            _ => "localhost".to_string(),
+            Some(host) if !host.is_empty() => host,
+            _ => "localhost",
         }
     }
 
-    /// The configured port, or the given backend default when unset/empty
-    pub(crate) fn port_or_default(&self, default_port: &str) -> String {
-        match self.database_port.as_deref() {
-            Some(port) if !port.is_empty() => port.to_string(),
-            _ => default_port.to_string(),
-        }
-    }
-
-    /// Build a `<scheme>://user:pass@host:port/db_name?params` url
-    pub(crate) fn connect_string(&self, scheme: &str, default_port: &str) -> Result<String> {
-        let host = encode(&self.host_or_default());
-        let port = encode(&self.port_or_default(default_port));
-
+    /// Build a `<scheme>://user[:pass]@host:port/db_name?params` url
+    pub(crate) fn connect_string(&self, scheme: &str, default_port: u16) -> Result<String> {
+        let password = match self.database_password.as_str() {
+            "" => String::new(),
+            password => format!(":{}", encode(password)),
+        };
         let s = format!(
-            "{scheme}://{user}:{pass}@{host}:{port}/{db_name}",
-            scheme = scheme,
+            "{scheme}://{user}{password}@{host}:{port}/{db_name}",
             user = encode(&self.database_user),
-            pass = encode(&self.database_password),
-            host = host,
-            port = port,
+            host = encode(self.host_or_default()),
+            port = self.database_port.unwrap_or(default_port),
             db_name = encode(&self.database_name),
         );
         let mut url = url::Url::parse(&s)
@@ -183,30 +238,6 @@ impl ServerSettings {
             }
         }
         Ok(url.to_string())
-    }
-
-    fn resolve_env_vars(&self) -> Result<Self> {
-        let database_params = match self.database_params.as_ref() {
-            Some(params) => {
-                let mut resolved = BTreeMap::new();
-                for (k, v) in params {
-                    resolved.insert(resolve_env(k)?, resolve_env(v)?);
-                }
-                Some(resolved)
-            }
-            None => None,
-        };
-        Ok(Self {
-            database_name: resolve_env(&self.database_name)?,
-            database_user: resolve_env(&self.database_user)?,
-            database_password: resolve_env(&self.database_password)?,
-            database_host: resolve_env_opt(&self.database_host)?,
-            database_port: resolve_env_opt(&self.database_port)?,
-            database_params,
-            ssl_cert_file: resolve_env_path_opt(&self.ssl_cert_file)?,
-            migration_location: resolve_env_opt(&self.migration_location)?,
-            migrations_table: resolve_env_opt(&self.migrations_table)?,
-        })
     }
 }
 
@@ -253,8 +284,8 @@ impl DbSettings {
 
     pub(crate) fn connect_string(&self) -> Result<String> {
         match self {
-            DbSettings::Postgres(s) => s.connect_string("postgres", "5432"),
-            DbSettings::MySql(s) => s.connect_string("mysql", "3306"),
+            DbSettings::Postgres(s) => s.connect_string("postgres", POSTGRES_PORT),
+            DbSettings::MySql(s) => s.connect_string("mysql", MYSQL_PORT),
             DbSettings::Sqlite(_) => bail!(
                 Config,
                 "Cannot generate connect-string for database-type: {}",
@@ -282,7 +313,85 @@ impl DbSettings {
     /// Validate the values every way of building settings shares
     pub(crate) fn check(self) -> Result<Self> {
         check_migrations_table(self.migrations_table(), self.db_kind())?;
+        let required = match self {
+            DbSettings::Sqlite(ref s) => vec![("database_path", &s.database_path)],
+            DbSettings::Postgres(ref s) | DbSettings::MySql(ref s) => vec![
+                ("database_name", &s.database_name),
+                ("database_user", &s.database_user),
+            ],
+        };
+        for (name, value) in required {
+            if value.is_empty() {
+                bail!(Config, "`{}` is empty", name);
+            }
+        }
         Ok(self)
+    }
+}
+
+/// A settings file for a sqlite database
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SqliteFile {
+    #[serde(rename = "database_type")]
+    _database_type: IgnoredAny,
+    database_path: String,
+    migration_location: Option<String>,
+    migrations_table: Option<String>,
+}
+
+impl SqliteFile {
+    fn resolve(&self) -> Result<SqliteSettings> {
+        Ok(SqliteSettings {
+            database_path: resolve_env(&self.database_path)?,
+            migration_location: resolve_env_opt(&self.migration_location)?,
+            migrations_table: resolve_env_opt(&self.migrations_table)?,
+        })
+    }
+}
+
+/// A settings file for a server-based database
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ServerFile {
+    #[serde(rename = "database_type")]
+    _database_type: IgnoredAny,
+    database_name: String,
+    database_user: String,
+    #[serde(default, deserialize_with = "de_password_opt")]
+    database_password: Option<String>,
+    database_host: Option<String>,
+    #[serde(default, deserialize_with = "de_port_opt")]
+    database_port: Option<String>,
+    database_params: Option<BTreeMap<String, String>>,
+    ssl_cert_file: Option<PathBuf>,
+    migration_location: Option<String>,
+    migrations_table: Option<String>,
+}
+
+impl ServerFile {
+    fn resolve(&self) -> Result<ServerSettings> {
+        let database_params = self
+            .database_params
+            .as_ref()
+            .map(|params| {
+                params
+                    .iter()
+                    .map(|(k, v)| Ok((resolve_env(k)?, resolve_env(v)?)))
+                    .collect::<Result<_>>()
+            })
+            .transpose()?;
+        Ok(ServerSettings {
+            database_name: resolve_env(&self.database_name)?,
+            database_user: resolve_env(&self.database_user)?,
+            database_password: resolve_env_opt(&self.database_password)?.unwrap_or_default(),
+            database_host: resolve_env_opt(&self.database_host)?,
+            database_port: parse_port(resolve_env_opt(&self.database_port)?)?,
+            database_params,
+            ssl_cert_file: resolve_env_path_opt(&self.ssl_cert_file)?,
+            migration_location: resolve_env_opt(&self.migration_location)?,
+            migrations_table: resolve_env_opt(&self.migrations_table)?,
+        })
     }
 }
 
@@ -338,6 +447,8 @@ impl UrlFile {
 ///
 /// These settings are serialized and saved in a project `Migrant.toml` config file
 /// or defined explicitly in source using the provided builder methods.
+///
+/// `Debug` output leaves out the password.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     pub(crate) inner: DbSettings,
@@ -352,35 +463,59 @@ impl Settings {
     ///
     /// The file either sets `database_type` and the individual connection
     /// fields, or a `database_url` (see [`Settings::from_url`]) plus optional
-    /// `migration_location` and `ssl_cert_file`. Every value accepts the
-    /// `env:VAR_NAME` form.
+    /// `migration_location`, `migrations_table`, and `ssl_cert_file`. Every
+    /// value accepts the `env:VAR_NAME` form. A key that isn't a setting of the
+    /// database is an `Error::Config`.
     pub fn from_file<T: AsRef<Path>>(path: T) -> Result<Self> {
-        #[derive(Deserialize)]
-        struct DbTypeField {
-            database_type: String,
-        }
         let path = path.as_ref();
         let content = fs::read_to_string(path)?;
-        let invalid =
-            |e: toml::de::Error| err!(Config, "Invalid settings file {}: {}", path.display(), e);
+        // `toml`'s own message quotes the line, which may hold a password.
+        let invalid = |e: toml::de::Error| {
+            let line = e
+                .span()
+                // There is no line to point at for a key that isn't there.
+                .filter(|_| !e.message().starts_with("missing field"))
+                .and_then(|span| content.get(..span.start))
+                .map(|before| format!(" at line {}", before.matches('\n').count() + 1))
+                .unwrap_or_default();
+            err!(
+                Config,
+                "Invalid settings file {}{}: {}",
+                path.display(),
+                line,
+                e.message()
+            )
+        };
         let table: toml::Table = toml::from_str(&content).map_err(invalid)?;
         if table.contains_key("database_url") {
             let file: UrlFile = toml::from_str(&content).map_err(invalid)?;
             return file.into_settings();
         }
-        let type_field: DbTypeField = toml::from_str(&content).map_err(invalid)?;
-        let inner = match type_field.database_type.as_str() {
+        let database_type = match table.get("database_type") {
+            Some(toml::Value::String(ty)) => resolve_env(ty)?,
+            Some(_) => bail!(
+                Config,
+                "Invalid settings file {}: `database_type` must be a string",
+                path.display()
+            ),
+            None => bail!(
+                Config,
+                "Invalid settings file {}: set `database_type` or `database_url`",
+                path.display()
+            ),
+        };
+        let inner = match database_type.as_str() {
             "sqlite" => {
-                let settings: SqliteSettings = toml::from_str(&content).map_err(invalid)?;
-                DbSettings::Sqlite(settings.resolve_env_vars()?)
+                let file: SqliteFile = toml::from_str(&content).map_err(invalid)?;
+                DbSettings::Sqlite(file.resolve()?)
             }
             "postgres" => {
-                let settings: ServerSettings = toml::from_str(&content).map_err(invalid)?;
-                DbSettings::Postgres(settings.resolve_env_vars()?)
+                let file: ServerFile = toml::from_str(&content).map_err(invalid)?;
+                DbSettings::Postgres(file.resolve()?)
             }
             "mysql" => {
-                let settings: ServerSettings = toml::from_str(&content).map_err(invalid)?;
-                DbSettings::MySql(settings.resolve_env_vars()?)
+                let file: ServerFile = toml::from_str(&content).map_err(invalid)?;
+                DbSettings::MySql(file.resolve()?)
             }
             t => bail!(Config, "Invalid database_type: {:?}", t),
         };
@@ -413,7 +548,7 @@ impl Settings {
     /// Use the `database_url` builder methods to also set a
     /// `migration_location`.
     pub fn from_url(url: &str) -> Result<Self> {
-        Ok(Self::new(super::database_url::parse(url)?))
+        Ok(Self::new(super::database_url::parse(url)?.check()?))
     }
 
     /// Initialize a `SqliteSettingsBuilder` to be configured
@@ -430,6 +565,74 @@ impl Settings {
     pub fn configure_mysql() -> MySqlSettingsBuilder {
         MySqlSettingsBuilder::default()
     }
+
+    /// The database type
+    pub fn database_type(&self) -> DbKind {
+        self.inner.db_kind()
+    }
+
+    /// The server settings, unless this is sqlite
+    fn server(&self) -> Option<&ServerSettings> {
+        match self.inner {
+            DbSettings::Sqlite(_) => None,
+            DbSettings::Postgres(ref s) | DbSettings::MySql(ref s) => Some(s),
+        }
+    }
+
+    /// The sqlite database file as it was set, or `:memory:`. `None` for
+    /// postgres and mysql. [`Config::database_path`](super::Config::database_path)
+    /// resolves a relative path.
+    pub fn database_path(&self) -> Option<&Path> {
+        match self.inner {
+            DbSettings::Sqlite(ref s) => Some(Path::new(&s.database_path)),
+            _ => None,
+        }
+    }
+
+    /// The database name. `None` for sqlite.
+    pub fn database_name(&self) -> Option<&str> {
+        self.server().map(|s| s.database_name.as_str())
+    }
+
+    /// The database user. `None` for sqlite.
+    pub fn database_user(&self) -> Option<&str> {
+        self.server().map(|s| s.database_user.as_str())
+    }
+
+    /// The host to connect to, `localhost` unless one was set. `None` for
+    /// sqlite.
+    pub fn database_host(&self) -> Option<&str> {
+        self.server().map(ServerSettings::host_or_default)
+    }
+
+    /// The port to connect to, the database's default unless one was set.
+    /// `None` for sqlite.
+    pub fn database_port(&self) -> Option<u16> {
+        match self.inner {
+            DbSettings::Sqlite(_) => None,
+            DbSettings::Postgres(ref s) => Some(s.database_port.unwrap_or(POSTGRES_PORT)),
+            DbSettings::MySql(ref s) => Some(s.database_port.unwrap_or(MYSQL_PORT)),
+        }
+    }
+
+    /// The migrations directory as it was set, if it was.
+    /// [`Config::migration_location`](super::Config::migration_location)
+    /// resolves a relative path and the default.
+    pub fn migration_location(&self) -> Option<&Path> {
+        match self.inner {
+            DbSettings::Sqlite(ref s) => s.migration_location.as_deref(),
+            DbSettings::Postgres(ref s) | DbSettings::MySql(ref s) => {
+                s.migration_location.as_deref()
+            }
+        }
+        .map(Path::new)
+    }
+
+    /// The name of the table that records applied migrations,
+    /// `__migrant_migrations` unless one was set
+    pub fn migrations_table(&self) -> &str {
+        self.inner.migrations_table()
+    }
 }
 
 #[cfg(test)]
@@ -442,7 +645,7 @@ mod tests {
             database_user: "user".into(),
             database_password: "pass".into(),
             database_host: Some("localhost".into()),
-            database_port: Some("5432".into()),
+            database_port: Some(5432),
             database_params: None,
             ssl_cert_file: None,
             migration_location: None,
@@ -459,7 +662,7 @@ mod tests {
         params.insert("sslmode".to_string(), "require".to_string());
         settings.database_params = Some(params);
 
-        let url = settings.connect_string("postgres", "5432").unwrap();
+        let url = settings.connect_string("postgres", 5432).unwrap();
         assert_eq!(
             url,
             "postgres://user:pass@localhost:5432/mydb\
@@ -474,7 +677,7 @@ mod tests {
         settings.database_password = "p@ss:word".into();
         settings.database_host = Some("my host".into());
 
-        let url = settings.connect_string("postgres", "5432").unwrap();
+        let url = settings.connect_string("postgres", 5432).unwrap();
         assert_eq!(
             url,
             "postgres://user%20name:p%40ss%3Aword@my%20host:5432/mydb"
@@ -504,13 +707,15 @@ mod tests {
         env::set_var(cert_var, "/certs/db.pem");
         env::set_var(key_var, "sslmode");
 
-        let mut settings = server_settings();
-        settings.ssl_cert_file = Some(PathBuf::from(format!("env:{}", cert_var)));
-        let mut params = BTreeMap::new();
-        params.insert(format!("env:{}", key_var), "require".to_string());
-        settings.database_params = Some(params);
-
-        let resolved = settings.resolve_env_vars().unwrap();
+        let settings = settings_file(&format!(
+            "database_type = \"postgres\"\ndatabase_name = \"app\"\ndatabase_user = \"me\"\n\
+             ssl_cert_file = \"env:{cert_var}\"\n\
+             [database_params]\n\"env:{key_var}\" = \"require\"\n"
+        ))
+        .unwrap();
+        let DbSettings::Postgres(resolved) = settings.inner else {
+            panic!("expected postgres settings, got {:?}", settings.inner)
+        };
         assert_eq!(
             resolved.ssl_cert_file.as_deref(),
             Some(Path::new("/certs/db.pem"))
@@ -561,9 +766,135 @@ mod tests {
             panic!("expected postgres settings, got {:?}", settings.inner)
         };
         assert_eq!(s.database_password, "p@ss");
-        assert_eq!(s.database_port.as_deref(), Some("5433"));
+        assert_eq!(s.database_port, Some(5433));
         assert_eq!(s.migration_location.as_deref(), Some("migrations"));
         assert_eq!(s.ssl_cert_file, Some(PathBuf::from("/certs/ca.pem")));
+    }
+
+    const SERVER_FILE: &str =
+        "database_type = \"postgres\"\ndatabase_name = \"app\"\ndatabase_user = \"me\"\n";
+
+    #[test]
+    fn from_file_rejects_unknown_keys() {
+        for (content, key) in [
+            (
+                "database_type = \"sqlite\"\ndatabase_path = \"a.db\"\nmigration_locaton = \"m\"\n"
+                    .to_owned(),
+                "migration_locaton",
+            ),
+            (
+                "database_type = \"sqlite\"\ndatabase_path = \"a.db\"\ndatabase_name = \"app\"\n"
+                    .to_owned(),
+                "database_name",
+            ),
+            (
+                format!("{SERVER_FILE}databse_password = \"hunter2\"\n"),
+                "databse_password",
+            ),
+        ] {
+            let err = settings_file(&content).unwrap_err();
+            assert!(err.is_config(), "{err:?}");
+            let msg = err.to_string();
+            assert!(msg.contains(key), "{msg}");
+            assert!(msg.contains("at line "), "{msg}");
+            assert!(!msg.contains("hunter2"), "{msg}");
+        }
+    }
+
+    #[test]
+    fn from_file_errors_do_not_show_the_password() {
+        for password in ["12345", "\"12345", "[12345]"] {
+            let err = settings_file(&format!("{SERVER_FILE}database_password = {password}\n"))
+                .unwrap_err();
+            assert!(err.is_config(), "{err:?}");
+            let msg = err.to_string();
+            assert!(msg.contains("at line 4"), "{msg}");
+            assert!(!msg.contains("12345"), "{msg}");
+        }
+    }
+
+    #[test]
+    fn from_file_without_a_required_key() {
+        let msg = settings_file("database_path = \"a.db\"\n")
+            .unwrap_err()
+            .to_string();
+        assert!(msg.contains("`database_type` or `database_url`"), "{msg}");
+
+        let msg = settings_file("database_type = \"sqlite\"\n")
+            .unwrap_err()
+            .to_string();
+        assert!(msg.contains("database_path"), "{msg}");
+        assert!(!msg.contains("at line"), "{msg}");
+
+        let msg = settings_file("database_type = \"sqlite\"\ndatabase_path = \"\"\n")
+            .unwrap_err()
+            .to_string();
+        assert!(msg.contains("`database_path` is empty"), "{msg}");
+    }
+
+    #[test]
+    fn password_is_optional() {
+        let settings = settings_file(SERVER_FILE).unwrap();
+        assert_eq!(
+            settings.inner.connect_string().unwrap(),
+            "postgres://me@localhost:5432/app"
+        );
+    }
+
+    #[test]
+    fn ports_are_checked() {
+        let settings = settings_file(&format!("{SERVER_FILE}database_port = \"\"\n")).unwrap();
+        assert_eq!(settings.database_port(), Some(5432));
+        for port in ["\"54x\"", "70000"] {
+            let err = settings_file(&format!("{SERVER_FILE}database_port = {port}\n")).unwrap_err();
+            assert!(err.is_config(), "{err:?}");
+            assert!(err.to_string().contains("database_port"), "{err}");
+        }
+    }
+
+    #[test]
+    fn debug_output_leaves_out_passwords() {
+        let settings = Settings::from_url(
+            "postgres://me:hunter2@localhost/app?sslmode=require&sslpassword=hunter3",
+        )
+        .unwrap();
+        let config = crate::Config::with_settings(settings.clone());
+        for output in [format!("{settings:?}"), format!("{config:#?}")] {
+            assert!(!output.contains("hunter"), "{output}");
+            assert!(output.contains("<redacted>"), "{output}");
+            assert!(output.contains("require"), "{output}");
+        }
+    }
+
+    #[test]
+    fn accessors_return_what_is_connected_to() {
+        let settings = settings_file(SERVER_FILE).unwrap();
+        assert_eq!(settings.database_type(), DbKind::Postgres);
+        assert_eq!(settings.database_name(), Some("app"));
+        assert_eq!(settings.database_user(), Some("me"));
+        assert_eq!(settings.database_host(), Some("localhost"));
+        assert_eq!(settings.database_port(), Some(5432));
+        assert_eq!(settings.database_path(), None);
+        assert_eq!(settings.migration_location(), None);
+        assert_eq!(settings.migrations_table(), "__migrant_migrations");
+
+        let settings = Settings::from_url("mysql://me@db/app").unwrap();
+        assert_eq!(settings.database_host(), Some("db"));
+        assert_eq!(settings.database_port(), Some(3306));
+
+        let settings = Settings::configure_sqlite()
+            .database_path("app.db")
+            .migration_location("db/migrations")
+            .build()
+            .unwrap();
+        assert_eq!(settings.database_type(), DbKind::Sqlite);
+        assert_eq!(settings.database_path(), Some(Path::new("app.db")));
+        assert_eq!(
+            settings.migration_location(),
+            Some(Path::new("db/migrations"))
+        );
+        assert_eq!(settings.database_name(), None);
+        assert_eq!(settings.database_port(), None);
     }
 
     #[test]

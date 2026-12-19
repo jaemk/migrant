@@ -37,6 +37,18 @@ impl fmt::Display for Direction {
     }
 }
 
+/// Parses `up` and `down` in any case
+impl std::str::FromStr for Direction {
+    type Err = Error;
+    fn from_str(s: &str) -> Result<Self> {
+        match s.to_ascii_lowercase().as_str() {
+            "up" => Ok(Direction::Up),
+            "down" => Ok(Direction::Down),
+            _ => bail!(Config, "Invalid direction {:?}: expected `up` or `down`", s),
+        }
+    }
+}
+
 /// How a run handles a migration that fails to apply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
