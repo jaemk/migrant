@@ -115,10 +115,33 @@ applied versioned migration with an un-applied versioned one before it in defini
 `Config::check()` runs the consistency checks of MIGRATOR-7 against the database's current
 state, with none opted out, and returns the error an `Up` run would. Pending migrations pass.
 
+## LIBRAR-17
+
+`Config::with_sqlite_connection`, `with_postgres_client`, and `with_mysql_conn` lend application
+code the connection migrations run on, connecting if necessary. They return
+`Result<T, BoxError>`; a different backend, or using the `Config` to reach the database inside the
+closure, is `Error::Config`. After the closure fails, a server connection is rolled back unless the
+migrator has a transaction open on it.
+
+## LIBRAR-18
+
+`Report`, `ReportEntry`, `MigrationStatus`, `AppliedMigration`, `Direction`, `MigrationOutcome`,
+and `DbKind` implement `serde::Serialize`, with no feature needed. Enums are snake case strings
+(`DbKind` as its `Display`), durations are `duration_ms`, and times are unix seconds. A
+`MigrationStatus` has the fields of a `status --format json` row.
+
+## LIBRAR-19
+
+`Config` is `UnwindSafe` and `RefUnwindSafe`. A panic in a migration rolls its transaction back,
+and the `Config` stays usable.
+
 Coverage: LIBRAR-14: `migrant_lib/tests/embed.rs` and unit tests in
 `migrant_macros/src/lib.rs`. LIBRAR-15 and LIBRAR-16: `migrant_lib/tests/sqlite.rs`
 `statuses_report_missing_and_out_of_order_migrations`,
-`a_removed_repeatable_migration_is_missing_but_consistent`. Others: `tests/migrant.rs` (init_non_interactive_creates_config,
+`a_removed_repeatable_migration_is_missing_but_consistent`. LIBRAR-17 to LIBRAR-19: `sqlite.rs`
+`a_config_lends_its_connection`, `reports_and_statuses_serialize`, `public_types_are_send_and_sync`,
+`a_panicking_migration_rolls_back_and_leaves_the_config_usable`; `server_dbs.rs` driver-handle
+phases. Others: `tests/migrant.rs` (init_non_interactive_creates_config,
 init_rejects_invalid_database_type, init --default-from-env); doc examples in
 `migrant_lib/src/config/init.rs`. LIBRAR-6 initializer: `migrant_lib/tests/consumer_api.rs`
 `initializer_writes_without_prompting`, and `written_settings_read_back_as_built` in

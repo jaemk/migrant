@@ -19,6 +19,8 @@ use crate::{tags, DbKind, SQLITE_MEMORY_PATH};
 
 mod builders;
 mod database_url;
+#[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
+mod driver_access;
 mod init;
 mod settings;
 mod shared;
@@ -63,6 +65,12 @@ pub struct Config {
     pub(crate) cli_compatible: bool,
     conn: Arc<SharedConn>,
 }
+
+// A migration's panic leaves the `Config` usable: the migrator rolls back the
+// open transaction, and the connection's locks ignore poisoning. The fields that
+// prevent the automatic impls are the user's migrations, which run through `&self`.
+impl std::panic::UnwindSafe for Config {}
+impl std::panic::RefUnwindSafe for Config {}
 
 impl Config {
     fn from_parts(settings: Settings, settings_path: Option<PathBuf>) -> Self {
@@ -184,6 +192,36 @@ impl Config {
             return;
         };
         if held.take().is_some() {
+            self.conn.bump_generation();
+        }
+    }
+
+    /// Run `f` with a clone of this config on tokio's blocking thread pool,
+    /// closing the connection before returning as
+    /// [`close_server_connection`](Self::close_server_connection) describes
+    #[cfg(feature = "tokio")]
+    pub(crate) async fn run_blocking<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&Config) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let config = self.clone();
+        crate::blocking::run(move || {
+            let result = f(&config);
+            config.close_server_connection();
+            result
+        })
+        .await
+    }
+
+    /// End a server connection's transaction, if there is a connection, dropping
+    /// the connection if that fails. Sqlite reports its own errors.
+    #[cfg(any(feature = "postgres", feature = "mysql"))]
+    pub(crate) fn rollback_if_connected(&self) {
+        let Ok(mut held) = self.conn.hold() else {
+            return;
+        };
+        if held.as_mut().is_some_and(|conn| conn.rollback().is_err()) {
+            *held = None;
             self.conn.bump_generation();
         }
     }
@@ -476,6 +514,20 @@ impl Config {
         Ok(config)
     }
 
+    /// [`reload`](Self::reload) on tokio's blocking thread pool, for async code.
+    /// A server database connection is closed before returning, as with
+    /// [`setup_async`](Self::setup_async).
+    #[cfg(feature = "tokio")]
+    pub async fn reload_async(&self) -> Result<Config> {
+        self.run_blocking(|config| {
+            let reloaded = config.reload()?;
+            // It has a connection of its own if the settings file changed.
+            reloaded.close_server_connection();
+            Ok(reloaded)
+        })
+        .await
+    }
+
     /// Re-read applied migrations from the database in place, without
     /// re-reading the settings file or touching the live connection (unlike
     /// `Config::reload`). Used by the migrator so a run stays on the
@@ -744,13 +796,7 @@ impl Config {
     /// `Config` can be dropped on a runtime thread; the next use reconnects.
     #[cfg(feature = "tokio")]
     pub async fn setup_async(&self) -> Result<bool> {
-        let config = self.clone();
-        crate::blocking::run(move || {
-            let result = config.setup();
-            config.close_server_connection();
-            result
-        })
-        .await
+        self.run_blocking(Config::setup).await
     }
 
     /// Confirm the database can be accessed and setup the database

@@ -25,7 +25,7 @@
 | `all`       | Enable `sqlite`, `postgres-native-tls`, and `mysql-native-tls` |
 | `bundled-sqlite` | Enable `sqlite`, compiling and statically linking the sqlite C library |
 | `vendored-openssl` | Statically link OpenSSL for `postgres-native-tls` and `mysql-native-tls` |
-| `tokio` | `Migrator::apply_async` and `Config::setup_async` |
+| `tokio` | `Migrator::apply_async`, `Config::setup_async`, and the other `*_async` methods |
 | `embed` | `embed_migrations!`, which embeds a directory of CLI migrations |
 
 
@@ -51,8 +51,9 @@
   See the [embedded_cli_compatible](https://github.com/jaemk/migrant/blob/main/migrant_lib/examples/embedded_cli_compatible.rs)
   example.
 - Function migrations have the signature `fn(ConnConfig) -> Result<(), E>`, where `E` is any
-  error convertible into a [`BoxError`] (`Box<dyn Error + Send + Sync>`): a concrete error type,
-  `anyhow::Error`, or a `BoxError` itself. A closure works as long as it is `Send + Sync`.
+  error convertible into a `BoxError` (`Box<dyn Error + Send + Sync>`): a concrete error type,
+  `anyhow::Error`, or a `BoxError` itself. A closure works as long as it is `Send + Sync`;
+  `FnMigration::up_closure` takes one without type annotations.
   See the [embedded_programmable](https://github.com/jaemk/migrant/blob/main/migrant_lib/examples/embedded_programmable.rs)
   example for a working sample of function migrations.
 - When working with embedded and function migrations, the respective database feature must be
@@ -129,7 +130,8 @@ With the `sqlite` feature, the special database path `:memory:` selects an
 in-memory sqlite database. The underlying connection is established once and
 kept alive by the `Config` (and shared by all of its clones), so migrations
 and application queries all see the same database. Function migrations can
-access the live connection through `ConnConfig::sqlite_connection`.
+access the live connection through `ConnConfig::with_sqlite_connection`, and
+application code through `Config::with_sqlite_connection`.
 
 ```rust,no_run
 # #[cfg(feature = "sqlite")]
@@ -244,7 +246,8 @@ pub(crate) const CONFIG_FILE: &str = "Migrant.toml";
 pub(crate) const SQLITE_MEMORY_PATH: &str = ":memory:";
 
 /// Database type being used
-#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+#[derive(Debug, Clone, Copy, Eq, PartialEq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
 #[non_exhaustive]
 pub enum DbKind {
     /// Sqlite database

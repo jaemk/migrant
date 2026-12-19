@@ -15,8 +15,18 @@
 - TLS connections to mysql with the `mysql-native-tls` or `mysql-rustls` feature, an `ssl-mode`
   connection parameter, and `MySqlSettingsBuilder::ssl_cert_file`
 - `Direction` implements `FromStr`
+- `Config::with_sqlite_connection`, `with_postgres_client`, and `with_mysql_conn` lend application
+  code the connection migrations run on
+- With the `tokio` feature: `Migrator::plan_async` and `Config::reload_async`, `check_async`,
+  `migration_statuses_async`, `applied_migrations_async`, and `pending_migrations_async`
+- `ConnConfig::tag()` and `direction()`, for a function that serves several migrations
+- `FnMigration::up_closure` and `down_closure` take closures without type annotations
+- `Report`, `ReportEntry`, `MigrationStatus`, `AppliedMigration`, `Direction`, `MigrationOutcome`,
+  and `DbKind` implement `serde::Serialize`
+- `Config` is `UnwindSafe` and `RefUnwindSafe`
 
 ### Changed
+- Postgres connections have the `application_name` `migrant` unless the parameters set one
 - With a TLS feature enabled, a postgres connection without an `sslmode` uses TLS when the server
   offers it, as libpq does. It never did. Set `sslmode` to `disable` for the old behavior
 - With `sslmode=prefer`, a postgres connection whose TLS handshake fails, or whose user

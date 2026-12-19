@@ -97,6 +97,10 @@ pub(crate) fn split_sslmode(conn_str: &str) -> Result<(String, Option<String>)> 
 pub(crate) fn connect(conn_str: &str, root_cert: Option<&Path>) -> Result<Client> {
     let (conn_str, sslmode) = split_sslmode(conn_str)?;
     let mut config: postgres::Config = conn_str.parse().driver()?;
+    // Shown in `pg_stat_activity`, e.g. while a run waits for a lock.
+    if config.get_application_name().is_none() {
+        config.application_name("migrant");
+    }
     let Some(plan) = tls_plan(sslmode.as_deref(), root_cert.is_some(), HAS_TLS)? else {
         return connect_plain(&mut config);
     };

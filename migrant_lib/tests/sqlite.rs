@@ -2424,6 +2424,129 @@ fn public_types_are_send_and_sync() {
     assert_send_sync::<migrant_lib::Report>();
     assert_send_sync::<migrant_lib::Error>();
     assert_send_sync::<Box<dyn Migratable>>();
+
+    fn assert_unwind_safe<T: std::panic::UnwindSafe + std::panic::RefUnwindSafe>() {}
+    assert_unwind_safe::<Config>();
+}
+
+// LIBRAR-17: application code gets the connection migrations run on.
+#[test]
+fn a_config_lends_its_connection() {
+    let settings = Settings::configure_sqlite().memory().build().unwrap();
+    let config = migrations_config(&settings);
+    Migrator::with_config(&config).apply().unwrap();
+    let count: i64 = config
+        .with_sqlite_connection(|conn| {
+            let nested = config.pending_migrations().unwrap_err();
+            assert!(nested.is_config(), "{nested:?}");
+            Ok(conn.query_row("select count(*) from users", [], |row| row.get(0))?)
+        })
+        .unwrap();
+    assert_eq!(count, 1);
+    config
+        .with_sqlite_connection(|conn| Ok(conn.execute_batch("select nope")?))
+        .unwrap_err();
+    assert_eq!(1, user_count(&config));
+}
+
+// MIGTYPE-13, MIGTYPE-14: closures need no annotations, and one function can
+// tell which migration and direction it runs for.
+#[test]
+fn a_closure_migration_knows_its_tag_and_direction() {
+    let migration = |tag: &str| {
+        FnMigration::with_tag(tag)
+            .up_closure(|conn| {
+                let sql = format!("create table {}_{} (n integer);", conn.tag(), "up");
+                conn.execute(&sql)?;
+                assert_eq!(conn.direction(), Direction::Up);
+                Ok(())
+            })
+            .down_closure(|conn| {
+                assert_eq!(conn.direction(), Direction::Down);
+                conn.execute(&format!("drop table {}_up;", conn.tag()))?;
+                Ok(())
+            })
+            .in_transaction()
+            .boxed()
+    };
+    let settings = Settings::configure_sqlite().memory().build().unwrap();
+    let config = Config::with_settings(settings)
+        .use_migrations(&[migration("one"), migration("two")])
+        .unwrap();
+    Migrator::with_config(&config).apply().unwrap();
+    assert!(table_exists(&config, "one_up"));
+    assert!(table_exists(&config, "two_up"));
+    Migrator::with_config(&config)
+        .direction(Direction::Down)
+        .apply()
+        .unwrap();
+    assert!(table_exists(&config, "one_up"));
+    assert!(!table_exists(&config, "two_up"));
+}
+
+// LIBRAR-18
+#[test]
+fn reports_and_statuses_serialize() {
+    use serde_json::{json, to_value};
+
+    let settings = Settings::configure_sqlite().memory().build().unwrap();
+    let config = Config::with_settings(settings)
+        .use_migrations(&[
+            EmbeddedMigration::with_tag("good").up("select 1;").boxed(),
+            EmbeddedMigration::with_tag("bad").up("nope;").boxed(),
+        ])
+        .unwrap();
+    let report = Migrator::with_config(&config)
+        .force(ForceMode::SkipFailures)
+        .allow_out_of_order(true)
+        .apply()
+        .unwrap();
+
+    let mut value = to_value(&report).unwrap();
+    assert!(value["duration_ms"].take().is_u64());
+    let error = report.entries()[1].error().unwrap();
+    for entry in value["entries"].as_array_mut().unwrap() {
+        assert!(entry["duration_ms"].take().is_u64());
+    }
+    assert_eq!(
+        value,
+        json!({
+            "direction": "up",
+            "duration_ms": null,
+            "entries": [
+                { "tag": "good", "outcome": "applied", "repeatable": false,
+                  "duration_ms": null, "error": null },
+                { "tag": "bad", "outcome": "failed_skipped", "repeatable": false,
+                  "duration_ms": null, "error": error },
+            ],
+        })
+    );
+
+    let statuses = config.migration_statuses().unwrap();
+    let applied_at = statuses[0]
+        .applied_at()
+        .unwrap()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let checksum = statuses[0].checksum().unwrap();
+    assert_eq!(
+        to_value(&statuses[0]).unwrap(),
+        json!({
+            "tag": "good", "applied": true, "repeatable": false, "pending": false,
+            "drifted": false, "missing": false, "out_of_order": false,
+            "applied_at": applied_at, "checksum": checksum, "recorded_checksum": checksum,
+        })
+    );
+    assert_eq!(to_value(&statuses[1]).unwrap()["applied_at"], json!(null));
+    assert_eq!(
+        to_value(config.applied_migrations().unwrap()).unwrap(),
+        json!([{
+            "tag": "good", "applied_at": applied_at, "checksum": checksum,
+            "repeatable": false, "known": true,
+        }])
+    );
+    assert_eq!(to_value(config.database_type()).unwrap(), json!("sqlite"));
 }
 
 #[test]
