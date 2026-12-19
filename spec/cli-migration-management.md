@@ -7,7 +7,9 @@ new, edit, list, apply, and redo subcommands for creating and running migrations
 `migrant new <tag>` generates a timestamped up/down migration file pair under the configured
 migration location. `--repeatable` instead generates only an `up.sql`, seeded with the
 `-- migrant:repeatable` directive (see
-[repeatable-migrations.md](repeatable-migrations.md) REPEAT-10).
+[repeatable-migrations.md](repeatable-migrations.md) REPEAT-10). When other migrations have the
+same name after their timestamp, it warns on stderr naming each, since `apply --to <name>`
+(CLIMIG-9) is then ambiguous.
 
 ## CLIMIG-2
 
@@ -78,6 +80,11 @@ drifted, out of order, or missing, except a missing repeatable one, which runs i
 (REPEAT-5); other failures still exit 1. `status`, `list`, and `tui` render rows through
 `StatusRow`. Coverage: `status_check_exits_2_when_out_of_date`,
 `status_and_list_show_an_applied_migration_that_is_missing`.
+
+## CLIMIG-11
+
+`list`, `status`, `apply`, and `redo` warn on stderr when the migrations directory doesn't
+exist, and otherwise treat it as empty. Coverage: `migrations_directory_problems_are_reported`.
 
 ## CLIMIG-7
 

@@ -37,7 +37,8 @@ its own directory.
   `down.sql`. Tags may contain `[a-z0-9-]`. `--repeatable` instead writes only an
   `up.sql`, seeded with the `-- migrant:repeatable` directive, for a migration
   that re-runs whenever its SQL changes (see
-  [Writing migrations](migrations.md)).
+  [Writing migrations](migrations.md)). Warns when another migration has the
+  same name, since `apply --to` then needs the full tag.
 
 `migrant edit <tag> [--down]`
 : Open the `up.sql` (or `down.sql` with `--down`) for a migration matching

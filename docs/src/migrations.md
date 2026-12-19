@@ -17,6 +17,10 @@ migrations/
 timestamp prefix defines application order: migrations apply oldest-first on the
 way up, newest-first on the way down. Tags may contain `[a-z0-9-]`.
 
+Migration directories must be directly in `migrations/`. A `.sql` file nested
+deeper, or not in a directory at all, is an error. Other files are ignored, as
+are `.sql` files in a migration directory besides `up.sql` and `down.sql`.
+
 ## up and down
 
 `up.sql` moves the schema forward; `down.sql` reverses it. Keep them inverses so
