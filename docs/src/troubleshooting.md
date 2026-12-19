@@ -58,6 +58,10 @@ concurrent runs from racing. See [Concurrency and locking](concurrency.md). If a
 process truly died holding the lock, the database releases it when that session
 ends.
 
+Against SQLite, a run waits while any other connection has the database locked,
+e.g. an open write transaction in your application. Use `--lock-timeout SECS` (or
+`Migrator::lock_timeout`) to fail instead.
+
 ## `migrant self update` says it is unavailable
 
 Self-update only works when the binary was built with the `update` feature.

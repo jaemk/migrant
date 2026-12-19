@@ -30,7 +30,8 @@ fn no_sync_arg() -> Arg {
         )
 }
 
-/// `--lock-timeout SECS`: stop waiting for the advisory lock after SECS.
+/// `--lock-timeout SECS`: stop waiting for the advisory lock, or a locked sqlite
+/// database, after SECS.
 fn lock_timeout_arg() -> Arg {
     Arg::new("lock-timeout")
         .long("lock-timeout")
@@ -38,8 +39,9 @@ fn lock_timeout_arg() -> Arg {
         .value_parser(clap::value_parser!(u64))
         .conflicts_with("no-sync")
         .help(
-            "Fail if another run holds the advisory lock (postgres/mysql) for longer than \
-             SECS seconds, instead of waiting for it",
+            "Fail if another run holds the advisory lock (postgres/mysql), or another \
+             connection has the database locked (sqlite), for longer than SECS seconds, \
+             instead of waiting",
         )
 }
 

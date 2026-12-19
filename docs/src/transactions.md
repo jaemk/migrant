@@ -95,5 +95,7 @@ See [the apply flags](cli.md).
 ## Interaction with locking
 
 Transaction wrapping is independent of the migration advisory lock. The lock
-spans the whole run and each migration's transaction nests inside it. See
+spans the whole run and each migration's transaction nests inside it. SQLite has
+no advisory lock: there the transaction holds the database's write lock from its
+start, so a migration can't write through a second connection of its own. See
 [Concurrency and locking](concurrency.md).

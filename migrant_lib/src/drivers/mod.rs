@@ -222,6 +222,43 @@ pub(crate) mod pg_tls;
 #[cfg(feature = "sqlite")]
 pub(crate) mod sqlite;
 
+/// Repeat `attempt` until it returns a value, at growing intervals. Fails with
+/// [`Error::LockTimeout`] once `timeout` passes, if there is one.
+pub(crate) fn poll<T>(
+    timeout: Option<Duration>,
+    mut attempt: impl FnMut() -> Result<Option<T>>,
+) -> Result<T> {
+    let deadline = timeout.and_then(|t| Some((t, Instant::now().checked_add(t)?)));
+    let mut interval = Duration::from_millis(50);
+    loop {
+        if let Some(value) = attempt()? {
+            return Ok(value);
+        }
+        let mut pause = interval;
+        if let Some((timeout, deadline)) = deadline {
+            let now = Instant::now();
+            if now >= deadline {
+                return Err(Error::LockTimeout { timeout });
+            }
+            pause = pause.min(deadline - now);
+        }
+        std::thread::sleep(pause);
+        interval = (interval * 2).min(Duration::from_secs(1));
+    }
+}
+
+/// Whether a sqlite statement failed because another connection has the
+/// database locked
+#[allow(unused_variables)]
+pub(crate) fn is_sqlite_locked(err: &Error) -> bool {
+    #[cfg(feature = "sqlite")]
+    {
+        sqlite::is_locked(err)
+    }
+    #[cfg(not(feature = "sqlite"))]
+    false
+}
+
 /// A live connection to one of the supported databases
 ///
 /// Server connections are boxed to keep the enum small
@@ -361,9 +398,20 @@ impl DbConnection {
         dispatch!(self, c => c.execute_batch(sql))
     }
 
-    /// Begin a transaction on this connection
+    /// Begin a transaction on this connection, on sqlite holding the write lock
     pub(crate) fn begin(&mut self) -> Result<()> {
         dispatch!(self, c => c.begin())
+    }
+
+    /// Set how long a sqlite statement waits for another connection's lock,
+    /// returning the previous value. Does nothing on a server database.
+    pub(crate) fn set_busy_timeout(&mut self, timeout: Duration) -> Result<Duration> {
+        match self {
+            #[cfg(feature = "sqlite")]
+            DbConnection::Sqlite(c) => c.set_busy_timeout(timeout),
+            #[allow(unreachable_patterns)]
+            _ => Ok(timeout),
+        }
     }
 
     /// A value that changes once the transaction open on this connection ends.
@@ -385,26 +433,16 @@ impl DbConnection {
     /// Acquire the session-level advisory lock that serializes migration runs.
     ///
     /// Blocks until the lock is available, or with a `timeout` polls for it and
-    /// returns [`Error::LockTimeout`] once `timeout` passes. Sqlite has no
-    /// advisory lock (and no cross-process migration concurrency to guard
-    /// against), so it is a no-op.
+    /// returns [`Error::LockTimeout`] once `timeout` passes. No-op for sqlite,
+    /// which has no advisory lock.
     pub(crate) fn acquire_lock(&mut self, timeout: Option<Duration>) -> Result<()> {
-        let Some(timeout) = timeout else {
+        if timeout.is_none() {
             return dispatch!(self, c => c.acquire_lock());
-        };
-        let deadline = Instant::now() + timeout;
-        let mut interval = Duration::from_millis(50);
-        loop {
-            if dispatch!(self, c => c.try_lock())? {
-                return Ok(());
-            }
-            let now = Instant::now();
-            if now >= deadline {
-                return Err(Error::LockTimeout { timeout });
-            }
-            std::thread::sleep(interval.min(deadline - now));
-            interval = (interval * 2).min(Duration::from_secs(1));
         }
+        poll(timeout, || {
+            let taken: bool = dispatch!(self, c => c.try_lock())?;
+            Ok(taken.then_some(()))
+        })
     }
 
     /// Release the session-level advisory lock. No-op for sqlite.

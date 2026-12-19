@@ -1,8 +1,9 @@
 # Concurrency and locking
 
-When several processes run migrations against the same server database at once
-(a common case: multiple app instances applying migrations on boot), they must
-not race. migrant serializes them with a database advisory lock.
+When several processes run migrations against the same database at once (a common
+case: multiple app instances applying migrations on boot), they must not race.
+migrant serializes them with an advisory lock on a server database, and with the
+write lock on [SQLite](#sqlite).
 
 ## What happens
 
@@ -25,8 +26,17 @@ After taking the lock, migrant re-reads the applied migrations. A run that waite
 for a peer therefore observes the migrations that peer committed and does not
 re-apply them.
 
-SQLite has no advisory lock and no cross-process migration concurrency (a single
-connection already serializes writers), so locking is a no-op there.
+## SQLite
+
+SQLite has no advisory lock. Concurrent runs on one database file take turns per
+migration instead: each migration's transaction starts with `begin immediate`,
+which takes the write lock, and then checks whether another process has changed
+the applied migrations. If so, the run re-reads them and continues from there,
+so a migration another run applied is skipped.
+
+A migration that opts out of its transaction (`-- migrant:no-transaction`, or a
+function migration without `in_transaction()`) does not hold the write lock. Two
+runs that reach it at the same moment can both run it.
 
 ## Interaction with `--force`
 
@@ -67,5 +77,9 @@ Migrator::with_config(&config)
 ```
 
 The CLI equivalent is `--lock-timeout SECS`.
+
+On SQLite, `synchronized` has no effect. `lock_timeout` bounds each wait for
+another connection's lock on the database, so a run can time out after applying
+some migrations.
 
 See [Using migrant_lib](library.md) for the rest of the `Migrator` API.

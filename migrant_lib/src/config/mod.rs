@@ -3,7 +3,6 @@ Configuration
 */
 use std::collections::{HashMap, HashSet};
 use std::env;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 #[cfg(feature = "sqlite")]
@@ -12,7 +11,7 @@ use std::time::Duration;
 
 use log::{debug, error, info, warn};
 
-use crate::drivers::{AppliedRecord, DbConnection, TableSetup};
+use crate::drivers::{self, AppliedRecord, DbConnection, TableSetup};
 use crate::errors::*;
 use crate::macros::{bail, err};
 use crate::migratable::{validate_migrations, Migratable};
@@ -482,7 +481,32 @@ impl Config {
     /// `Config::reload`). Used by the migrator so a run stays on the
     /// connection its advisory lock was acquired on.
     pub(crate) fn refresh_applied(&mut self) -> Result<()> {
-        let mut records = self.load_applied_records()?;
+        let records = self.load_applied_records()?;
+        self.set_applied(records);
+        Ok(())
+    }
+
+    /// [`refresh_applied`](Self::refresh_applied), waiting as
+    /// [`wait_while_locked`](Self::wait_while_locked) does
+    pub(crate) fn refresh_applied_waiting(&mut self, timeout: Option<Duration>) -> Result<()> {
+        let records = self.wait_while_locked(timeout, || self.load_applied_records())?;
+        self.set_applied(records);
+        Ok(())
+    }
+
+    /// Whether the migrations table no longer holds what the in-memory applied
+    /// state says, because another process changed it
+    pub(crate) fn applied_state_changed(&self) -> Result<bool> {
+        let records = self.load_applied_records()?;
+        Ok(records.len() != self.applied.len()
+            || records.iter().zip(&self.applied).any(|(record, tag)| {
+                record.tag != self.recorded_tag(tag)
+                    || self.recorded_checksums.get(tag) != Some(&record.checksum)
+            }))
+    }
+
+    /// Replace the in-memory applied state with `records` read from the database
+    fn set_applied(&mut self, mut records: Vec<AppliedRecord>) {
         // Tags recorded by versions before 1.0.0-rc.3 are truncated at the first
         // `_` of the name. Match them to the available migration they belong to
         // so everything downstream (list, apply, down, the unknown-tag check)
@@ -517,7 +541,6 @@ impl Config {
             .filter_map(|r| Some((r.tag.clone(), r.applied_at?)))
             .collect();
         self.recorded_checksums = records.into_iter().map(|r| (r.tag, r.checksum)).collect();
-        Ok(())
     }
 
     /// Reflect a bookkeeping row this process just inserted or updated in the
@@ -571,9 +594,64 @@ impl Config {
         Ok(records)
     }
 
-    /// Check if a `__migrant_migrations` table exists
+    /// Check if a `__migrant_migrations` table exists. A sqlite database file
+    /// that doesn't exist has none, and is not created by asking.
     pub(crate) fn migration_table_exists(&self) -> Result<bool> {
+        if self.sqlite_file_missing()? {
+            return Ok(false);
+        }
         self.with_conn(|conn| conn.migration_table_exists())
+    }
+
+    /// Whether this is a sqlite database whose file doesn't exist yet.
+    /// Connecting creates it.
+    fn sqlite_file_missing(&self) -> Result<bool> {
+        if !cfg!(feature = "sqlite")
+            || self.database_type() != DbKind::Sqlite
+            || self.settings.inner.is_memory_sqlite()
+            || self.conn.hold()?.is_some()
+        {
+            return Ok(false);
+        }
+        // If the path can't be checked, connecting reports why.
+        Ok(!self.database_path()?.try_exists().unwrap_or(true))
+    }
+
+    /// Run `f`, and while it fails because another connection has the sqlite
+    /// database locked, wait and run it again. Fails with
+    /// [`Error::LockTimeout`] once `timeout` passes, if there is one. On a
+    /// server database this only runs `f`.
+    pub(crate) fn wait_while_locked<T>(
+        &self,
+        timeout: Option<Duration>,
+        mut f: impl FnMut() -> Result<T>,
+    ) -> Result<T> {
+        if self.database_type() != DbKind::Sqlite {
+            return f();
+        }
+        // A statement waits out sqlite's own busy timeout (5 seconds unless the
+        // application changed it) before it fails, which could overrun
+        // `timeout`, so that wait is turned off meanwhile.
+        let busy_timeout = if timeout.is_some() && !self.sqlite_file_missing()? {
+            Some(self.with_conn(|conn| conn.set_busy_timeout(Duration::ZERO))?)
+        } else {
+            None
+        };
+        let mut waiting = false;
+        let res = drivers::poll(timeout, || match f() {
+            Err(e) if drivers::is_sqlite_locked(&e) => {
+                if !waiting {
+                    info!("Waiting for another connection to unlock the sqlite database");
+                    waiting = true;
+                }
+                Ok(None)
+            }
+            res => res.map(Some),
+        });
+        if let Some(busy_timeout) = busy_timeout {
+            self.with_conn(|conn| conn.set_busy_timeout(busy_timeout))?;
+        }
+        res
     }
 
     /// Insert given tag (its optional checksum, and whether it is repeatable)
@@ -682,17 +760,8 @@ impl Config {
     pub fn setup(&self) -> Result<bool> {
         debug!(" ** Confirming database credentials...");
         match self.settings.inner {
-            DbSettings::Sqlite(ref s) => {
-                if !s.is_memory() {
-                    let path = self.database_path()?;
-                    debug!("    - checking if db file already exists...");
-                    if create_file_if_missing(&path)? {
-                        debug!("    - db not found... creating now... ✓");
-                    } else {
-                        debug!("    - db already exists ✓");
-                    }
-                }
-            }
+            // Connecting creates a missing file and its directory.
+            DbSettings::Sqlite(_) => self.with_conn(|_| Ok(()))?,
             DbSettings::Postgres(ref s) => {
                 if let Err(e) = self.with_conn(|_| Ok(())) {
                     // Settings and feature errors are not a missing database.
@@ -852,26 +921,4 @@ impl Config {
     pub fn ssl_cert_file(&self) -> Option<PathBuf> {
         self.settings.inner.ssl_cert_file()
     }
-}
-
-/// Create a file (and any missing parent directories) if it doesn't exist,
-/// returning `true` if the file was created
-fn create_file_if_missing(path: &Path) -> Result<bool> {
-    if path.exists() {
-        return Ok(false);
-    }
-    let db_dir = path
-        .parent()
-        .ok_or_else(|| err!(Path, "Unable to determine parent path: {:?}", path))?;
-    fs::create_dir_all(db_dir).map_err(|e| {
-        err!(
-            Config,
-            "Failed creating database directory {:?}: {}",
-            db_dir,
-            e
-        )
-    })?;
-    fs::File::create(path)
-        .map_err(|e| err!(Config, "Failed creating database file {:?}: {}", path, e))?;
-    Ok(true)
 }

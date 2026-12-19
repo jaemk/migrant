@@ -5,12 +5,16 @@ The connection handle is kept alive (and shared between `Config` clones)
 so that in-memory (`:memory:`) databases survive across operations.
 */
 use std::borrow::Cow;
+use std::fs;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use rusqlite::Connection;
 
 use super::{missing_columns, render, sql, AppliedRecord, TableSetup, DEFAULT_TABLE};
 use crate::errors::*;
+use crate::macros::err;
 
 /// Path value indicating an in-memory sqlite database
 pub(crate) const MEMORY_PATH: &str = ":memory:";
@@ -26,11 +30,21 @@ pub(crate) struct SqliteConn {
 
 impl SqliteConn {
     /// Open a connection to a database file, or an in-memory database
-    /// if the path is `:memory:`
+    /// if the path is `:memory:`. Creates a missing file and its directory.
     pub(crate) fn open(path: &str) -> Result<Self> {
         let conn = if path == MEMORY_PATH {
             Connection::open_in_memory().driver()?
         } else {
+            if let Some(dir) = Path::new(path).parent() {
+                fs::create_dir_all(dir).map_err(|e| {
+                    err!(
+                        Config,
+                        "Failed creating database directory {:?}: {}",
+                        dir,
+                        e
+                    )
+                })?;
+            }
             Connection::open(path).driver()?
         };
         Ok(Self {
@@ -71,29 +85,21 @@ impl SqliteConn {
     }
 
     pub(crate) fn setup_migration_table(&self) -> Result<TableSetup> {
-        if !self.migration_table_exists()? {
-            self.lock()
-                .execute(&self.sql(sql::SQLITE_CREATE_TABLE), [])
-                .driver()?;
-            return Ok(TableSetup::Created);
-        }
         let conn = self.lock();
         if missing_columns(&table_columns(&conn, &self.table)?).is_empty() {
             return Ok(TableSetup::Current);
         }
         // `begin immediate` takes the write lock up front, so a concurrent
-        // setup waits here and then sees the upgraded table.
+        // setup waits here and then sees the finished table.
         conn.execute_batch("begin immediate").driver()?;
-        match upgrade_table(&conn, &self.table) {
-            Ok(outcome) => {
-                conn.execute_batch("commit").driver()?;
-                Ok(outcome)
-            }
-            Err(e) => {
-                let _ = conn.execute_batch("rollback");
-                Err(e)
-            }
+        let res = create_or_upgrade_table(&conn, &self.table).and_then(|outcome| {
+            conn.execute_batch("commit").driver()?;
+            Ok(outcome)
+        });
+        if res.is_err() {
+            let _ = conn.execute_batch("rollback");
         }
+        res
     }
 
     pub(crate) fn applied_records(&self) -> Result<Vec<AppliedRecord>> {
@@ -174,8 +180,21 @@ impl SqliteConn {
         res.driver()
     }
 
+    /// Begin a transaction holding the write lock from the start, so that what
+    /// it reads stays true until it commits
     pub(crate) fn begin(&self) -> Result<()> {
-        self.lock().execute_batch("begin").driver()
+        self.lock().execute_batch("begin immediate").driver()
+    }
+
+    /// Set how long a statement waits for another connection's lock, returning
+    /// the previous value
+    pub(crate) fn set_busy_timeout(&self, timeout: Duration) -> Result<Duration> {
+        let conn = self.lock();
+        let previous: u32 = conn
+            .query_row("pragma busy_timeout", [], |row| row.get(0))
+            .driver()?;
+        conn.busy_timeout(timeout).driver()?;
+        Ok(Duration::from_millis(previous.into()))
     }
 
     /// `Some` while a transaction is open. Sqlite doesn't number them, so one
@@ -197,9 +216,8 @@ impl SqliteConn {
         res
     }
 
-    /// Sqlite has no cross-process advisory lock (a single connection already
-    /// serializes writers, and there is no server to coordinate through), so
-    /// migration-run locking is a no-op.
+    /// Sqlite has no advisory lock to hold for a whole run. The migrator takes
+    /// the write lock per migration instead (see [`begin`](Self::begin)).
     pub(crate) fn acquire_lock(&self) -> Result<()> {
         Ok(())
     }
@@ -225,13 +243,28 @@ fn table_columns(conn: &Connection, table: &str) -> Result<Vec<String>> {
     Ok(columns)
 }
 
-/// Rebuild a table created by an older version with the current schema.
+/// Whether a statement failed because another connection has the database locked
+pub(crate) fn is_locked(err: &Error) -> bool {
+    err.driver_error()
+        .and_then(|e| e.downcast_ref::<rusqlite::Error>())
+        .and_then(rusqlite::Error::sqlite_error_code)
+        == Some(rusqlite::ErrorCode::DatabaseBusy)
+}
+
+/// Create a missing table, or rebuild one created by an older version with the
+/// current schema.
+///
 /// Sqlite cannot add a primary key column with `alter table`, so the rows are
 /// copied into a fresh table, in `rowid` (insertion) order so the new `id`s
 /// follow the order the tags were recorded in. Columns the old table already
 /// has are carried over; rows without a tag are dropped.
-fn upgrade_table(conn: &Connection, table: &str) -> Result<TableSetup> {
+fn create_or_upgrade_table(conn: &Connection, table: &str) -> Result<TableSetup> {
     let columns = table_columns(conn, table)?;
+    if columns.is_empty() {
+        conn.execute_batch(&render(sql::SQLITE_CREATE_TABLE, table))
+            .driver()?;
+        return Ok(TableSetup::Created);
+    }
     if missing_columns(&columns).is_empty() {
         return Ok(TableSetup::Current);
     }
