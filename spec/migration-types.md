@@ -92,4 +92,15 @@ only `up.sql`, and `down.sql` may be absent. Reverting a migration with no down 
 removes its bookkeeping row without running SQL, the same silent no-op `FnMigration` already
 has for a missing function.
 
+## MIGTYPE-12
+
+File discovery (`discover_migrations` and a `Config` without explicit migrations) reads the
+directories directly in the migrations directory. One holding `.sql` files must be named
+`[0-9]{14}_[a-z0-9_-]+`, with the stamp a valid UTC date-time, and have an `up.sql`. One holding
+none is skipped, whatever its name. A `.sql` file directly in the migrations directory, or
+nested below a child directory, is `Error::Migration` naming the file. Other `.sql` files in a
+migration directory are logged as a warning and ignored. A migrations directory that doesn't
+exist holds no migrations. Symlinked migration directories are followed. Coverage: unit tests in
+`migrant_lib/src/ops.rs`.
+
 Coverage: `migrant_lib/tests/sqlite.rs`, `server_dbs.rs`, `reload_memory.rs`.

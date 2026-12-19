@@ -9,6 +9,10 @@
 - `MigrationStatus::missing()` and `out_of_order()`
 
 ### Changed
+- `discover_migrations`, a `Config` without explicit migrations, and `embed_migrations!` read only
+  the directories directly in the migrations directory. They read any depth; a `.sql` file outside
+  a migration directory is now an `Error::Migration` (a compile error in the macro)
+- Discovery returns an error for a directory it can't read instead of skipping it
 - `Config::migration_statuses` also returns applied migrations the config does not manage, after
   the managed ones, with `missing()` set
 - Migration checksums hash `\r\n` as `\n` and leave out a leading UTF-8 byte-order mark, so the
@@ -34,6 +38,8 @@
   lock on the database. Without it a run waits instead of failing with `database is locked`
 
 ### Fixed
+- `Config::create_migration` and `create_repeatable_migration` return an error instead of
+  truncating the files of a migration created with the same tag in the same second
 - Concurrent runs on one sqlite file apply each migration once. Each checks the migrations table
   again under the write lock; before, all but one could fail with `table ... already exists`. A
   migration without a transaction is not covered
