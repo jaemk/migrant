@@ -84,7 +84,8 @@ pub enum Error {
         current: String,
     },
 
-    /// Another migration run held the advisory lock for longer than
+    /// Another migration run held the advisory lock, or on sqlite another
+    /// connection had the database locked, for longer than
     /// [`lock_timeout`](crate::Migrator::lock_timeout)
     #[error("LockTimeout: the migration lock was not acquired within {timeout:?}")]
     #[non_exhaustive]

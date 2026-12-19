@@ -1589,6 +1589,58 @@ fn apply_without_setup_creates_the_migrations_table() {
         .stdout(predicates::str::is_match(r"\[✓\] \d{14}_one").expect("valid regex"));
 }
 
+// BACKEND-9, LOCK-4: commands that only read leave a missing database file
+// alone, and concurrent `apply` runs create it and apply each migration once.
+#[test]
+fn a_missing_database_directory_is_created_by_concurrent_applies() {
+    let dir = sqlite_project();
+    std::fs::write(
+        dir.path().join("Migrant.toml"),
+        "database_type = \"sqlite\"\n\
+         database_path = \"data/db.db\"\n\
+         migration_location = \"migrations\"\n",
+    )
+    .expect("write Migrant.toml");
+    for name in ["one", "two", "three"] {
+        new_migration(
+            dir.path(),
+            name,
+            &format!("create table race_{name} (x integer);"),
+            &format!("drop table race_{name};"),
+        );
+    }
+    for args in [
+        &["status"][..],
+        &["list"],
+        &["apply", "--dry-run"],
+        &["apply", "--down"],
+    ] {
+        migrant()
+            .current_dir(dir.path())
+            .args(args)
+            .assert()
+            .success();
+    }
+    assert!(!dir.path().join("data").exists());
+
+    std::thread::scope(|scope| {
+        for _ in 0..3 {
+            scope.spawn(|| {
+                migrant()
+                    .current_dir(dir.path())
+                    .arg("apply")
+                    .assert()
+                    .success()
+            });
+        }
+    });
+    migrant()
+        .current_dir(dir.path())
+        .args(["status", "--check"])
+        .assert()
+        .success();
+}
+
 // CLIMIG: `apply --to` takes a tag's name without its timestamp, applies
 // through it going up, and reverts back to it going down.
 #[test]

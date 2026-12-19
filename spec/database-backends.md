@@ -86,3 +86,15 @@ be determined (no migration location, or a migration directory that fails discov
 Coverage: `tags::tests` (legacy matching), `drivers::{sqlite,pg,mysql}::tests` (rename),
 `tests/migrant.rs` legacy_truncated_tags_are_seen_as_applied,
 setup_rewrites_legacy_truncated_tags, ambiguous_legacy_tag_is_not_rewritten.
+
+## BACKEND-9
+
+Connecting to a sqlite database creates a missing file and its missing parent directories.
+Reading applied state does not connect when the file is missing: status queries,
+`Config::reload`, `Migrator::plan`, and a `Down` run see nothing applied (MIGRATOR-10) and
+leave the file system alone. `Config::setup`, `Config::sqlite_connection`, and an `Up` run
+create it.
+
+Coverage: `migrant_lib/tests/sqlite.rs` reading_a_missing_database_file_does_not_create_it,
+setup_creates_a_missing_database_directory; `tests/migrant.rs`
+a_missing_database_directory_is_created_by_concurrent_applies.
