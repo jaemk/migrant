@@ -15,7 +15,6 @@ use crate::errors::*;
 use crate::macros::{bail, err};
 use crate::migratable::{BoxError, Migratable};
 use crate::ops;
-use crate::util::print_flush;
 use crate::DbKind;
 
 /// Represents direction to apply migrations.
@@ -402,7 +401,6 @@ pub struct Migrator {
     force: ForceMode,
     fake: bool,
     steps: Steps,
-    show_output: bool,
     synchronized: bool,
     lock_timeout: Option<Duration>,
     allow_unknown_tags: bool,
@@ -457,7 +455,6 @@ impl Migrator {
             force: ForceMode::Off,
             fake: false,
             steps: Steps::Default,
-            show_output: false,
             synchronized: true,
             lock_timeout: None,
             allow_unknown_tags: false,
@@ -472,9 +469,9 @@ impl Migrator {
 
     /// Call `f` as each migration starts and finishes, for progress output.
     ///
-    /// Independent of [`show_output`](Self::show_output). Every run also logs
-    /// each migration through the `log` crate (`info` when it runs, `warn`
-    /// when a `force` mode continues past a failure).
+    /// The library prints nothing itself. Every run also logs each migration
+    /// through the `log` crate (`info` when it runs, `warn` when a `force` mode
+    /// continues past a failure).
     ///
     /// [`Progress::Started`] comes after the migration's transaction began. On
     /// sqlite that holds the write lock, so `f` can't write to the same database
@@ -578,13 +575,6 @@ impl Migrator {
     /// ```
     pub fn target(mut self, tag: impl Into<String>) -> Self {
         self.target = Some(tag.into());
-        self
-    }
-
-    /// Print each migration to stdout as it is applied. Default is `false`
-    /// (the `migrant` CLI turns it on).
-    pub fn show_output(mut self, show_output: bool) -> Self {
-        self.show_output = show_output;
         self
     }
 
@@ -818,7 +808,6 @@ impl Migrator {
                     TableState::Current => false,
                 };
             if needs_setup {
-                info!("Setting up the `{}` table", config.migrations_table());
                 config.wait_while_locked(self.lock_timeout, || config.setup())?;
             }
         }
@@ -1206,14 +1195,13 @@ impl Migrator {
         let verb = if rerun { "Re-applying" } else { "Applying" };
         let description = next.description(self.direction);
         let announce = || {
-            info!("{}[{}]: {}", verb, self.direction, description);
+            info!("{}[{}]: {}", verb, self.direction, tag);
             self.emit(&Progress::Started {
                 tag: &tag,
                 direction: self.direction,
                 description: &description,
                 rerun,
             });
-            self.print(&format!("{}[{}]: {}", verb, self.direction, description));
         };
         let Some(transaction) = self.begin_step(config, next)? else {
             return Ok(Step::Stale);
@@ -1238,7 +1226,6 @@ impl Migrator {
         };
         if self.fake {
             announce();
-            self.println("  ✓ (fake)");
             self.record_tag(config, &record)?;
             return Ok(entry(tag, MigrationOutcome::Faked, None));
         }
@@ -1260,14 +1247,12 @@ impl Migrator {
         match applied {
             Ok(()) => {
                 self.note_record(config, &record);
-                self.println("  ✓");
                 Ok(entry(tag, MigrationOutcome::Applied, None))
             }
             Err(source) => {
                 // Also ends a transaction a migration opened itself. This keeps
                 // the session, and the advisory lock it holds.
                 config.rollback_transaction();
-                self.println("");
                 let msg = message(source.as_ref());
                 match self.force {
                     ForceMode::Off => Err(Error::MigrationFailed {
@@ -1276,11 +1261,6 @@ impl Migrator {
                         source,
                     }),
                     ForceMode::AcceptFailures => {
-                        self.println(&format!(
-                            " ** Error ** (Continuing and recording the migration \
-                             as applied because force is `accept-failures`)\n ** {}",
-                            msg
-                        ));
                         // The failure may have killed the connection; recording
                         // the tag would silently reconnect without the advisory
                         // lock, so verify the locked session is still alive first.
@@ -1291,12 +1271,6 @@ impl Migrator {
                         Ok(entry(tag, MigrationOutcome::FailedRecorded, Some(msg)))
                     }
                     ForceMode::SkipFailures => {
-                        self.println(&format!(
-                            " ** Error ** (Continuing without recording because force \
-                             is `skip-failures`; the migration will be retried on the \
-                             next run)\n ** {}",
-                            msg
-                        ));
                         skipped.insert(tag.clone());
                         Ok(entry(tag, MigrationOutcome::FailedSkipped, Some(msg)))
                     }
@@ -1429,18 +1403,6 @@ impl Migrator {
             ),
         }
         self.emit(&Progress::Finished(entry));
-    }
-
-    fn print(&self, s: &str) {
-        if self.show_output {
-            print_flush(s);
-        }
-    }
-
-    fn println(&self, s: &str) {
-        if self.show_output {
-            println!("{}", s);
-        }
     }
 }
 
@@ -1619,7 +1581,6 @@ mod tests {
             .force(ForceMode::AcceptFailures)
             .fake(true)
             .all()
-            .show_output(true)
             .synchronized(false)
             .allow_unknown_tags(true)
             .allow_out_of_order(true);
@@ -1627,7 +1588,6 @@ mod tests {
         assert_eq!(migrator.force, ForceMode::AcceptFailures);
         assert!(migrator.fake);
         assert_eq!(migrator.steps, Steps::All);
-        assert!(migrator.show_output);
         assert!(!migrator.synchronized);
         assert!(migrator.allow_unknown_tags);
         assert!(migrator.allow_out_of_order);
@@ -1664,7 +1624,6 @@ mod tests {
         let config = Config::with_settings(settings);
         let up = Migrator::with_config(&config);
         assert_eq!(None, up.step_limit());
-        assert!(!up.show_output, "a library run is quiet by default");
         let down = Migrator::with_config(&config).direction(Direction::Down);
         assert_eq!(Some(1), down.step_limit());
         assert_eq!(None, down.clone().all().step_limit());

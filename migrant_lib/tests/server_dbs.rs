@@ -48,16 +48,11 @@ fn apply_and_unapply(settings: &Settings) {
     Migrator::with_config(&config)
         .direction(Direction::Down)
         .all()
-        .show_output(false)
         .apply()
         .unwrap();
 
     let config = config.reload().unwrap();
-    Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    Migrator::with_config(&config).all().apply().unwrap();
 
     let config = config.reload().unwrap();
     let statuses = config.migration_statuses().unwrap();
@@ -67,7 +62,6 @@ fn apply_and_unapply(settings: &Settings) {
     Migrator::with_config(&config)
         .direction(Direction::Down)
         .all()
-        .show_output(false)
         .apply()
         .unwrap();
 
@@ -93,11 +87,7 @@ fn assert_checksum_drift_detected(settings: &Settings) {
             .boxed()])
         .unwrap();
     let config = config.reload().unwrap();
-    Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    Migrator::with_config(&config).all().apply().unwrap();
 
     // The same migration checked out with `\n` line endings is unchanged.
     let config = Config::with_settings(settings.clone())
@@ -117,11 +107,7 @@ fn assert_checksum_drift_detected(settings: &Settings) {
             .boxed()])
         .unwrap();
     let config = config.reload().unwrap();
-    let err = Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap_err();
+    let err = Migrator::with_config(&config).all().apply().unwrap_err();
     assert!(
         err.is_checksum_mismatch(),
         "an edited already-applied migration must abort the run, got: {err:?}"
@@ -130,7 +116,6 @@ fn assert_checksum_drift_detected(settings: &Settings) {
     // Opting out bypasses the check; nothing is pending, so the run is a no-op.
     let report = Migrator::with_config(&config)
         .all()
-        .show_output(false)
         .allow_checksum_mismatch(true)
         .apply()
         .unwrap();
@@ -141,7 +126,6 @@ fn assert_checksum_drift_detected(settings: &Settings) {
     Migrator::with_config(&config)
         .direction(Direction::Down)
         .all()
-        .show_output(false)
         .allow_checksum_mismatch(true)
         .apply()
         .unwrap();
@@ -173,21 +157,13 @@ fn assert_repeatable_reruns_in_place(settings: &Settings) {
     let config = config_with_seed(settings, "insert into roles (name) values ('admin');");
     config.setup().unwrap();
     let config = config.reload().unwrap();
-    let report = Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    let report = Migrator::with_config(&config).all().apply().unwrap();
     assert_eq!(report.tags(), ["create-roles", "seed-roles"]);
     assert_eq!(report.repeatable_tags(), ["seed-roles"]);
 
     // Unchanged SQL: nothing re-runs.
     let config = config.reload().unwrap();
-    let report = Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    let report = Migrator::with_config(&config).all().apply().unwrap();
     assert!(
         report.is_empty(),
         "an unchanged repeatable migration must not re-run"
@@ -200,7 +176,6 @@ fn assert_repeatable_reruns_in_place(settings: &Settings) {
         .unwrap();
     let report = Migrator::with_config(&changed)
         .all()
-        .show_output(false)
         .apply()
         .expect("a repeatable migration's changed checksum is not drift");
     assert_eq!(report.repeatable_tags(), ["seed-roles"]);
@@ -211,7 +186,6 @@ fn assert_repeatable_reruns_in_place(settings: &Settings) {
     let report = Migrator::with_config(&changed)
         .direction(Direction::Down)
         .all()
-        .show_output(false)
         .apply()
         .unwrap();
     assert_eq!(report.tags(), ["create-roles"]);
@@ -712,10 +686,7 @@ fn assert_unsynchronized_run_skips_lock(conn_str: &str, settings: &Settings) {
                 .down("select 1;")
                 .boxed()])?;
             config.setup()?;
-            Migrator::with_config(&config)
-                .synchronized(false)
-                .show_output(false)
-                .apply()?;
+            Migrator::with_config(&config).synchronized(false).apply()?;
             Ok(())
         };
         tx.send(run()).expect("send unsynchronized run result");
@@ -847,11 +818,7 @@ fn assert_pg_schema_records_checksum_and_order(conn_str: &str, settings: &Settin
         .unwrap();
     config.setup().unwrap();
     let config = config.reload().unwrap();
-    Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    Migrator::with_config(&config).all().apply().unwrap();
 
     let mut client = postgres::Client::connect(conn_str, postgres::NoTls).unwrap();
 
@@ -904,7 +871,6 @@ fn assert_pg_schema_records_checksum_and_order(conn_str: &str, settings: &Settin
     Migrator::with_config(&config)
         .direction(Direction::Down)
         .all()
-        .show_output(false)
         .apply()
         .unwrap();
 }
@@ -929,7 +895,7 @@ fn assert_failed_migration_rolls_back(conn_str: &str, settings: &Settings) {
     config.setup().unwrap();
     let config = config.reload().unwrap();
 
-    let res = Migrator::with_config(&config).show_output(false).apply();
+    let res = Migrator::with_config(&config).apply();
     assert!(res.is_err(), "a migration with invalid sql must fail");
 
     let good_exists: bool = client
@@ -980,7 +946,6 @@ fn assert_force_continues_holding_lock(conn_str: &str, settings: &Settings) {
     Migrator::with_config(&config)
         .all()
         .force(ForceMode::AcceptFailures)
-        .show_output(false)
         .apply()
         .unwrap();
 
@@ -1159,11 +1124,7 @@ fn assert_mysql_schema_records_checksum_and_order(conn_str: &str, settings: &Set
         .unwrap();
     config.setup().unwrap();
     let config = config.reload().unwrap();
-    Migrator::with_config(&config)
-        .all()
-        .show_output(false)
-        .apply()
-        .unwrap();
+    Migrator::with_config(&config).all().apply().unwrap();
 
     let opts = mysql::Opts::from_url(conn_str).unwrap();
     let mut conn = mysql::Conn::new(opts).unwrap();
@@ -1208,7 +1169,6 @@ fn assert_mysql_schema_records_checksum_and_order(conn_str: &str, settings: &Set
     Migrator::with_config(&config)
         .direction(Direction::Down)
         .all()
-        .show_output(false)
         .apply()
         .unwrap();
 }

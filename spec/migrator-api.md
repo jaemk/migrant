@@ -1,6 +1,6 @@
 # Migrator API
 
-Migrator builder: direction, all, step, target, force, fake, show_output, synchronized,
+Migrator builder: direction, all, step, target, force, fake, synchronized,
 lock_timeout, on_progress, apply, plan.
 
 ## MIGRATOR-1
@@ -55,15 +55,14 @@ migration SQL.
 
 ## MIGRATOR-4
 
-`show_output(bool)` (default `false`) prints each migration to stdout as it is applied;
-the `migrant` CLI turns it on. There is no separate "nothing to
+The library writes nothing to stdout or stderr. There is no separate "nothing to
 apply" error to suppress: a run with no pending migrations returns an empty
-`Report` (see MIGRATOR-1). It is the only stdout output the library writes.
+`Report` (see MIGRATOR-1).
 
 `on_progress(f)` calls `f` with a `#[non_exhaustive]` `Progress`: `Started { tag, direction,
 description, rerun }` before each migration runs, and `Finished(&ReportEntry)` after it,
 including a failure a `force` mode continued past. A failure that aborts the run sends no
-`Finished`. Independently of both, every run logs through the `log` crate: `info` as each
+`Finished`. Independently of it, every run logs through the `log` crate: `info` as each
 migration starts and finishes, `warn` with the error for a failure a `force` mode continued
 past.
 
@@ -76,7 +75,7 @@ row. See [advisory-locking.md](advisory-locking.md) and
 
 ## MIGRATOR-6
 
-The `Migrator` setters `direction`, `force`, `fake`, `all`, `step`, `show_output`, and
+The `Migrator` setters `direction`, `force`, `fake`, `all`, `step`, and
 `synchronized` take and return an owned `self`, not `&mut self`, so calls chain by
 value:
 

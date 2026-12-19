@@ -75,10 +75,7 @@ pub fn resolve_tag(config: &Config, arg: &str) -> Result<String> {
 pub fn warn_missing_migrations_dir(config: &Config) -> Result<()> {
     let location = config.migration_location()?;
     if !location.try_exists()? {
-        eprintln!(
-            "Warning: migrations directory {} does not exist",
-            location.display()
-        );
+        log::warn!("migrations directory {} does not exist", location.display());
     }
     Ok(())
 }
@@ -173,7 +170,20 @@ pub fn init(
         println!(" -- After editing, the `setup` command will be run for you");
         open_in_editor(&path)?;
         println!();
-        Config::from_settings_file(&path)?.setup()?;
+        setup(&Config::from_settings_file(&path)?, false)?;
+    }
+    Ok(())
+}
+
+/// Connect to the database and create or upgrade the migrations table, which
+/// the library logs
+pub fn setup(config: &Config, quiet: bool) -> Result<()> {
+    config.setup()?;
+    if !quiet {
+        println!(
+            "Setup complete. Applied migrations are recorded in `{}`",
+            config.migrations_table()
+        );
     }
     Ok(())
 }
