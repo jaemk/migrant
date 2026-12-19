@@ -12,6 +12,53 @@ migrant apply --fake --to baseline
 
 `--to` keeps later migrations out of it. They are applied as usual afterwards.
 
+## Move from another migration tool
+
+Bring every database up to date with the old tool, then convert the files. Each
+migration is a directory named `<YYYYMMDDhhmmss>_<name>`, where the name has
+lowercase letters, digits, `-`, and `_`:
+
+| from | to |
+| --- | --- |
+| sqlx `20240102030405_add_users.sql` | `20240102030405_add_users/up.sql` |
+| sqlx `20240102030405_add_users.up.sql` and `.down.sql` | `up.sql` and `down.sql` in `20240102030405_add_users/` |
+| diesel `2024-01-02-030405_add_users/` | `20240102030405_add_users/` |
+| numbered files, e.g. `V3__add_users.sql` | `20240101000003_add_users/up.sql`, with any timestamps that keep the order |
+
+The timestamp has to be a valid date, so rename diesel's
+`00000000000000_diesel_initial_setup` to e.g. `20000101000000_diesel_initial_setup`.
+sqlx's `-- no-transaction` and diesel's `run_in_transaction = false` become a
+`-- migrant:no-transaction` line in the `.sql` file.
+
+`migrant check` finds mistakes in the names. Then record the migrations on each
+database that has them, without running them:
+
+```sh
+migrant apply --fake
+```
+
+A new database applies them as usual. The old tool's table (`_sqlx_migrations`,
+`__diesel_schema_migrations`) can be removed by a later migration, with
+`drop table if exists`.
+
+## Use several environments
+
+With one `Migrant.toml`, read what differs from the environment:
+
+```toml
+database_url = "env:DATABASE_URL"
+```
+
+`DATABASE_URL` can be in a `.env` file during development. A variable that is
+already set wins over it.
+
+Or write a settings file for each, next to each other since their paths are
+relative to the file, and choose one with `--config` or `MIGRANT_CONFIG`:
+
+```sh
+migrant --config Migrant.staging.toml status
+```
+
 ## Merge a branch with an earlier migration
 
 A migration created on a branch can have an earlier timestamp than one that is
@@ -69,5 +116,91 @@ migrant apply --down --all
 migrant apply
 ```
 
-In a deploy, `migrant status --check` exits with status 3 when the database
-doesn't match the migrations, and `migrant apply --format json` reports what ran.
+## Deploy
+
+Run `migrant apply` once, before the new version of the application starts. The old
+version is still running at that point, so a migration must not break it: add a
+column in one release, and remove what it replaces in a later one.
+
+Runs that start at the same time take turns, and the later ones find nothing to do.
+`--lock-timeout SECS` bounds the wait, and `--format json` reports what ran.
+`migrant status --check` exits with status 3 when the database doesn't match the
+migrations.
+
+An image with the migrations, where `Migrant.toml` has
+`database_url = "env:DATABASE_URL"`:
+
+```dockerfile
+FROM jaemk/migrant:1.0.0-rc.7
+COPY Migrant.toml ./
+COPY migrations ./migrations
+CMD ["apply"]
+```
+
+```sh
+docker run --rm -e DATABASE_URL app-migrations
+```
+
+On Kubernetes, run it as a Job before the rollout, or as an init container, which
+every replica runs:
+
+```yaml
+initContainers:
+  - name: migrate
+    image: registry.example.com/app-migrations:1.2.3
+    args: ["apply", "--lock-timeout", "300"]
+    env:
+      - name: DATABASE_URL
+        valueFrom:
+          secretKeyRef: { name: app-database, key: url }
+```
+
+## Apply migrations when an application starts
+
+Embed the migrations in the binary and apply them before serving. `apply_async`
+needs the `tokio` feature and `embed_migrations!` the `embed` feature:
+
+```rust
+use migrant_lib::{embed_migrations, Config, Migrator, Settings};
+
+async fn migrate(database_url: &str) -> migrant_lib::Result<()> {
+    let config = Config::with_settings(Settings::from_url(database_url)?)
+        .use_cli_compatible_tags(true)
+        .use_migrations(embed_migrations!("migrations"))?;
+    Migrator::with_config(&config).apply_async().await?;
+    Ok(())
+}
+```
+
+Instances that start together take turns. An instance of the old version that
+restarts after the new one has migrated fails, since the database has a migration
+it doesn't know. Set `.allow_unknown_tags(true)` to let it start. Add the build
+script from [Migration types](migration-types.md#embeddedmigration) so that a new
+migration rebuilds the crate.
+
+To only check instead, and migrate from a deploy step, use
+[`config.check_async()` and `pending_migrations_async()`](library.md#inspecting-status).
+
+## Test an application's migrations
+
+Apply, revert, and apply them again on an empty database. With SQLite it can be in
+memory:
+
+```rust
+use migrant_lib::{embed_migrations, Config, Direction, Migrator, Settings};
+
+#[test]
+fn migrations_apply_and_revert() -> migrant_lib::Result<()> {
+    let config = Config::with_settings(Settings::configure_sqlite().memory().build()?)
+        .use_cli_compatible_tags(true)
+        .use_migrations(embed_migrations!("migrations"))?;
+    Migrator::with_config(&config).apply()?;
+    Migrator::with_config(&config).direction(Direction::Down).all().apply()?;
+    Migrator::with_config(&config).apply()?;
+    Ok(())
+}
+```
+
+Tests that need the schema can do the same and use the database through
+`config.with_sqlite_connection`. On a server, create a database for each test and
+pass its URL to `Settings::from_url`.

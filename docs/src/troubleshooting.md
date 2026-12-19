@@ -1,5 +1,59 @@
 # Troubleshooting
 
+## "has changed since it was applied" (ChecksumMismatch)
+
+The `up.sql` of an applied migration was edited. Either:
+
+- undo the edit, and make the change in a new migration
+- run `migrant redo`, if it is the latest migration, this database is yours, and
+  the edit should run
+- run `migrant repair`, if the edit should not run, e.g. it only changes a comment
+
+Line endings and a byte-order mark don't count as a change.
+
+## "was applied out of order" (MigrationOrdering)
+
+A migration with an earlier timestamp than an applied one is pending, usually from
+a merged branch. See [Merge a branch with an earlier migration](recipes.md#merge-a-branch-with-an-earlier-migration).
+
+## "is not among the available migrations" (MigrationNotFound)
+
+The database has applied a migration that isn't in the migrations directory. It was
+deleted or renamed, or the database was migrated from another branch or a newer
+version of the project. Switch to the version that has it, or restore it. If it is
+gone for good, `migrant repair` removes its record, and leaves what it did in the
+database.
+
+## "has no up migration to run" (EmptyUp)
+
+The `up.sql` is blank, as `migrant new` creates it. Write it, or a comment if there
+is nothing to run.
+
+Versions before 1.0 recorded a blank migration as applied, and its SQL is then a
+change to an applied migration once it is written. If it is the latest one, remove
+the record without running the `down.sql`, and apply it:
+
+```sh
+migrant apply --down --fake
+migrant apply
+```
+
+## "has no down migration to run" (EmptyDown)
+
+The `down.sql` is missing or blank, so reverting the migration would leave its
+changes in place. Write it, or a comment if there is nothing to undo.
+`--allow-empty-down` only removes the record.
+
+## The database does not exist
+
+migrant creates its own table and, for SQLite, the database file. Create a
+PostgreSQL or MySQL database first:
+
+```sh
+createdb app
+mysql -u root -p -e 'create database app'
+```
+
 ## The `__migrant_migrations` table was created by an older version
 
 migrant 0.x through 1.0.0-rc.2 created the tracking table with a single `tag`
@@ -13,7 +67,7 @@ error until then.
 `migrations_table` names a table migrant did not create. Set it to a name nothing
 else uses.
 
-## An applied migration is "not among the available migrations" after upgrading
+## An applied migration is not found after upgrading from 0.x
 
 Before 1.0.0-rc.3, a migration directory such as `20260505000000_s3_storage` was
 recorded as `20260505000000_s3` (the name cut at its first `_`). From rc.4 an
@@ -32,24 +86,33 @@ update __migrant_migrations set tag = '20260505000000_s3_storage'
 where tag = '20260505000000_s3';
 ```
 
-## A PostgreSQL migration errors with "cannot run inside a transaction block"
+## "cannot run inside a transaction block"
 
 migrant wraps each migration in a transaction by default. Statements like
-`CREATE INDEX CONCURRENTLY` and `ALTER TYPE ... ADD VALUE` cannot run there. Put
-the directive at the top of that direction's SQL:
+`CREATE INDEX CONCURRENTLY` and `VACUUM` cannot run there. Put the directive at the
+top of that direction's SQL:
 
 ```sql
 -- migrant:no-transaction
-alter type mood add value 'excited';
+create index concurrently users_email on users (email);
 ```
 
 See [Transactions](transactions.md).
 
-## A MySQL migration was not rolled back on failure
+## A MySQL migration failed halfway
 
-MySQL commits DDL implicitly, so a failed DDL migration is not rolled back. Only
-pure-DML migrations are atomic on MySQL. Write DDL migrations so a partial
-application is safe to retry. See [Database backends](backends.md#mysql--mariadb).
+MySQL commits each DDL statement, so the ones before the failure stay, and
+applying the migration again fails at the first of them. The same goes for a
+`-- migrant:no-transaction` migration on any database. Either undo those statements
+by hand, fix the migration, and run `migrant apply`, or run the rest by hand and
+record it:
+
+```sh
+migrant apply --fake --step 1
+```
+
+One DDL statement per migration avoids this. See
+[Database backends](backends.md#mysql--mariadb).
 
 ## A second migrator seems to hang
 

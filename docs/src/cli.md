@@ -87,56 +87,45 @@ command.
   directory to check, and then no `Migrant.toml` or `env:VAR` it refers to is
   needed. To compare with a database use `status --check`.
 
-`migrant apply [--down] [--step <N> | --all] [--to <TAG>] [--dry-run] [--format <text|json>] [--force[=<mode>]] [--fake] [--no-sync | --lock-timeout <SECS>] [--rerun-repeatable] [--allow-unknown-tags] [--allow-out-of-order] [--allow-checksum-mismatch] [--allow-empty-up] [--allow-empty-down]`
-: Apply every pending migration. `--down` reverts instead of applying, and
-  defaults to a single migration. `--step N` limits either direction to N, and
-  `--all` runs every remaining one (`--down --all` reverts everything).
-  `--to TAG` stops at a migration, named by its full tag or by its name without
-  the timestamp: going up it applies through TAG and skips repeatable
-  migrations; with `--down` it reverts everything applied after TAG and leaves
-  TAG applied. `--step` still bounds it. `--dry-run` prints the migrations the
-  run would apply or revert and changes nothing.
-  Each migration is printed with its result, then the same list as `list`.
-  `--format json` prints one
-  document instead, once the run ends:
-  `{ schema_version, direction, entries: [{ tag, outcome, repeatable,
-  duration_ms, error }], duration_ms, error }`. `outcome` is `applied` (also for
-  a reverted migration), `faked`, `failed_recorded`, `failed_skipped`, or, with
-  `--dry-run`, `planned`. A run that fails prints it too, with the migrations
-  that finished before the failure and the message in `error`. An error before
-  the run, such as an invalid `Migrant.toml`, is only on stderr.
-  `--force` continues past a failed migration: bare `--force` (or
-  `--force=accept-failures`) records the failed migration as applied anyway, so
-  it is not retried on later runs; `--force=skip-failures` leaves it unrecorded
-  and retries it on the next run. That applies later migrations ahead of it, so
-  it requires `--allow-out-of-order`, as does the next run. `--fake` records the
-  migration as (un)applied without running its SQL. `--no-sync` disables the cross-process advisory lock
-  that is otherwise on by default for PostgreSQL/MySQL; use it when migrations
-  are already serialized by an external mechanism. `--lock-timeout SECS` fails
-  the run, applying nothing, when another run holds that lock for longer than
-  SECS seconds; without it the run waits. On SQLite it bounds each wait for
-  another connection's lock on the database. `--rerun-repeatable` re-runs
-  every repeatable migration even if its SQL is unchanged. The `--allow-*` flags
-  each bypass one otherwise-fatal check: an applied tag missing from the
-  migration set, a migration applied out of order, an already-applied migration
-  whose SQL has changed since it was recorded, applying a migration whose
-  `up.sql` is blank, and reverting one whose `down.sql` is missing or blank. The
-  last two only add or remove the migration's record.
+`migrant apply [options]`
+: Apply every pending migration, or revert with `--down`. Each migration is
+  printed with its result, then the same list as `list`.
 
-`migrant redo [--all] [--format <text|json>] [--force[=<mode>]] [--no-sync | --lock-timeout <SECS>] [--rerun-repeatable] [--allow-unknown-tags] [--allow-out-of-order] [--allow-checksum-mismatch] [--allow-empty-up] [--allow-empty-down]`
-: Revert the latest migration and apply it again. Useful while iterating on a
-  migration you are still writing. Other pending migrations stay pending.
-  `--all` reverts every applied migration and then applies every migration. It
-  reverts nothing when it could not apply it again because another applied
-  migration has changed or is missing. `--no-sync`
-  disables the advisory lock for both the down and up runs, and `--lock-timeout`
-  bounds the wait for it in each. Repeatable
-  migrations are forward-only, so the down phase skips them and targets the most
-  recent versioned migration instead; the up phase then re-runs a repeatable
-  migration only if its SQL changed, or unconditionally with
-  `--rerun-repeatable`. `redo` prints a note naming the repeatable migrations it
-  will not revert. `--format json` prints `{ schema_version, down, up }`, each
-  run as `apply` prints it, with `up` null when `down` failed.
+| option | |
+| --- | --- |
+| `--down`, `-d` | revert instead of applying. Reverts one migration by default |
+| `--step N` | run at most N migrations |
+| `--all` | run every remaining migration. `--down --all` reverts everything |
+| `--to TAG` | stop at a migration, given by its full tag or its name without the timestamp. Going up, apply through TAG and skip repeatable migrations. With `--down`, revert everything applied after TAG |
+| `--dry-run` | print what would run, and change nothing |
+| `--format json` | print one document when the run ends, see [below](#json-output) |
+| `--fake` | record the migration as applied or reverted without running its SQL |
+| `--force[=MODE]` | continue past a failed migration. `accept-failures` (the default) records it as applied. `skip-failures` leaves it to the next run, and needs `--allow-out-of-order`, as does the next run |
+| `--rerun-repeatable` | run every repeatable migration, also one whose SQL is unchanged |
+| `--lock-timeout SECS` | fail when another run holds the lock for longer, instead of waiting. On SQLite, when another connection has the database locked |
+| `--no-sync` | don't take the lock (PostgreSQL and MySQL), when something else keeps runs apart |
+
+Each of these flags bypasses a check that otherwise fails the run:
+
+| flag | allows |
+| --- | --- |
+| `--allow-unknown-tags` | an applied migration that is not in the migrations directory |
+| `--allow-out-of-order` | an applied migration that comes after a pending one |
+| `--allow-checksum-mismatch` | an applied migration whose SQL has changed |
+| `--allow-empty-up` | applying a migration whose `up.sql` is blank, which only adds its record |
+| `--allow-empty-down` | reverting a migration whose `down.sql` is missing or blank, which only removes its record |
+
+See [Troubleshooting](troubleshooting.md) for what to do about each one.
+
+`migrant redo [--all] [options]`
+: Revert the latest migration and apply it again, while you are still writing it.
+  Other pending migrations stay pending. `--all` reverts every applied migration
+  and then applies every migration. It reverts nothing when another applied
+  migration has changed or is missing, since it could not finish. Takes the
+  `--format`, `--force`, `--rerun-repeatable`, `--lock-timeout`, `--no-sync`, and
+  `--allow-*` options of `apply`. Repeatable migrations are not reverted, which it
+  prints a note about, and one is only run again when its SQL changed or with
+  `--rerun-repeatable`.
 
 `migrant repair [TAG]... [--dry-run] [--no-confirm] [--no-sync | --lock-timeout <SECS>]`
 : Make the migrations table match the migration files: accept each applied
@@ -175,6 +164,39 @@ command.
 : Print a completion script for the shell to stdout, or write it to `--path`.
   e.g. `migrant self completions zsh --path ~/.zfunc/_migrant` or
   `migrant self completions fish --path ~/.config/fish/completions/migrant.fish`.
+
+## JSON output
+
+`apply --format json` prints, in place of everything else on stdout:
+
+```json
+{
+  "schema_version": 1,
+  "direction": "up",
+  "entries": [
+    {
+      "tag": "20260713094500_create-users",
+      "outcome": "applied",
+      "repeatable": false,
+      "duration_ms": 3,
+      "error": null
+    }
+  ],
+  "duration_ms": 12,
+  "error": null
+}
+```
+
+`outcome` is `applied` (also for a reverted migration), `faked`,
+`failed_recorded`, `failed_skipped`, or, with `--dry-run`, `planned`. A run that
+fails prints it too, with the migrations that finished before the failure and the
+message in `error`. An error before the run, such as an invalid `Migrant.toml`, is
+only on stderr.
+
+`redo --format json` prints `{ schema_version, down, up }`, each run as above, with
+`up` null when `down` failed.
+
+`schema_version` is 1 until a field is removed or changes meaning.
 
 ## Exit status
 

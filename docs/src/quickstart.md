@@ -1,26 +1,26 @@
 # Quickstart
 
-A file-based SQLite project from scratch. Every command is run from inside the
-project directory (the one holding `Migrant.toml`).
+A SQLite project from scratch, then [the same with a server database](#postgresql-or-mysql).
+Commands work from the directory with the `Migrant.toml` and any below it.
 
 ## 1. Initialize
 
 ```sh
-migrant init --type sqlite
+migrant init --url sqlite:app.db
 ```
 
-This writes a `Migrant.toml` and, when run interactively, runs `setup` to create
-the `__migrant_migrations` tracking table. See [Configuration](configuration.md)
-for the file format and server-database options.
+This writes a `Migrant.toml` after confirming where, and runs `setup`, which
+creates the database and the `__migrant_migrations` table that records what has
+been applied. See [Configuration](configuration.md) for the file format.
 
 ## 2. Create a migration
 
 ```sh
-migrant new create-users
+migrant new create-users --edit
 ```
 
 This creates a timestamped directory under `migrations/` with empty `up.sql` and
-`down.sql` files:
+`down.sql` files, and opens the `up.sql` in `$VISUAL` or `$EDITOR`:
 
 ```
 migrations/
@@ -29,8 +29,9 @@ migrations/
     down.sql
 ```
 
-Fill them in. Do not add your own `begin`/`commit`: migrant wraps each migration
-in a transaction (see [Transactions](transactions.md)).
+Fill them in (`migrant edit create-users --down` opens the second). Do not add
+your own `begin`/`commit`: migrant wraps each migration in a transaction (see
+[Transactions](transactions.md)).
 
 ```sql
 -- up.sql
@@ -45,25 +46,44 @@ drop table users;
 ## 3. Apply
 
 ```sh
-migrant list    # show applied vs available
-migrant apply   # apply every pending migration
+migrant apply --dry-run     # print what would run
+migrant apply               # apply every pending migration
+migrant list                # show what is applied
 ```
 
-`--step N` limits it to N migrations. To revert, add `--down`:
+While you are still writing a migration, edit it and run `migrant redo` to revert
+it and apply it again. Once others have applied it, write a new one instead.
 
 ```sh
 migrant apply --down        # revert the most recent migration
 migrant apply --down --all  # revert everything
 ```
 
-## 4. Inspect
+Commit `Migrant.toml` and `migrations/`.
+
+## PostgreSQL or MySQL
+
+Create the database first, since migrant only creates its own table in it. Keep
+the password out of `Migrant.toml` by reading the URL from a variable, which can
+be in a `.env` file that isn't committed:
 
 ```sh
-migrant list            # status of each migration
-migrant which-config    # path of the active Migrant.toml
-migrant shell           # open a database repl (sqlite3/psql/mysqlsh)
-migrant tui             # interactive terminal UI
+createdb app
+echo 'DATABASE_URL=postgres://me:secret@localhost/app' >> .env
+migrant init --type postgres --url env:DATABASE_URL
 ```
 
-That is the whole loop: `new`, edit the SQL, `apply`. The full command reference
-is in [The CLI](cli.md).
+For MySQL:
+
+```sh
+mysql -u root -p -e 'create database app'
+echo 'DATABASE_URL=mysql://me:secret@localhost/app' >> .env
+migrant init --type mysql --url env:DATABASE_URL
+```
+
+Everything after that is the same. `migrant shell` opens `psql`, `mysqlsh`, or
+`sqlite3` on the database, and `migrant tui` is an interactive view of the
+migrations.
+
+Next: [The CLI](cli.md) for every command, [Writing migrations](migrations.md), and
+[Recipes](recipes.md) for deploying, CI, and existing databases.
