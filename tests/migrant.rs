@@ -1360,12 +1360,181 @@ fn init_rejects_invalid_database_type() {
         .current_dir(dir.path())
         .args(["init", "-t", "nosuchdb", "--no-confirm"])
         .assert()
-        .failure()
-        .stderr(contains("Invalid Database Kind"));
+        .code(2)
+        .stderr(contains("[possible values: sqlite, postgres, mysql]"));
     assert!(
         !dir.path().join("Migrant.toml").exists(),
         "no config may be written on error"
     );
+}
+
+// CLIPRO-1: `init` leaves an existing settings file alone, prompting or not.
+#[test]
+fn init_does_not_overwrite_a_settings_file() {
+    let dir = sqlite_project();
+    let path = dir.path().join("Migrant.toml");
+    let before = std::fs::read_to_string(&path).expect("read Migrant.toml");
+    for args in [
+        &["init", "--type", "postgres", "--no-confirm"][..],
+        &["init"],
+    ] {
+        migrant()
+            .current_dir(dir.path())
+            .args(args)
+            .write_stdin("y\n")
+            .assert()
+            .code(1)
+            .stderr(contains("Migrant.toml` already exists"));
+        let after = std::fs::read_to_string(&path).expect("read Migrant.toml");
+        assert_eq!(before, after);
+    }
+}
+
+// CLIPRO-7: `init --url` writes a file that is ready to use.
+#[test]
+fn init_with_a_url() {
+    let init = |dir: &std::path::Path, args: &[&str]| {
+        let mut cmd = migrant();
+        cmd.current_dir(dir).arg("init").args(args);
+        cmd.assert()
+    };
+    let read = |dir: &std::path::Path| {
+        std::fs::read_to_string(dir.join("Migrant.toml")).expect("read Migrant.toml")
+    };
+
+    let dir = tempfile::tempdir().expect("create tempdir");
+    init(dir.path(), &["--url", "sqlite:app.db", "--no-confirm"]).success();
+    assert!(read(dir.path()).contains("database_url = \"sqlite:app.db\""));
+    migrant()
+        .current_dir(dir.path())
+        .arg("setup")
+        .assert()
+        .success();
+    assert!(dir.path().join("app.db").exists());
+
+    // The type can't be known from a variable.
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let env_url = ["--url", "env:APP_DATABASE", "--no-confirm"];
+    init(dir.path(), &env_url)
+        .code(1)
+        .stderr(contains("--type"));
+    init(
+        dir.path(),
+        &["--type", "mysql", "--url", "sqlite:a.db", "--no-confirm"],
+    )
+    .code(1);
+    assert!(!dir.path().join("Migrant.toml").exists());
+    init(
+        dir.path(),
+        &[&["--type", "postgres"], &env_url[..]].concat(),
+    )
+    .success();
+    assert!(read(dir.path()).contains("database_url = \"env:APP_DATABASE\""));
+    migrant()
+        .current_dir(dir.path())
+        .env("APP_DATABASE", "postgres://me@db:5433/app")
+        .arg("connect-string")
+        .assert()
+        .success()
+        .stdout(contains("postgres://me@db:5433/app"));
+
+    // Interactively there is nothing to edit, so `setup` runs right away.
+    let dir = tempfile::tempdir().expect("create tempdir");
+    migrant()
+        .current_dir(dir.path())
+        .env("VISUAL", "no-such-editor")
+        .args(["init", "--url", "sqlite:app.db"])
+        .write_stdin("y\n")
+        .assert()
+        .success()
+        .stdout(contains("Setup complete"));
+}
+
+// CLIPRO-8: a command is required, and leaving it out prints the help.
+#[test]
+fn no_command_prints_the_help() {
+    for args in [&[][..], &["self"]] {
+        migrant()
+            .args(args)
+            .assert()
+            .code(2)
+            .stderr(contains("Usage: migrant"))
+            .stderr(contains("Commands:"));
+    }
+    migrant().arg("--quiet").assert().code(2);
+    migrant()
+        .args(["self", "bash-completions"])
+        .assert()
+        .code(2);
+}
+
+// BACKEND: a database this binary has no driver for.
+#[cfg(not(any(feature = "postgres", feature = "postgres-rustls")))]
+#[test]
+fn a_missing_database_feature_says_how_to_get_it() {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    std::fs::write(
+        dir.path().join("Migrant.toml"),
+        "database_url = \"postgres://me@localhost/app\"\n",
+    )
+    .expect("write Migrant.toml");
+    migrant()
+        .current_dir(dir.path())
+        .arg("setup")
+        .assert()
+        .code(1)
+        .stderr(contains("requires the `postgres` cargo feature"))
+        .stderr(contains("hint: this `migrant` was built with only: sqlite"))
+        .stderr(contains("cargo install migrant --features 'sqlite"));
+}
+
+// CLIMIG-2: `edit` runs `$VISUAL` or `$EDITOR`, with any arguments in it.
+#[cfg(unix)]
+#[test]
+fn edit_opens_the_named_migration() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = sqlite_project();
+    raw_migration(dir.path(), "20260101000000", "users", "", "");
+    raw_migration(dir.path(), "20260102000000", "add-users-index", "", "");
+    let editor = dir.path().join("my editor");
+    std::fs::write(&editor, "#!/bin/sh\necho \"edited: $*\"\n").expect("write editor");
+    std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755))
+        .expect("make editor executable");
+    let editor = editor.to_str().expect("utf8 path");
+    let edit = |visual: &str, args: &[&str], stdin: &str| {
+        let mut cmd = migrant();
+        cmd.current_dir(dir.path())
+            .env("VISUAL", visual)
+            .env("EDITOR", editor)
+            .arg("edit")
+            .args(args)
+            .write_stdin(stdin);
+        cmd.assert()
+    };
+    let first = "20260101000000_users/up.sql";
+    let second = "20260102000000_add-users-index";
+
+    // The exact name wins over a tag that only contains it.
+    edit("", &["users"], "\n")
+        .success()
+        .stdout(contains("edited: /").and(contains(first)));
+    edit(&format!("'{editor}' -w"), &["index", "--down"], "\n")
+        .success()
+        .stdout(contains("edited: -w /").and(contains(format!("{second}/down.sql"))));
+    // Several partial matches are a choice.
+    edit("", &["user"], "2\n\n")
+        .success()
+        .stdout(contains(format!("{second}/up.sql")));
+    edit("", &["user"], "")
+        .code(1)
+        .stderr(contains("stdin is closed"));
+    edit("", &["nope"], "\n")
+        .code(1)
+        .stderr(contains("No migration is named `nope`"));
+    edit("no-such-editor --wait", &["users"], "\n")
+        .code(1)
+        .stderr(contains("Error running editor `no-such-editor --wait`"));
 }
 
 // CLIMIG-1: `new` validates tags before creating anything.
@@ -1713,7 +1882,13 @@ fn apply_to_stops_at_the_named_migration() {
         .args(["apply", "--to", "nope"])
         .assert()
         .failure()
-        .stderr(predicates::str::contains("nope"));
+        .stderr(contains("No migration is named `nope`\n"));
+    migrant()
+        .current_dir(dir.path())
+        .args(["apply", "--to", "thi"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::is_match(r"`thi`. Similar: \d{14}_third\n").expect("valid regex"));
 }
 
 // CLIMIG: `apply --dry-run` prints the plan and changes nothing.
@@ -1794,7 +1969,7 @@ fn apply_lock_timeout_parses_and_conflicts_with_no_sync() {
 }
 
 // CLIPRO: `self completions <shell>` prints a script for each supported shell,
-// or writes it to `--path`; `bash-completions` still works.
+// or writes it to `--path`.
 #[test]
 fn self_completions_cover_each_shell() {
     for (shell, marker) in [
@@ -1825,11 +2000,6 @@ fn self_completions_cover_each_shell() {
         .args(["self", "completions", "tcsh"])
         .assert()
         .failure();
-    migrant()
-        .args(["self", "bash-completions"])
-        .assert()
-        .success()
-        .stdout(predicates::str::contains("_migrant()"));
 }
 
 // CLIMIG-14: `status --check` exits 3 while a migration is pending, 0 once

@@ -16,10 +16,15 @@ command.
 
 ## Project setup
 
-`migrant init [--type <sqlite|postgres|mysql>] [--location <dir>] [--default-from-env] [--no-confirm]`
-: Create a `Migrant.toml`. Run interactively (without `--no-confirm`) it also
-  runs `setup`. `--default-from-env` seeds every value as an `env:VAR` reference
-  instead of a literal (see [Configuration](configuration.md)).
+`migrant init [--type <sqlite|postgres|mysql>] [--url <URL>] [--location <dir>] [--default-from-env] [--no-confirm]`
+: Create a `Migrant.toml`, unless there is one already. Run interactively
+  (without `--no-confirm`) it opens the file in your editor and then runs
+  `setup`. `--url` writes a `database_url` instead of a template to fill in, so
+  there is nothing to edit. Keep a password out of the file and your shell
+  history with `--type postgres --url env:DATABASE_URL`, which reads the variable
+  whenever the file is used. `--default-from-env` seeds every value as an
+  `env:VAR` reference instead of a literal (see
+  [Configuration](configuration.md)).
 
 `migrant setup`
 : Verify database credentials and create the `__migrant_migrations` table if it
@@ -47,8 +52,10 @@ command.
   same name, since `apply --to` then needs the full tag.
 
 `migrant edit <tag> [--down]`
-: Open the `up.sql` (or `down.sql` with `--down`) for a migration matching
-  `<tag>` in `$EDITOR`.
+: Open the `up.sql` (or `down.sql` with `--down`) of a migration in `$VISUAL`,
+  else `$EDITOR`, else `vim` (`notepad` on Windows). The variable can have
+  arguments, e.g. `code --wait`. `<tag>` is a full tag, its name without the
+  timestamp, or any part of a tag, with a choice when several match.
 
 `migrant list`
 : List the migrations with the same marks and annotations as `status`.
@@ -134,8 +141,6 @@ command.
 : Print a completion script for the shell to stdout, or write it to `--path`.
   e.g. `migrant self completions zsh --path ~/.zfunc/_migrant` or
   `migrant self completions fish --path ~/.config/fish/completions/migrant.fish`.
-  The older `migrant self bash-completions [install [--path <path>]]` still
-  works.
 
 ## Exit status
 
@@ -143,7 +148,7 @@ command.
 | --- | --- |
 | 0 | success, including a run with nothing to do |
 | 1 | an error, printed to stderr |
-| 2 | invalid arguments |
+| 2 | invalid arguments, or no command |
 | 3 | `status --check` found a database that is not up to date |
 | 4 | a migration failed and `--force` continued past it |
 

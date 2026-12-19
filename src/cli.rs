@@ -107,6 +107,8 @@ pub fn build_cli() -> Command {
         .version(env!("CARGO_PKG_VERSION"))
         .author("James K. <james@kominick.com>")
         .about("Postgres/SQLite/MySQL migration manager")
+        .subcommand_required(true)
+        .arg_required_else_help(true)
         .arg(
             Arg::new("config")
                 .long("config")
@@ -145,6 +147,8 @@ pub fn build_cli() -> Command {
         .subcommand(
             Command::new("self")
                 .about("Self referential things")
+                .subcommand_required(true)
+                .arg_required_else_help(true)
                 .subcommand(
                     Command::new("update")
                         .about("Update to the latest binary release, replacing this binary")
@@ -172,22 +176,6 @@ pub fn build_cli() -> Command {
                                 .value_parser(clap::value_parser!(std::path::PathBuf))
                                 .help("Write the completions to PATH instead of stdout"),
                         ),
-                )
-                .subcommand(
-                    // superseded by `completions bash`; kept for existing scripts
-                    Command::new("bash-completions")
-                        .hide(true)
-                        .about("Generate bash completions & output to stdout or a file if specified")
-                        .subcommand(
-                            Command::new("install")
-                                .about("Installs generated bash completions")
-                                .arg(
-                                    Arg::new("path")
-                                        .help("Path to install bash completions at")
-                                        .long("path")
-                                        .default_value("/etc/bash_completion.d/migrant"),
-                                ),
-                        ),
                 ),
         )
         .subcommand(
@@ -197,7 +185,18 @@ pub fn build_cli() -> Command {
                     Arg::new("type")
                         .long("type")
                         .short('t')
-                        .help("Specify the database type (sqlite|postgres|mysql)"),
+                        .value_parser(["sqlite", "postgres", "mysql"])
+                        .help("Database type. Taken from `--url` if absent"),
+                )
+                .arg(
+                    Arg::new("url")
+                        .long("url")
+                        .value_name("URL")
+                        .help(
+                            "Connect with URL, written to the file as `database_url`. \
+                             `env:VAR` reads it from VAR whenever the file is used, and needs \
+                             `--type`",
+                        ),
                 )
                 .arg(
                     Arg::new("location")
@@ -361,8 +360,11 @@ pub fn build_cli() -> Command {
         .subcommand(Command::new("shell").about("Open a repl connection"))
         .subcommand(
             Command::new("edit")
-                .about("Edit a migration file by tag name")
-                .arg(Arg::new("tag").required(true).help("Tag name"))
+                .about("Edit a migration file in `$VISUAL` or `$EDITOR`")
+                .arg(Arg::new("tag").required(true).help(
+                    "Migration to edit: a full tag, its name without the timestamp, or any \
+                     part of its tag",
+                ))
                 .arg(
                     Arg::new("down")
                         .long("down")

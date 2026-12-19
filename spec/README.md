@@ -14,7 +14,7 @@ can be built). Keep each row's status current with `spec.py set`.
 | CLI Migration Management | done | [cli-migration-management.md](cli-migration-management.md) |
 | Database Shell | done | [database-shell.md](database-shell.md) |
 | Self Update | done | [self-update.md](self-update.md) |
-| Bash Completions | done | [bash-completions.md](bash-completions.md) |
+| Bash Completions (removed) | done | [bash-completions.md](bash-completions.md) |
 | Migration TUI | done | [migration-tui.md](migration-tui.md) |
 | Library Config API | done | [library-config-api.md](library-config-api.md) |
 | Migration Types | done | [migration-types.md](migration-types.md) |

@@ -67,7 +67,8 @@ a run to N. `apply --down` reverts the most recently applied one.
 
 ## Editing and iterating
 
-- `migrant edit <tag>` opens `up.sql` in `$EDITOR`; add `--down` for `down.sql`.
+- `migrant edit <tag>` opens `up.sql` in `$VISUAL` or `$EDITOR`; add `--down` for
+  `down.sql`.
 - `migrant redo` re-runs the latest migration (down then up) so you can iterate
   on SQL you are still writing.
 
