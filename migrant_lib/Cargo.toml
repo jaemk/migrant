@@ -39,6 +39,7 @@ tokio = { workspace = true, optional = true, features = ["rt"] }
 tokio-postgres-rustls = { workspace = true, optional = true }
 
 [dev-dependencies]
+serde_json = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 # bundle sqlite for self-contained tests; the published library leaves
@@ -71,8 +72,8 @@ mysql = ["dep:mysql"]
 mysql-native-tls = ["mysql", "mysql/native-tls", "dep:native-tls"]
 # mysql TLS through rustls
 mysql-rustls = ["mysql", "mysql/rustls-tls", "dep:rustls"]
-# `Migrator::apply_async` and `Config::setup_async`, which run on tokio's
-# blocking thread pool
+# `Migrator::apply_async`, `Config::setup_async`, and the other `*_async` methods,
+# which run on tokio's blocking thread pool
 tokio = ["dep:tokio"]
 # `embed_migrations!`, which embeds a directory of CLI migrations at compile time
 embed = ["dep:migrant_macros"]

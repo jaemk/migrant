@@ -26,7 +26,7 @@
 | `all`       | Enable `sqlite`, `postgres-native-tls`, and `mysql-native-tls` |
 | `bundled-sqlite` | Enable `sqlite`, compiling and statically linking the sqlite C library |
 | `vendored-openssl` | Statically link OpenSSL for `postgres-native-tls` and `mysql-native-tls` |
-| `tokio` | `Migrator::apply_async` and `Config::setup_async` |
+| `tokio` | `Migrator::apply_async`, `Config::setup_async`, and the other `*_async` methods |
 | `embed` | `embed_migrations!`, which embeds a directory of CLI migrations |
 
 
@@ -53,7 +53,8 @@
   example.
 - Function migrations have the signature `fn(ConnConfig) -> Result<(), E>`, where `E` is any
   error convertible into a `BoxError` (`Box<dyn Error + Send + Sync>`): a concrete error type,
-  `anyhow::Error`, or a `BoxError` itself. A closure works as long as it is `Send + Sync`.
+  `anyhow::Error`, or a `BoxError` itself. A closure works as long as it is `Send + Sync`;
+  `FnMigration::up_closure` takes one without type annotations.
   See the [embedded_programmable](https://github.com/jaemk/migrant/blob/main/migrant_lib/examples/embedded_programmable.rs)
   example for a working sample of function migrations.
 - When working with embedded and function migrations, the respective database feature must be
@@ -89,13 +90,43 @@ let config = config.use_migrations(&[
 ```
 
 
+## Repeatable migrations
+
+A migration declared repeatable re-runs whenever its up-SQL checksum changes, instead of
+applying exactly once. This suits idempotent data work (seeding, backfills, refreshing views)
+rather than schema versioning, where a changed checksum is instead reported as drift.
+
+Declare one with the `repeatable()` builder method, or with a `-- migrant:repeatable` directive
+on a comment line in the up-SQL (the form the `migrant` CLI reads off disk):
+
+```rust
+EmbeddedMigration::with_tag("seed-roles")
+    .repeatable()
+    .up("insert into roles (name) values ('admin') on conflict do nothing;");
+```
+
+Run semantics:
+
+- An `Up` run applies every pending versioned migration first, then re-runs the repeatable
+  migrations whose checksum changed (or that have never run), in definition order.
+- A repeatable migration runs at most once per run.
+- It keeps a single bookkeeping row, updated in place, and is exempt from the checksum-drift,
+  unknown-tag, and out-of-order checks.
+- It is forward-only: a `Down` run never selects it and never removes its row, so `redo` never
+  reverts one (its `Up` phase re-runs one only if the checksum changed, like any other run).
+- Changing the SQL is the usual re-run trigger; `Migrator::rerun_repeatable(true)` re-runs them
+  all regardless of checksum.
+- Declaring one with no up-SQL to hash, or with a down direction, is an error.
+- `fake(true)` records the new checksum without running the SQL, marking it up to date.
+
 ## In-memory sqlite databases
 
 With the `sqlite` feature, the special database path `:memory:` selects an
 in-memory sqlite database. The underlying connection is established once and
 kept alive by the `Config` (and shared by all of its clones), so migrations
 and application queries all see the same database. Function migrations can
-access the live connection through `ConnConfig::sqlite_connection`.
+access the live connection through `ConnConfig::with_sqlite_connection`, and
+application code through `Config::with_sqlite_connection`.
 
 ```rust
 let settings = migrant_lib::Settings::configure_sqlite()

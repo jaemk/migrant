@@ -591,6 +591,34 @@ impl FnMigration {
         self
     }
 
+    /// Closure to use for `up` migrations, written without type annotations.
+    ///
+    /// [`up`](Self::up) accepts any error type, so a closure passed to it has to
+    /// name its own. Here it is [`BoxError`], which `?` converts to.
+    ///
+    /// ```rust,no_run
+    /// # use migrant_lib::FnMigration;
+    /// FnMigration::with_tag("add-user-data").up_closure(|conn| {
+    ///     conn.execute("insert into users (name) values ('me');")?;
+    ///     Ok(())
+    /// });
+    /// ```
+    pub fn up_closure(
+        self,
+        f_up: impl Fn(ConnConfig) -> std::result::Result<(), BoxError> + Send + Sync + 'static,
+    ) -> Self {
+        self.up(f_up)
+    }
+
+    /// Closure to use for `down` migrations, written without type annotations.
+    /// See [`up_closure`](Self::up_closure).
+    pub fn down_closure(
+        self,
+        f_down: impl Fn(ConnConfig) -> std::result::Result<(), BoxError> + Send + Sync + 'static,
+    ) -> Self {
+        self.down(f_down)
+    }
+
     /// Wrap both directions, together with their bookkeeping row, in the
     /// migrator's transaction.
     ///

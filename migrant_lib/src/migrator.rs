@@ -20,7 +20,10 @@ use crate::DbKind;
 /// Represents direction to apply migrations.
 /// `Up`   -> up.sql
 /// `Down` -> down.sql
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// Serializes as `"up"` or `"down"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Direction {
     /// Apply `up` migrations
     Up,
@@ -105,18 +108,36 @@ impl std::str::FromStr for ForceMode {
 ///
 /// [`entries`](Report::entries) has every migration the run attempted,
 /// including skipped failures, with its outcome and duration.
-#[derive(Debug, Clone)]
+///
+/// Serializes as `{ direction, entries, duration_ms }`, where each entry is
+/// `{ tag, outcome, repeatable, duration_ms, error }`. The tag lists are left
+/// out, since they follow from the entries.
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct Report {
     direction: Direction,
     entries: Vec<ReportEntry>,
+    #[serde(skip)]
     tags: Vec<String>,
+    #[serde(skip)]
     repeatable_tags: Vec<String>,
+    #[serde(skip)]
     skipped_tags: Vec<String>,
+    #[serde(rename = "duration_ms", serialize_with = "serialize_millis")]
     duration: Duration,
 }
 
+fn serialize_millis<S: serde::Serializer>(
+    duration: &Duration,
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    serializer.serialize_u64(u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
+}
+
 /// What happened to a migration a run attempted
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// Serializes as the variant's name in snake case, e.g. `"failed_skipped"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum MigrationOutcome {
     /// Ran and recorded (applied `Up`, reverted `Down`)
@@ -149,11 +170,12 @@ impl MigrationOutcome {
 }
 
 /// A migration a run attempted, from [`Report::entries`]
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct ReportEntry {
     tag: String,
     outcome: MigrationOutcome,
     repeatable: bool,
+    #[serde(rename = "duration_ms", serialize_with = "serialize_millis")]
     duration: Duration,
     error: Option<String>,
 }
@@ -771,6 +793,19 @@ impl Migrator {
         .await
     }
 
+    /// [`plan`](Self::plan) on tokio's blocking thread pool, for async code. A
+    /// server database connection is closed before returning, as with
+    /// [`apply_async`](Self::apply_async).
+    #[cfg(feature = "tokio")]
+    pub async fn plan_async(self) -> Result<Report> {
+        crate::blocking::run(move || {
+            let result = self.plan();
+            self.config.close_server_connection();
+            result
+        })
+        .await
+    }
+
     /// The most migrations this run may attempt, `None` for no limit
     fn step_limit(&self) -> Option<usize> {
         match self.steps {
@@ -1345,7 +1380,7 @@ impl Migrator {
         record: &Record<'_>,
         transaction: Option<Option<i64>>,
     ) -> std::result::Result<(), BoxError> {
-        let conn = ConnConfig::new(config);
+        let conn = ConnConfig::new(config, record.tag, self.direction);
         match self.direction {
             Direction::Up => next.apply_up(conn),
             Direction::Down => next.apply_down(conn),

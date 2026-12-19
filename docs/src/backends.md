@@ -62,6 +62,10 @@ Any other `sslmode` is an `Error::Config`. Without a TLS backend, an absent
 `sslmode` connects without TLS, and one that asks for TLS is
 `Error::FeatureRequired`.
 
+Connections have the `application_name` `migrant`, which `pg_stat_activity` shows,
+unless `database_params` or the `database_url` sets another. `connect_timeout`, in
+seconds, is another parameter the driver takes; there is none by default.
+
 ## MySQL / MariaDB
 
 DDL commits implicitly, one statement at a time. A transaction cannot roll back
@@ -96,7 +100,7 @@ which accepts any certificate from a public CA.
 
 A client certificate is set with the driver's parameters: `pkcs12_path` and
 `pkcs12_pass` with `mysql-native-tls`, or `cert_chain_path` and `priv_key_path`
-with `mysql-rustls`.
+with `mysql-rustls`. `tcp_connect_timeout_ms` bounds the wait for a connection.
 
 ## Static builds
 

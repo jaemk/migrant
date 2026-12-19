@@ -449,8 +449,33 @@ fn assert_pg_client_runs_in_the_migrators_transaction(conn_str: &str, settings: 
     let report = Migrator::with_config(&passing).apply().unwrap();
     assert_eq!(report.tags(), ["pg-handle"]);
     assert!(table_exists(&mut client));
-
     client.batch_execute("drop table pg_handle;").unwrap();
+
+    // Application code gets the same client, and a transaction it leaves
+    // failed is rolled back.
+    let begun =
+        passing.with_postgres_client(|client| Ok(client.batch_execute("begin; select nope")?));
+    begun.unwrap_err();
+    let name: String = passing
+        .with_postgres_client(|client| {
+            Ok(client
+                .query_one("select current_setting('application_name')", &[])?
+                .get(0))
+        })
+        .unwrap();
+    assert_eq!(name, "migrant");
+
+    let mut url = url::Url::parse(conn_str).unwrap();
+    url.query_pairs_mut().append_pair("application_name", "app");
+    let named = Config::with_settings(Settings::from_url(url.as_str()).unwrap());
+    let name: String = named
+        .with_postgres_client(|client| {
+            Ok(client
+                .query_one("select current_setting('application_name')", &[])?
+                .get(0))
+        })
+        .unwrap();
+    assert_eq!(name, "app");
 }
 
 /// ERRORH-6: a failed migration's message has what the server said about it,
@@ -1089,6 +1114,12 @@ fn assert_mysql_conn_is_the_migrators_connection(conn_str: &str, settings: &Sett
     let n: Option<i64> = client.query_first("select n from mysql_handle").unwrap();
     assert_eq!(n, Some(42));
     client.query_drop("drop table mysql_handle").unwrap();
+
+    // Application code gets the same connection.
+    let n: Option<i64> = config
+        .with_mysql_conn(|conn| Ok(conn.query_first("select @migrant_handle")?))
+        .unwrap();
+    assert_eq!(n, Some(42));
 }
 
 /// After applying two embedded migrations, the `__migrant_migrations` table on

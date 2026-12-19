@@ -82,6 +82,23 @@ FnMigration::with_tag("seed-users")
 # }
 ```
 
+A closure passed to `up` has to name its error type, e.g.
+`Ok::<_, BoxError>(())`. `up_closure` and `down_closure` take one without
+annotations:
+
+```rust
+use migrant_lib::FnMigration;
+
+# fn run() {
+FnMigration::with_tag("seed-users")
+    .up_closure(|conn| {
+        conn.execute("insert into users (name) values ('admin');")?;
+        Ok(())
+    })
+    .boxed();
+# }
+```
+
 `ConnConfig` is the migrator's view of the database for the running migration:
 
 - `execute(sql)` runs SQL on the migrator's connection, inside its transaction
@@ -90,11 +107,14 @@ FnMigration::with_tag("seed-users")
   the driver's own connection to a closure (`rusqlite::Connection`,
   `postgres::Client`, `mysql::Conn`) for parameterized queries and reads.
   `migrant_lib::postgres` and `migrant_lib::mysql` re-export the driver crates.
+- `tag()` and `direction()` say which migration is running, so one function can
+  serve several migrations or both directions.
 - `connect_string()`, `database_path()`, and `config()` describe the database
   for code that opens its own connection.
 
-`down` is optional. A function migration without one is reverted by removing
-its bookkeeping row.
+`down` is optional. Reverting a function migration without one fails with
+`Error::EmptyDown` unless `Migrator::allow_empty_down(true)` is set, which only
+removes its bookkeeping row.
 
 ## Repeatable migrations
 
