@@ -55,6 +55,7 @@ missing table.
   `skip-failures`, which also needs `--allow-out-of-order`. A run that continued
   past a failure exits with status 4.
 - An up-to-date database is no longer an error.
+- An unknown key in `Migrant.toml`, or one for a different database, is an error.
 - Commands other than `init` error when no `Migrant.toml` is found, instead of
   starting interactive setup.
 
@@ -96,7 +97,11 @@ let config = Config::with_settings(settings).use_migrations(&[...])?;
 
 `Config::with_settings` takes `Settings` by value. Settings builder setters take
 and return `self`, and `database_path`/`migration_location` no longer return a
-`Result` (validation happens in `build()`).
+`Result` (validation happens in `build()`). `empty()` is removed from the
+builders; use `Settings::configure_sqlite()`, `configure_postgres()`, or
+`configure_mysql()`.
+
+A settings file with an unknown key is an `Error::Config`.
 
 ### Migrator
 

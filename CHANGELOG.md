@@ -17,6 +17,9 @@
 - `status --format json` has a `schema_version`, now 1. Adding a field doesn't change it
 
 ### Changed
+- An unknown key in `Migrant.toml` is an error, as is a key for a different database. It was ignored,
+  so a misspelled setting had no effect
+- `database_password` is optional. `shell` then leaves `PGPASSWORD` and `MYSQL_PWD` as they are
 - `status --check` exits with status 3 when the database is not up to date. 2 is also what invalid
   arguments exit with
 - `apply` and `redo` exit with status 4 when a migration failed and `--force` continued past it. They
@@ -56,6 +59,8 @@
 - On sqlite, `--lock-timeout SECS` bounds the wait for another connection's lock on the database
 
 ### Fixed
+- The error for an invalid `Migrant.toml` no longer quotes the line, which could hold the password
+- An empty `MIGRANT_CONFIG` is ignored. It was an error
 - `new` run twice with one name in the same second no longer empties the first migration's files
 - A `.sql` file directly in the migrations directory is reported by its path, not as an invalid
   tag `migrations`

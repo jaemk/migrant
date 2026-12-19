@@ -8,18 +8,22 @@ subdirectory. `migrant which-config` prints the path in use.
 
 Keys:
 
-- `database_type` (required): `sqlite`, `postgres`, or `mysql`.
+- `database_type` (required, unless `database_url` is set): `sqlite`,
+  `postgres`, or `mysql`.
 - `migration_location`: directory holding migration folders. Default
   `migrations`. A relative path resolves against the config file's directory.
 - SQLite: `database_path`. A relative path resolves against the config file's
   directory.
-- Server databases: `database_name`, `database_user`, `database_password`,
-  `database_host`, `database_port`.
+- Server databases: `database_name` and `database_user` (required),
+  `database_password` (none is sent without it), `database_host` (default
+  `localhost`), and `database_port` (default 5432, or 3306 for MySQL).
 - `database_params`: a table of extra connection parameters.
 - `ssl_cert_file` (PostgreSQL): path to a custom SSL certificate.
 - `migrations_table`: the table that records applied migrations. Default
   `__migrant_migrations`. Lowercase letters, digits, and `_`; on PostgreSQL it
   may be `schema.table` (the schema must already exist).
+
+Any other key is an error, as is a key for a different database.
 
 ### SQLite
 

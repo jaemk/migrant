@@ -56,11 +56,12 @@ changes to a settings file.
 - `Settings::configure_sqlite()`: `database_path(...)`, `memory()` for an
   in-memory database, `migration_location(...)`.
 - `Settings::configure_postgres()`: `database_name/user/password/host/port`,
-  `ssl_cert_file(...)`, `database_params(...)`.
+  `ssl_cert_file(...)`, `database_params(...)`. Only the name and user are
+  required.
 - `Settings::configure_mysql()`: the same name/user/password/host/port and
   `database_params`.
 
-The postgres and mysql builders also take `database_url(...)`, with any other
+Every builder also takes `database_url(...)`, with any other connection
 setter overriding the URL's value. `Settings::from_url(url)` builds settings
 from a URL alone, picking the database from the scheme:
 
@@ -75,6 +76,10 @@ table other than `__migrant_migrations` (`schema.table` on postgres). An invalid
 name is an `Error::Config` from `build()`.
 
 Or load from a file: `Config::from_settings_file("Migrant.toml")`.
+
+`Config::settings()` returns the settings, which have accessors for the host,
+port, database name, and so on. Their `Debug` output leaves out the password;
+`Config::connect_string()` includes it.
 
 Relative paths (`migration_location`, a sqlite `database_path`) resolve against
 the settings file's directory when there is one, and against the current

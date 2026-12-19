@@ -105,7 +105,11 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
     let explicit = matches
         .get_one::<String>("config")
         .map(PathBuf::from)
-        .or_else(|| env::var_os("MIGRANT_CONFIG").map(PathBuf::from));
+        .or_else(|| {
+            env::var_os("MIGRANT_CONFIG")
+                .filter(|path| !path.is_empty())
+                .map(PathBuf::from)
+        });
     let config_path = match explicit {
         Some(path) => {
             let path = dir.join(path);

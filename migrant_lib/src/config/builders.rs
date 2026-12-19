@@ -2,6 +2,7 @@
 Settings builders
 */
 use std::collections::BTreeMap;
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crate::errors::*;
@@ -9,7 +10,9 @@ use crate::macros::err;
 use crate::{DbKind, SQLITE_MEMORY_PATH};
 
 use super::database_url;
-use super::settings::{DbSettings, ServerSettings, Settings, SqliteSettings};
+use super::settings::{
+    redact_params, DbSettings, Redacted, ServerSettings, Settings, SqliteSettings,
+};
 
 fn path_to_string(p: &Path) -> Result<String> {
     p.to_str()
@@ -18,20 +21,46 @@ fn path_to_string(p: &Path) -> Result<String> {
 }
 
 /// Sqlite settings builder
-#[derive(Debug, Clone, Default)]
+///
+/// Created by [`Settings::configure_sqlite`].
+#[derive(Clone, Default)]
 pub struct SqliteSettingsBuilder {
+    pub(crate) database_url: Option<String>,
     pub(crate) database_path: Option<PathBuf>,
     pub(crate) migration_location: Option<PathBuf>,
     pub(crate) migrations_table: Option<String>,
 }
 
+impl fmt::Debug for SqliteSettingsBuilder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SqliteSettingsBuilder")
+            // A URL for another database, rejected by `build`, may have a
+            // password.
+            .field(
+                "database_url",
+                &self.database_url.as_ref().map(|_| Redacted),
+            )
+            .field("database_path", &self.database_path)
+            .field("migration_location", &self.migration_location)
+            .field("migrations_table", &self.migrations_table)
+            .finish()
+    }
+}
+
 impl SqliteSettingsBuilder {
-    /// Initialize an empty builder
-    pub fn empty() -> Self {
-        Self::default()
+    /// Set the database from a `sqlite:` URL, as [`Settings::from_url`] parses
+    /// it.
+    ///
+    /// `database_path` and `memory` override it, whatever the call order. A URL
+    /// for a different database, or one that does not parse, surfaces as
+    /// `Error::Config` when `build()` is called.
+    pub fn database_url(mut self, url: impl Into<String>) -> Self {
+        self.database_url = Some(url.into());
+        self
     }
 
-    /// **Required** (unless `memory` is used) -- Set the path of a database file.
+    /// **Required** (unless `memory` or `database_url` is used) -- Set the path
+    /// of a database file.
     ///
     /// The special path `:memory:` selects an in-memory database.
     ///
@@ -77,11 +106,16 @@ impl SqliteSettingsBuilder {
 
     /// Build a `Settings` object
     pub fn build(&self) -> Result<Settings> {
-        let database_path = self
-            .database_path
+        let url = self
+            .database_url
             .as_deref()
-            .ok_or_else(|| err!(Config, "Missing `database_path` parameter"))?;
-        let database_path = path_to_string(database_path)?;
+            .map(database_url::parse_sqlite)
+            .transpose()?;
+        let database_path = match (self.database_path.as_deref(), url) {
+            (Some(path), _) => path_to_string(path)?,
+            (None, Some(url)) => url.database_path,
+            (None, None) => return Err(err!(Config, "Missing `database_path` parameter")),
+        };
         let migration_location = self
             .migration_location
             .as_deref()
@@ -97,18 +131,39 @@ impl SqliteSettingsBuilder {
 }
 
 /// Fields shared by the server-database (postgres, mysql) builders
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct ServerSettingsBuilder {
     pub(crate) database_url: Option<String>,
     pub(crate) database_name: Option<String>,
     pub(crate) database_user: Option<String>,
     pub(crate) database_password: Option<String>,
     pub(crate) database_host: Option<String>,
-    pub(crate) database_port: Option<String>,
+    pub(crate) database_port: Option<u16>,
     pub(crate) database_params: Option<BTreeMap<String, String>>,
     pub(crate) ssl_cert_file: Option<PathBuf>,
     pub(crate) migration_location: Option<PathBuf>,
     pub(crate) migrations_table: Option<String>,
+}
+
+impl fmt::Debug for ServerSettingsBuilder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let redact = |value: &Option<String>| value.as_ref().map(|_| Redacted);
+        f.debug_struct("ServerSettingsBuilder")
+            .field("database_url", &redact(&self.database_url))
+            .field("database_name", &self.database_name)
+            .field("database_user", &self.database_user)
+            .field("database_password", &redact(&self.database_password))
+            .field("database_host", &self.database_host)
+            .field("database_port", &self.database_port)
+            .field(
+                "database_params",
+                &redact_params(self.database_params.as_ref()),
+            )
+            .field("ssl_cert_file", &self.ssl_cert_file)
+            .field("migration_location", &self.migration_location)
+            .field("migrations_table", &self.migrations_table)
+            .finish()
+    }
 }
 
 impl ServerSettingsBuilder {
@@ -138,12 +193,9 @@ impl ServerSettingsBuilder {
         Ok(ServerSettings {
             database_name: required(pick(&self.database_name, name), "database_name")?,
             database_user: required(pick(&self.database_user, user), "database_user")?,
-            database_password: required(
-                pick(&self.database_password, password),
-                "database_password",
-            )?,
+            database_password: pick(&self.database_password, password).unwrap_or_default(),
             database_host: pick(&self.database_host, host),
-            database_port: pick(&self.database_port, port),
+            database_port: self.database_port.or(port),
             database_params: self.database_params.clone().or(params),
             ssl_cert_file: self.ssl_cert_file.clone().or(cert),
             migration_location: self
@@ -169,8 +221,7 @@ macro_rules! server_builder_methods {
     () => {
         /// Set the connection from a URL, as [`Settings::from_url`] parses it.
         ///
-        /// The required name, user, and password then come from the URL (a
-        /// URL without a password means an empty one). A value set with
+        /// The required name and user then come from the URL. A value set with
         /// another builder method overrides the URL's, whatever the call
         /// order. A URL for a different database, or one that does not
         /// parse, surfaces as `Error::Config` when `build()` is called.
@@ -191,7 +242,7 @@ macro_rules! server_builder_methods {
             self
         }
 
-        /// **Required** -- Set the database password.
+        /// Set the database password. Without one, none is sent.
         pub fn database_password(mut self, pass: impl Into<String>) -> Self {
             self.inner.database_password = Some(pass.into());
             self
@@ -205,7 +256,7 @@ macro_rules! server_builder_methods {
 
         /// Set the database port.
         pub fn database_port(mut self, port: u16) -> Self {
-            self.inner.database_port = Some(port.to_string());
+            self.inner.database_port = Some(port);
             self
         }
 
@@ -241,17 +292,14 @@ macro_rules! server_builder_methods {
 }
 
 /// Postgres settings builder
+///
+/// Created by [`Settings::configure_postgres`].
 #[derive(Debug, Clone, Default)]
 pub struct PostgresSettingsBuilder {
     pub(crate) inner: ServerSettingsBuilder,
 }
 
 impl PostgresSettingsBuilder {
-    /// Initialize an empty builder
-    pub fn empty() -> Self {
-        Self::default()
-    }
-
     server_builder_methods!();
 
     /// Set a custom ssl cert file
@@ -268,17 +316,14 @@ impl PostgresSettingsBuilder {
 }
 
 /// MySQL settings builder
+///
+/// Created by [`Settings::configure_mysql`].
 #[derive(Debug, Clone, Default)]
 pub struct MySqlSettingsBuilder {
     pub(crate) inner: ServerSettingsBuilder,
 }
 
 impl MySqlSettingsBuilder {
-    /// Initialize an empty builder
-    pub fn empty() -> Self {
-        Self::default()
-    }
-
     server_builder_methods!();
 
     /// Build a `Settings` object
@@ -298,7 +343,7 @@ mod tests {
 
     #[test]
     fn sqlite_owned_setters_chain_and_build() {
-        let settings = SqliteSettingsBuilder::empty()
+        let settings = Settings::configure_sqlite()
             .database_path("/abs/path/to/my.db")
             .migration_location("/abs/migrations")
             .build()
@@ -315,7 +360,7 @@ mod tests {
     #[test]
     fn sqlite_memory_owned_setter_chains() {
         // `memory()` consumes and returns owned self, chainable into `build()`.
-        let builder = SqliteSettingsBuilder::empty().memory();
+        let builder = Settings::configure_sqlite().memory();
         assert_eq!(
             builder.database_path.as_deref(),
             Some(Path::new(SQLITE_MEMORY_PATH))
@@ -329,7 +374,7 @@ mod tests {
 
     #[test]
     fn postgres_owned_server_setters_chain_and_build() {
-        let settings = PostgresSettingsBuilder::empty()
+        let settings = Settings::configure_postgres()
             .database_name("mydb")
             .database_user("me")
             .database_password("secret")
@@ -346,7 +391,7 @@ mod tests {
                 assert_eq!(s.database_user, "me");
                 assert_eq!(s.database_password, "secret");
                 assert_eq!(s.database_host.as_deref(), Some("db.example.com"));
-                assert_eq!(s.database_port.as_deref(), Some("4444"));
+                assert_eq!(s.database_port, Some(4444));
                 assert_eq!(
                     s.database_params.unwrap().get("sslmode"),
                     Some(&"require".to_string())
@@ -362,7 +407,7 @@ mod tests {
     fn sqlite_relative_database_path_resolves_against_the_current_dir() {
         // Without a settings file, a relative database path resolves against
         // the current directory, the same as a relative `migration_location`.
-        let settings = SqliteSettingsBuilder::empty()
+        let settings = Settings::configure_sqlite()
             .database_path("relative/path/my.db")
             .migration_location("relative/migrations")
             .build()
@@ -385,7 +430,7 @@ mod tests {
         // A non-UTF-8 path is accepted by the infallible setter but rejected by
         // `build()` (paths are stored as strings in the settings file).
         let bad = non_utf8_path();
-        let builder = SqliteSettingsBuilder::empty().database_path(&bad);
+        let builder = Settings::configure_sqlite().database_path(&bad);
         let err = builder.build().unwrap_err();
         assert!(
             matches!(err, Error::Path(_)),
@@ -398,7 +443,7 @@ mod tests {
     #[test]
     fn server_non_utf8_migration_location_is_rejected_at_build_time() {
         let bad = non_utf8_path();
-        let err = PostgresSettingsBuilder::empty()
+        let err = Settings::configure_postgres()
             .database_name("mydb")
             .database_user("me")
             .database_password("secret")
@@ -423,7 +468,7 @@ mod tests {
 
     #[test]
     fn database_url_fills_fields_and_setters_override_it() {
-        let settings = PostgresSettingsBuilder::empty()
+        let settings = Settings::configure_postgres()
             .database_password("override")
             .database_url("postgres://me:secret@db:6543/app?sslmode=require")
             .migration_location("/abs/migrations")
@@ -436,7 +481,7 @@ mod tests {
         assert_eq!(s.database_user, "me");
         assert_eq!(s.database_password, "override");
         assert_eq!(s.database_host.as_deref(), Some("db"));
-        assert_eq!(s.database_port.as_deref(), Some("6543"));
+        assert_eq!(s.database_port, Some(6543));
         assert_eq!(
             s.database_params
                 .unwrap()
@@ -449,7 +494,7 @@ mod tests {
 
     #[test]
     fn database_url_for_another_backend_fails_at_build() {
-        let err = MySqlSettingsBuilder::empty()
+        let err = Settings::configure_mysql()
             .database_url("postgres://me:secret@db/app")
             .build()
             .unwrap_err();
@@ -458,8 +503,47 @@ mod tests {
     }
 
     #[test]
+    fn sqlite_database_url_is_overridden_by_a_path() {
+        let builder = Settings::configure_sqlite().database_url("sqlite:from-url.db");
+        let settings = builder.build().unwrap();
+        assert_eq!(settings.database_path(), Some(Path::new("from-url.db")));
+        let settings = builder.database_path("set.db").build().unwrap();
+        assert_eq!(settings.database_path(), Some(Path::new("set.db")));
+
+        let err = Settings::configure_sqlite()
+            .database_url("postgres://me:secret@db/app")
+            .build()
+            .unwrap_err();
+        assert!(err.is_config(), "{err:?}");
+        assert!(!err.to_string().contains("secret"), "{err}");
+    }
+
+    #[test]
+    fn builder_debug_output_leaves_out_passwords() {
+        for output in [
+            format!(
+                "{:?}",
+                Settings::configure_postgres()
+                    .database_password("hunter2")
+                    .database_params(&[("password", "hunter3")])
+            ),
+            format!(
+                "{:?}",
+                Settings::configure_mysql().database_url("mysql://me:hunter2@db/app")
+            ),
+            format!(
+                "{:?}",
+                Settings::configure_sqlite().database_url("mysql://me:hunter2@db/app")
+            ),
+        ] {
+            assert!(!output.contains("hunter"), "{output}");
+            assert!(output.contains("<redacted>"), "{output}");
+        }
+    }
+
+    #[test]
     fn mysql_owned_server_setters_chain_and_build() {
-        let settings = MySqlSettingsBuilder::empty()
+        let settings = Settings::configure_mysql()
             .database_name("mydb")
             .database_user("me")
             .database_password("secret")
@@ -469,7 +553,7 @@ mod tests {
         match settings.inner {
             DbSettings::MySql(s) => {
                 assert_eq!(s.database_name, "mydb");
-                assert_eq!(s.database_port.as_deref(), Some("3307"));
+                assert_eq!(s.database_port, Some(3307));
             }
             other => panic!("expected mysql settings, got {:?}", other),
         }

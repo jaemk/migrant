@@ -6,8 +6,8 @@ Typed builders for sqlite, postgres, and mysql settings.
 
 `Settings::configure_sqlite()` returns a `SqliteSettingsBuilder` with `database_path`
 (absolute, or relative to the config file's directory, or to the current directory when there
-is no config file, the same as `migration_location`), `memory()` for an in-memory database, and
-`migration_location`. `database_path` and `migration_location` are infallible setters;
+is no config file, the same as `migration_location`), `memory()` for an in-memory database,
+`database_url` (SETTIN-8), and `migration_location`. `database_path` and `migration_location` are infallible setters;
 invalid values (e.g. an empty path) surface as an error from `build()`, not from the setter.
 
 ## SETTIN-2
@@ -21,6 +21,10 @@ parameters.
 
 `Settings::configure_mysql()` returns a `MySqlSettingsBuilder` with the same
 name/user/password/host/port and `database_params` options.
+
+For both server databases only the name and user are required. Without a password the
+connection string has none. The builders come from the `Settings::configure_*` functions or
+`Default`.
 
 ## SETTIN-4
 
@@ -72,7 +76,7 @@ empty one. Query parameters become `database_params`, except postgres `sslrootce
 `ssl_cert_file`. A sqlite URL takes no parameters. Every failure is `Error::Config` and no error
 message includes the URL.
 
-`PostgresSettingsBuilder::database_url` and `MySqlSettingsBuilder::database_url` fill the
+`database_url` on each settings builder fills the
 connection fields from a URL at `build()`. A value set by another builder method overrides the
 URL's regardless of call order, and a URL for a different backend is `Error::Config`.
 
@@ -86,6 +90,19 @@ characters, not starting with a digit; postgres also accepts `schema.table` with
 that form. Any other name is `Error::Config` from `build()` or `Settings::from_file`. The
 advisory lock is per table (LOCK-9).
 
+## SETTIN-10
+
+`Debug` output of `Settings`, `Config`, the settings builders, and `SettingsFileInitializer`
+shows `<redacted>` for the password, a builder's `database_url`, and any `database_params`
+value whose key contains `pass`.
+
+## SETTIN-11
+
+`Settings` has accessors for what it connects to: `database_type()`, `database_path()` (sqlite,
+as set), `database_name()`, `database_user()`, `database_host()` and `database_port()` (servers;
+the default when unset), `migration_location()` (as set), and `migrations_table()`. One that
+does not apply to the database is `None`. `Config::settings()` returns the settings.
+
 Coverage: `migrant_lib/tests/server_dbs.rs`, `sqlite.rs`; unit tests in
 `migrant_lib/src/config/builders.rs`. SETTIN-8: unit tests in
 `migrant_lib/src/config/database_url.rs` and `builders.rs`; `server_dbs.rs` runs
@@ -93,4 +110,5 @@ Coverage: `migrant_lib/tests/server_dbs.rs`, `sqlite.rs`; unit tests in
 (`a_custom_migrations_table_holds_the_bookkeeping` and neighbors), the custom-table phases of
 `server_dbs.rs`, and unit tests in `settings.rs` and `drivers/mod.rs`. SETTIN-7: `migrant_lib/tests/pg_tls.rs` against a TLS
 server from `migrant_lib/tls-postgres.sh` (both backends, and `postgres` without TLS), and unit
-tests in `migrant_lib/src/drivers/pg_tls.rs`.
+tests in `migrant_lib/src/drivers/pg_tls.rs`. SETTIN-10 and SETTIN-11: unit tests in `settings.rs`
+and `builders.rs`, and `migrant_lib/tests/consumer_api.rs`.

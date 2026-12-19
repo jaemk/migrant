@@ -13,11 +13,8 @@ example.
 
 This should be run with `cargo run --example migrant_cli_compatible --features sqlite`
 */
-use migrant_lib::config::SqliteSettingsBuilder;
-use migrant_lib::Config;
+use migrant_lib::{Config, Settings};
 use std::env;
-// use migrant_lib::config::PostgresSettingsBuilder;
-// use migrant_lib::config::MySqlSettingsBuilder;
 
 fn print_statuses(config: &Config) -> Result<(), migrant_lib::Error> {
     for status in config.migration_statuses()? {
@@ -33,28 +30,28 @@ fn run() -> Result<(), migrant_lib::Error> {
         None => {
             let path = Config::init_in(&dir)
                 .with_sqlite_options(
-                    SqliteSettingsBuilder::empty()
+                    Settings::configure_sqlite()
                         .database_path("db/db.db")
                         .migration_location("migrations/managed"),
                 )
                 // .with_postgres_options(
-                //     PostgresSettingsBuilder::empty()
+                //     Settings::configure_postgres()
                 //         .database_name("testing")
                 //         .database_user("testing")
                 //         .database_password("testing")
                 //         .database_host("localhost")
                 //         .database_port(5432)
                 //         .database_params(&[("port", "5432"), ("sslmode", "disable")])
-                //         .migration_location("migrations/managed")?)
+                //         .migration_location("migrations/managed"))
                 // .with_mysql_options(
-                //     MySqlSettingsBuilder::empty()
+                //     Settings::configure_mysql()
                 //         .database_name("testing")
                 //         .database_user("testing")
                 //         .database_password("pass")
                 //         .database_host("localhost")
                 //         .database_port(3306)
                 //         .database_params(&[("prefer_socket", "true")])
-                //         .migration_location("migrations/managed")?)
+                //         .migration_location("migrations/managed"))
                 .initialize()?;
             Config::from_settings_file(&path)?.setup()?;
             println!(
