@@ -169,7 +169,8 @@ wrap the call, and the last use of the `Config`, in
 Every fallible call returns `migrant_lib::Error`, a `#[non_exhaustive]` enum with
 `is_*` predicates. A migration that fails aborts the run with
 `Error::MigrationFailed { tag, direction, source }`, where `source` is the
-migration's own error. `driver_error()` reaches the database driver's error
+migration's own error. The message has the database's own, with the detail, hint,
+and line number that postgres reports. `driver_error()` reaches the database driver's error
 through it, e.g:
 
 ```rust

@@ -1382,7 +1382,7 @@ fn new_rejects_invalid_tag() {
         .args(["new", "Bad_Tag!"])
         .assert()
         .failure()
-        .stderr(contains("TagError: invalid tag `Bad_Tag!`"));
+        .stderr(contains("TagError: `Bad_Tag!`: tags may only contain"));
 }
 
 // CLIMIG-4: `--fake` records the migration without running its SQL.

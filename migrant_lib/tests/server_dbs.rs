@@ -373,6 +373,9 @@ fn postgres_end_to_end() {
     // driver-handle phase, also against the same database
     assert_pg_client_runs_in_the_migrators_transaction(&conn_str, &settings);
     drop_pg_migration_table(&conn_str);
+    // error-message phase, also against the same database
+    assert_pg_errors_have_detail(&conn_str, &settings);
+    drop_pg_migration_table(&conn_str);
     // transaction-safety phases, also against the same database
     assert_pg_ended_transaction_fails(&conn_str, &settings);
     drop_pg_migration_table(&conn_str);
@@ -474,6 +477,76 @@ fn assert_pg_client_runs_in_the_migrators_transaction(conn_str: &str, settings: 
     assert!(table_exists(&mut client));
 
     client.batch_execute("drop table pg_handle;").unwrap();
+}
+
+/// ERRORH-6: a failed migration's message has what the server said about it,
+/// whether the migrator or a function migration ran the SQL, and so does a
+/// failed connection's.
+#[cfg(feature = "postgres")]
+fn assert_pg_errors_have_detail(conn_str: &str, settings: &Settings) {
+    use migrant_lib::{BoxError, ConnConfig, FnMigration, Migratable};
+
+    let fail = |migration: Box<dyn Migratable>, force| {
+        let config = Config::with_settings(settings.clone())
+            .use_migrations(&[migration])
+            .unwrap();
+        Migrator::with_config(&config).force(force).apply()
+    };
+    let duplicate = "create temp table pg_detail (n integer primary key);\n\
+                     insert into pg_detail values (1), (1);";
+    let embedded = |sql| EmbeddedMigration::with_tag("bad").up(sql).boxed();
+
+    let err = fail(
+        embedded("-- \u{e9}\r\nselect 1;\nselect * fro pg_detail;"),
+        ForceMode::Off,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "MigrationFailed: `bad` (Up): ERROR: syntax error at or near \"fro\" (line 3)"
+    );
+    let driver = err.driver_error().unwrap();
+    assert!(driver.downcast_ref::<postgres::Error>().is_some());
+
+    let err = fail(embedded(duplicate), ForceMode::Off).unwrap_err();
+    let detail = "\nDETAIL: Key (n)=(1) already exists.";
+    assert!(err.to_string().ends_with(detail), "{err}");
+    let err = fail(
+        embedded("do $$ begin raise exception 'no' using hint = 'try yes'; end $$;"),
+        ForceMode::Off,
+    )
+    .unwrap_err();
+    let context = "ERROR: no\nHINT: try yes\nCONTEXT: PL/pgSQL function";
+    assert!(err.to_string().contains(context), "{err}");
+
+    // The function returns the driver's own error.
+    fn insert_duplicate(conn: ConnConfig) -> Result<(), BoxError> {
+        conn.with_postgres_client(|client| {
+            client.batch_execute("create temp table pg_detail (n integer primary key);")?;
+            client.execute("insert into pg_detail values (1), (1)", &[])?;
+            Ok(())
+        })
+    }
+    let function = || {
+        FnMigration::with_tag("bad")
+            .up(insert_duplicate)
+            .in_transaction()
+            .boxed()
+    };
+    let err = fail(function(), ForceMode::Off).unwrap_err();
+    assert!(err.to_string().ends_with(detail), "{err}");
+    let report = fail(function(), ForceMode::AcceptFailures).unwrap();
+    let message = report.entries()[0].error().unwrap();
+    assert!(message.ends_with(detail), "{message}");
+
+    let mut url = url::Url::parse(conn_str).unwrap();
+    url.set_path("/no_such_db");
+    let err = Config::with_settings(Settings::from_url(url.as_str()).unwrap())
+        .setup()
+        .unwrap_err();
+    assert!(err.is_config(), "{err:?}");
+    let reason = "database \"no_such_db\" does not exist";
+    assert!(err.to_string().contains(reason), "{err}");
 }
 
 /// TXN-6, TXN-9: a migration that ends the migrator's transaction fails and

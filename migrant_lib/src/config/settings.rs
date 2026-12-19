@@ -170,7 +170,8 @@ impl ServerSettings {
             port = port,
             db_name = encode(&self.database_name),
         );
-        let mut url = url::Url::parse(&s)?;
+        let mut url = url::Url::parse(&s)
+            .map_err(|e| err!(Config, "Invalid database connection settings: {}", e))?;
         if let Some(ref params) = self.database_params {
             if !params.is_empty() {
                 let mut pairs = url.query_pairs_mut();
