@@ -169,6 +169,16 @@ needs a repair. `--no-confirm`/`-y` doesn't ask, `--dry-run` only lists, and `--
 `--lock-timeout` are as for `apply`. Any answer but `y` changes nothing and exits with status 1.
 Coverage: `repair_accepts_changes_and_forgets_deleted_migrations`.
 
+## CLIMIG-19
+
+`migrant apply --dry-run --sql` prints the SQL that the run would execute in place of the list of
+migrations, in order, as a script for the database's client. Each migration starts with a comment
+naming it, has its last statement ended with `;`, and is between `begin;` and `commit;` if the run
+would wrap it in a transaction. The script doesn't have migrant's own statements, so running it does
+not record the migrations. With nothing to run it is only a comment. `--sql` without `--dry-run`, or
+with `--format`, is a usage error. Coverage: `apply_dry_run_sql_prints_a_script`,
+`scripts_end_their_last_statement`.
+
 ## CLIMIG-7
 
 `apply` and `redo` accept `--allow-unknown-tags`, `--allow-out-of-order`, and

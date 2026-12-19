@@ -2491,6 +2491,62 @@ fn recipe_adopting_an_existing_database() {
     run(&["status", "--check"]).success();
 }
 
+// CLIMIG-19: the script has the SQL the run would execute, and running it by
+// hand and recording it is the same as the run.
+#[test]
+fn apply_dry_run_sql_prints_a_script() {
+    let dir = sqlite_project();
+    let run = |args: &[&str]| migrant().current_dir(dir.path()).args(args).assert();
+    let script = |args: &[&str]| {
+        let assert = run(args).success();
+        String::from_utf8(assert.get_output().stdout.clone()).expect("utf8 stdout")
+    };
+    let (users, drop_users) = ("create table users (id integer)", "drop table users;");
+    raw_migration(dir.path(), "20260101000000", "users", users, drop_users);
+    let compact = "-- migrant:no-transaction\nvacuum;\n";
+    raw_migration(
+        dir.path(),
+        "20260102000000",
+        "compact",
+        compact,
+        "-- none\n",
+    );
+    let up = script(&["apply", "--dry-run", "--sql"]);
+    assert_eq!(
+        up,
+        "-- apply: 20260101000000_users\n\
+         begin;\n\
+         create table users (id integer)\n\
+         ;\n\
+         commit;\n\
+         \n\
+         -- apply: 20260102000000_compact\n\
+         -- migrant:no-transaction\n\
+         vacuum;\n"
+    );
+
+    // docs/src/recipes.md: have someone else run the SQL
+    execute_sql(dir.path(), &up);
+    run(&["apply", "--fake"]).success();
+    run(&["status", "--check"]).success();
+    assert_eq!(
+        script(&["apply", "--dry-run", "--sql"]),
+        "-- Nothing to apply\n"
+    );
+
+    let down = script(&["apply", "--down", "--all", "--dry-run", "--sql"]);
+    assert!(
+        down.starts_with("-- revert: 20260102000000_compact\n"),
+        "{down}"
+    );
+    execute_sql(dir.path(), &down);
+    run(&["apply", "--down", "--all", "--fake"]).success();
+    run(&["apply"]).success();
+
+    run(&["apply", "--sql"]).code(2);
+    run(&["apply", "--dry-run", "--sql", "--format", "json"]).code(2);
+}
+
 // docs/src/recipes.md: converted from another tool, the applied migrations are
 // recorded, and a migration for a later change runs.
 #[test]

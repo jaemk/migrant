@@ -155,6 +155,29 @@ initContainers:
           secretKeyRef: { name: app-database, key: url }
 ```
 
+## Have someone else run the SQL
+
+When only a DBA may change the schema, or reviews the SQL first, print what
+`apply` would execute on that database:
+
+```sh
+migrant apply --dry-run --sql > changes.sql
+```
+
+After they have run all of it, record the migrations, with the same files as the
+script was printed from:
+
+```sh
+migrant apply --fake
+```
+
+Add `--to TAG` to both for only a part of the migrations. Printing only reads the
+database, and recording needs write access to the migrations table.
+
+The script is for `psql`, `sqlite3`, or `mysql`. Have the client stop at the first
+error (`psql -v ON_ERROR_STOP=1`, `sqlite3 -bail`). A MySQL procedure or trigger
+whose body has a `;` needs `delimiter` lines around it.
+
 ## Apply migrations when an application starts
 
 Embed the migrations in the binary and apply them before serving. `apply_async`

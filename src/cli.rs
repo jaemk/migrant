@@ -341,6 +341,17 @@ pub fn build_cli() -> Command {
                              running or recording them",
                         ),
                 )
+                .arg(
+                    Arg::new("sql")
+                        .long("sql")
+                        .action(ArgAction::SetTrue)
+                        .requires("dry-run")
+                        .conflicts_with("format")
+                        .help(
+                            "With `--dry-run`, print the SQL that the run would execute, as a \
+                             script. It doesn't record the migrations",
+                        ),
+                )
                 .arg(format_arg(RUN_FORMAT_HELP))
                 .arg(no_sync_arg())
                 .arg(lock_timeout_arg())

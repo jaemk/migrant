@@ -285,6 +285,67 @@ pub fn print_plan(plan: &Run) {
     }
 }
 
+/// Print the SQL of an `apply --dry-run --sql` plan, as a script for the
+/// database's own client
+pub fn print_plan_sql(config: &Config, plan: &Run) -> Result<()> {
+    let verb = match plan.direction {
+        Direction::Up => "apply",
+        _ => "revert",
+    };
+    if plan.entries.is_empty() {
+        println!("-- Nothing to {}", verb);
+    }
+    let migrations = migrant_lib::discover_migrations(config.migration_location()?)?;
+    for (i, entry) in plan.entries.iter().enumerate() {
+        let migration = migrations
+            .iter()
+            .find(|m| m.tag() == entry.tag())
+            .ok_or_else(|| format!("`{}` was deleted while it was planned", entry.tag()))?;
+        let path = match plan.direction {
+            Direction::Up => migration.up_path(),
+            _ => migration.down_path(),
+        };
+        // Without a file there is nothing to run, which the plan allowed.
+        let sql = match path {
+            Some(path) => {
+                fs::read_to_string(path).map_err(|e| format!("{}: {}", path.display(), e))?
+            }
+            None => String::new(),
+        };
+        if i > 0 {
+            println!();
+        }
+        println!("-- {}: {}", verb, entry.tag());
+        print!(
+            "{}",
+            script(&sql, migration.use_transaction(plan.direction))
+        );
+    }
+    Ok(())
+}
+
+/// `sql` as a part of a script: its last statement ended, and in a transaction
+/// if it runs in one
+fn script(sql: &str, transaction: bool) -> String {
+    let sql = sql.strip_prefix('\u{feff}').unwrap_or(sql).trim();
+    let last = sql
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with("--"));
+    // Only a comment has nothing to end, and one can follow the `;`.
+    let ended = last.is_none_or(|line| {
+        let code = line.rsplit_once("--").map_or(line, |(code, _)| code);
+        line.ends_with(';') || code.trim_end().ends_with(';')
+    });
+    let end = if ended { "" } else { "\n;" };
+    if transaction {
+        format!("begin;\n{sql}{end}\ncommit;\n")
+    } else {
+        format!("{sql}{end}\n")
+    }
+}
+
 /// Check the migrations in `dir` without a database, printing every problem.
 ///
 /// A problem is what would make a run fail, and an `up.sql` that was never
@@ -783,6 +844,24 @@ mod tests {
 
     fn has_env(spec: &ShellCommandSpec, key: &str) -> bool {
         spec.envs.iter().any(|(k, v)| k == key && v == RAW_PASSWORD)
+    }
+
+    #[test]
+    fn scripts_end_their_last_statement() {
+        for (sql, transaction, expected) in [
+            ("select 1;\n", true, "begin;\nselect 1;\ncommit;\n"),
+            ("\u{feff}select 1", true, "begin;\nselect 1\n;\ncommit;\n"),
+            (
+                "select 1 -- one\n-- done\n",
+                false,
+                "select 1 -- one\n-- done\n;\n",
+            ),
+            ("select 1;\n\n-- done", false, "select 1;\n\n-- done\n"),
+            ("select 1; -- done", false, "select 1; -- done\n"),
+            ("-- nothing", false, "-- nothing\n"),
+        ] {
+            assert_eq!(script(sql, transaction), expected, "{sql:?}");
+        }
     }
 
     #[test]
