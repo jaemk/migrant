@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.0-rc.7]
 ### Added
 - `status`, `list`, and `tui` show applied migrations that are not in the migrations directory,
   marked `[!]`, and annotate ones applied out of order. `status --format json` has `missing` and
@@ -32,6 +32,7 @@
   install one with the missing feature
 
 ### Changed
+- Update `migrant_lib` to 1.0.0-rc.7. See the migrant_lib changelog
 - The Docker image's entrypoint is `migrant`, so `docker run jaemk/migrant migrant apply` is now
   `docker run jaemk/migrant apply`. It runs as user 10001 instead of root, in `/project`
 - Postgres and mysql connections use TLS when the server offers it, without verifying the

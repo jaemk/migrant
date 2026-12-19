@@ -57,7 +57,7 @@ Add `migrant_lib` to your project and enable a backend feature. See
 
 ```toml
 [dependencies]
-migrant_lib = { version = "1.0.0-rc.6", features = ["postgres-native-tls"] }
+migrant_lib = { version = "1.0.0-rc.7", features = ["postgres-native-tls"] }
 ```
 
 Next: the [Quickstart](quickstart.md).

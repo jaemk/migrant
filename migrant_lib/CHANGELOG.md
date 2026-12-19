@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.0-rc.7]
 ### Added
 - `Config::applied_migrations()` returns the migrations the database records as applied, in the
   order they were applied, as `AppliedMigration`s (`tag()`, `applied_at()`, `checksum()`,
