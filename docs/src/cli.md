@@ -58,15 +58,16 @@ command.
   counts. `--format text` (the default) prints a summary line plus a
   `[✓]`/`[ ]`/`[~]`/`[!]` row per migration; `--format json` prints the same
   data as JSON for scripting:
-  `{ total, applied, pending, drifted, missing, out_of_order, migrations: [{ tag,
-  applied, repeatable, pending, drifted, missing, out_of_order, applied_at,
-  checksum, recorded_checksum }] }`, with `applied_at` in unix seconds. `pending`
+  `{ schema_version, total, applied, pending, drifted, missing, out_of_order,
+  migrations: [{ tag, applied, repeatable, pending, drifted, missing,
+  out_of_order, applied_at, checksum, recorded_checksum }] }`, with `applied_at` in unix seconds and
+  `schema_version` 1 until a field is removed or changes meaning. `pending`
   means the next `apply` runs it. A repeatable migration is annotated, and marked
   `[~]` when it is due to re-run (counted as both applied and pending). An
   applied migration whose SQL changed is annotated `(changed since applied)`, and
   one applied while an earlier migration is not, `(applied out of order)`. An
   applied migration that is not in the migrations directory is listed last,
-  marked `[!]`. `--check` exits with status 2 when anything is pending or `apply`
+  marked `[!]`. `--check` exits with status 3 when anything is pending or `apply`
   would fail one of its consistency checks, for CI and deploy gates.
 
 `migrant apply [--down] [--step <N> | --all] [--to <TAG>] [--dry-run] [--force[=<mode>]] [--fake] [--no-sync | --lock-timeout <SECS>] [--rerun-repeatable] [--allow-unknown-tags] [--allow-out-of-order] [--allow-checksum-mismatch] [--allow-empty-down]`
@@ -82,8 +83,9 @@ command.
   `--force` continues past a failed migration: bare `--force` (or
   `--force=accept-failures`) records the failed migration as applied anyway, so
   it is not retried on later runs; `--force=skip-failures` leaves it unrecorded
-  and retries it on the next run. `--fake` records the migration as (un)applied
-  without running its SQL. `--no-sync` disables the cross-process advisory lock
+  and retries it on the next run. That applies later migrations ahead of it, so
+  it requires `--allow-out-of-order`, as does the next run. `--fake` records the
+  migration as (un)applied without running its SQL. `--no-sync` disables the cross-process advisory lock
   that is otherwise on by default for PostgreSQL/MySQL; use it when migrations
   are already serialized by an external mechanism. `--lock-timeout SECS` fails
   the run, applying nothing, when another run holds that lock for longer than
@@ -134,6 +136,16 @@ command.
   `migrant self completions fish --path ~/.config/fish/completions/migrant.fish`.
   The older `migrant self bash-completions [install [--path <path>]]` still
   works.
+
+## Exit status
+
+| status | meaning |
+| --- | --- |
+| 0 | success, including a run with nothing to do |
+| 1 | an error, printed to stderr |
+| 2 | invalid arguments |
+| 3 | `status --check` found a database that is not up to date |
+| 4 | a migration failed and `--force` continued past it |
 
 ## Behavior worth knowing
 

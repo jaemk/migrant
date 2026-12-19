@@ -13,9 +13,17 @@ mod tui;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-/// Exit with this status and no error message
+/// Exit with this status and no error message. An error exits with 1, and clap
+/// exits with 2 for invalid arguments.
 #[derive(Debug)]
 struct Exit(i32);
+
+impl Exit {
+    /// `status --check` found a database that is not up to date
+    const NOT_CURRENT: Exit = Exit(3);
+    /// A migration failed and `--force` continued past it
+    const FORCED_FAILURES: Exit = Exit(4);
+}
 
 impl std::fmt::Display for Exit {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -158,7 +166,7 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
                 _ => println!("{}", report.render_text()),
             }
             if matches.get_flag("check") && !report.is_current() {
-                return Err(Exit(2).into());
+                return Err(Exit::NOT_CURRENT.into());
             }
         }
         Some(("new", matches)) => {
@@ -225,9 +233,12 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             if matches.get_flag("dry-run") {
                 commands::print_plan(&migrator.plan()?);
             } else {
-                output::apply(migrator, quiet)?;
+                let report = output::apply(migrator, quiet)?;
                 if !quiet {
                     commands::list(&config.reload()?)?;
+                }
+                if output::has_failures(&report) {
+                    return Err(Exit::FORCED_FAILURES.into());
                 }
             }
         }
@@ -262,7 +273,7 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
                 .allow_out_of_order(allow_out_of_order)
                 .allow_checksum_mismatch(allow_checksum_mismatch)
                 .allow_empty_down(matches.get_flag("allow-empty-down"));
-            output::apply(down, quiet)?;
+            let down = output::apply(down, quiet)?;
             let config = config.reload()?;
             if !quiet {
                 commands::list(&config)?;
@@ -276,9 +287,12 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
                 .allow_unknown_tags(allow_unknown_tags)
                 .allow_out_of_order(allow_out_of_order)
                 .allow_checksum_mismatch(allow_checksum_mismatch);
-            output::apply(up, quiet)?;
+            let up = output::apply(up, quiet)?;
             if !quiet {
                 commands::list(&config.reload()?)?;
+            }
+            if output::has_failures(&down) || output::has_failures(&up) {
+                return Err(Exit::FORCED_FAILURES.into());
             }
         }
         Some(("shell", _)) => {
@@ -341,8 +355,6 @@ fn warn_redo_skips_repeatable(config: &migrant_lib::Config, rerun_repeatable: bo
     Ok(())
 }
 
-/// Map the optional-valued `--force[=<mode>]` flag to a `ForceMode`.
-/// Bare `--force` carries the default-missing-value `accept-failures`.
 /// Apply `--lock-timeout SECS` when given
 fn lock_timeout(migrator: Migrator, matches: &clap::ArgMatches) -> Migrator {
     match matches.get_one::<u64>("lock-timeout") {
@@ -351,6 +363,8 @@ fn lock_timeout(migrator: Migrator, matches: &clap::ArgMatches) -> Migrator {
     }
 }
 
+/// Map the optional-valued `--force[=<mode>]` flag to a `ForceMode`.
+/// Bare `--force` carries the default-missing-value `accept-failures`.
 fn force_mode(matches: &clap::ArgMatches) -> Result<ForceMode> {
     Ok(match matches.get_one::<String>("force") {
         None => ForceMode::Off,

@@ -14,8 +14,15 @@
   directory. It was dropped
 - `-q`/`--quiet` prints only errors and the output a command is for. `-v`/`--verbose` adds debug
   messages, and `-vv` the database drivers'
+- `status --format json` has a `schema_version`, now 1. Adding a field doesn't change it
 
 ### Changed
+- `status --check` exits with status 3 when the database is not up to date. 2 is also what invalid
+  arguments exit with
+- `apply` and `redo` exit with status 4 when a migration failed and `--force` continued past it. They
+  exited with 0
+- `--force=skip-failures` requires `--allow-out-of-order`, since it applies later migrations ahead of
+  the failed one and the next run then needs that flag
 - `apply` and `redo` print each migration's tag as `Applying: <tag>  ✓` (or `Reverting`,
   `Re-applying`), instead of the path of its file. A failure that `--force` continues past is
   printed to stderr
@@ -30,7 +37,7 @@
   comment is enough to say there is nothing to undo
 - Only directories directly in the migrations directory are migrations. They were found at any
   depth; a `.sql` file nested deeper is now an error
-- `status --check` exits with status 2 for an applied migration that is not in the migrations
+- `status --check` also fails for an applied migration that is not in the migrations
   directory, which makes `apply` fail. It reported such a database as up to date
 - A migration whose only change is its line endings (`\r\n` or `\n`) or a leading byte-order mark
   is no longer a checksum mismatch. See the upgrading guide for migrations an earlier release

@@ -29,7 +29,7 @@ a single step unless `--step N` is also given; `--fake` marks migrations applied
 without executing their SQL. `--force[=<mode>]` continues past failed migrations: bare
 `--force` (or `--force=accept-failures`) records a failed migration as applied so it is not
 retried; `--force=skip-failures` leaves it unrecorded, skips it for the rest of the run, and
-retries it on the next run.
+retries it on the next run, and is a usage error without `--allow-out-of-order` (MIGRATOR-3).
 
 ## CLIMIG-8
 
@@ -72,19 +72,28 @@ managed ones (LIBRAR-15) is listed after them, marked `[!]` with
 `(applied, not in migrations)`. The summary line reports the drifted, missing, and
 out-of-order counts only when they are non-zero. `--format json` prints the same data as
 pretty-printed JSON
-(`{ total, applied, pending, drifted, missing, out_of_order, migrations: [{ tag, applied,
-repeatable, pending, drifted, missing, out_of_order, applied_at, checksum,
-recorded_checksum }] }`, `applied_at` in unix seconds) for scripting. `--check` prints the
-report as usual, then exits with status 2 (and no error message) when a migration is pending,
+(`{ schema_version, total, applied, pending, drifted, missing, out_of_order, migrations:
+[{ tag, applied, repeatable, pending, drifted, missing, out_of_order, applied_at, checksum,
+recorded_checksum }] }`, `applied_at` in unix seconds) for scripting. `schema_version` is 1, and
+changes only when a field is removed or changes meaning. `--check` prints the
+report as usual, then exits with status 3 (and no error message) when a migration is pending,
 drifted, out of order, or missing, except a missing repeatable one, which runs ignore
 (REPEAT-5); other failures still exit 1. `status`, `list`, and `tui` render rows through
-`StatusRow`. Coverage: `status_check_exits_2_when_out_of_date`,
+`StatusRow`. Coverage: `status_check_exits_3_when_out_of_date`,
 `status_and_list_show_an_applied_migration_that_is_missing`.
 
 ## CLIMIG-11
 
 `list`, `status`, `apply`, and `redo` warn on stderr when the migrations directory doesn't
 exist, and otherwise treat it as empty. Coverage: `migrations_directory_problems_are_reported`.
+
+## CLIMIG-14
+
+Exit status: 0 for success (including nothing to do), 1 for an error, 2 for invalid arguments, 3
+when `status --check` finds a database that is not up to date, and 4 when an `apply` or either half
+of a `redo` continued past a failed migration under `--force`, after the run completes. 3 and 4
+print no further error message. Coverage: `status_check_exits_3_when_out_of_date`,
+`force_modes_through_the_cli`, `run_output_and_verbosity`.
 
 ## CLIMIG-13
 
