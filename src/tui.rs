@@ -1,8 +1,12 @@
 /*!
 Interactive terminal UI for viewing and applying migrations
 */
+use std::fs;
+use std::path::Path;
+use std::time::{Duration, SystemTime};
+
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use migrant_lib::{Config, Direction, MigrationStatus, Migrator};
+use migrant_lib::{Config, Direction, FileMigration, MigrationStatus, Migrator};
 use ratatui::layout::{Constraint, Layout};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -10,6 +14,16 @@ use ratatui::widgets::{Block, List, ListItem, ListState, Paragraph, Wrap};
 use ratatui::{DefaultTerminal, Frame};
 
 use crate::status::StatusRow;
+
+/// How long a run waits for another one's lock. The interface is frozen
+/// meanwhile.
+const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Terminal width from which the detail pane is beside the list, not below it
+const WIDE: u16 = 110;
+
+const HELP: &str = "u: apply next  d: revert last  a: apply all  D: revert all  \
+                    t: apply or revert to selected  r: refresh  PgUp/PgDn: scroll  q: quit";
 
 pub fn run(config: &Config) -> super::Result<()> {
     use std::io::IsTerminal;
@@ -30,11 +44,34 @@ pub fn run(config: &Config) -> super::Result<()> {
     res
 }
 
+/// A run to make
+#[derive(Debug, Clone)]
+struct Job {
+    direction: Direction,
+    extent: Extent,
+}
+
+#[derive(Debug, Clone)]
+enum Extent {
+    One,
+    All,
+    /// Through this tag going up, or back to it going down
+    To(String),
+}
+
 struct App {
     config: Config,
     statuses: Vec<MigrationStatus>,
+    /// The migrations directory's files, for the detail pane
+    files: Vec<FileMigration>,
     list_state: ListState,
+    detail_scroll: u16,
     message: String,
+    /// A run to make if the next key confirms it
+    confirm: Option<Job>,
+    /// A run to make once the message about it is on the screen
+    job: Option<Job>,
+    lock_timeout: Duration,
     quit: bool,
 }
 
@@ -47,10 +84,15 @@ impl App {
             list_state.select(Some(0));
         }
         Ok(Self {
+            files: migration_files(&config),
             config,
             statuses,
             list_state,
+            detail_scroll: 0,
             message: String::from("Ready"),
+            confirm: None,
+            job: None,
+            lock_timeout: LOCK_TIMEOUT,
             quit: false,
         })
     }
@@ -58,6 +100,14 @@ impl App {
     fn run(&mut self, terminal: &mut DefaultTerminal) -> super::Result<()> {
         while !self.quit {
             terminal.draw(|frame| self.render(frame))?;
+            if self.job.is_some() {
+                self.run_job();
+                // Keys pressed while it ran were not meant for what is shown now.
+                while event::poll(Duration::ZERO)? {
+                    event::read()?;
+                }
+                continue;
+            }
             if let Event::Key(key) = event::read()? {
                 if key.kind == KeyEventKind::Press {
                     self.handle_key(key);
@@ -68,18 +118,65 @@ impl App {
     }
 
     fn handle_key(&mut self, key: KeyEvent) {
+        if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            self.quit = true;
+            return;
+        }
+        if let Some(job) = self.confirm.take() {
+            match key.code {
+                KeyCode::Char('y' | 'Y') => self.start(job),
+                _ => self.message = "Cancelled".to_string(),
+            }
+            return;
+        }
         match key.code {
             KeyCode::Char('q') | KeyCode::Esc => self.quit = true,
-            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => self.quit = true,
             KeyCode::Char('j') | KeyCode::Down => self.select_next(),
             KeyCode::Char('k') | KeyCode::Up => self.select_previous(),
-            KeyCode::Char('u') => self.apply(Direction::Up, false),
-            KeyCode::Char('d') => self.apply(Direction::Down, false),
-            KeyCode::Char('a') => self.apply(Direction::Up, true),
-            KeyCode::Char('D') => self.apply(Direction::Down, true),
+            KeyCode::PageDown => self.detail_scroll = self.detail_scroll.saturating_add(5),
+            KeyCode::PageUp => self.detail_scroll = self.detail_scroll.saturating_sub(5),
+            KeyCode::Char('u') => self.start(Job {
+                direction: Direction::Up,
+                extent: Extent::One,
+            }),
+            KeyCode::Char('d') => self.start(Job {
+                direction: Direction::Down,
+                extent: Extent::One,
+            }),
+            KeyCode::Char('a') => self.ask(Job {
+                direction: Direction::Up,
+                extent: Extent::All,
+            }),
+            KeyCode::Char('D') => self.ask(Job {
+                direction: Direction::Down,
+                extent: Extent::All,
+            }),
+            KeyCode::Char('t') => {
+                if let Some(selected) = self.selected() {
+                    self.ask(Job {
+                        direction: if selected.applied() {
+                            Direction::Down
+                        } else {
+                            Direction::Up
+                        },
+                        extent: Extent::To(selected.tag().to_string()),
+                    });
+                }
+            }
             KeyCode::Char('r') => self.refresh("Refreshed"),
             _ => {}
         }
+    }
+
+    fn selected(&self) -> Option<&MigrationStatus> {
+        self.statuses.get(self.list_state.selected()?)
+    }
+
+    fn select(&mut self, index: usize) {
+        if self.list_state.selected() != Some(index) {
+            self.detail_scroll = 0;
+        }
+        self.list_state.select(Some(index));
     }
 
     fn select_next(&mut self) {
@@ -90,7 +187,7 @@ impl App {
             Some(i) => (i + 1).min(self.statuses.len() - 1),
             None => 0,
         };
-        self.list_state.select(Some(next));
+        self.select(next);
     }
 
     fn select_previous(&mut self) {
@@ -101,68 +198,112 @@ impl App {
             .list_state
             .selected()
             .map_or(0, |i| i.saturating_sub(1));
-        self.list_state.select(Some(previous));
+        self.select(previous);
     }
 
-    fn apply(&mut self, direction: Direction, all: bool) {
-        let migrator = Migrator::with_config(&self.config).direction(direction);
-        let migrator = if all {
-            migrator.all()
-        } else {
-            migrator.step(1)
+    fn migrator(&self, job: &Job) -> Migrator {
+        let migrator = Migrator::with_config(&self.config)
+            .direction(job.direction)
+            .lock_timeout(self.lock_timeout);
+        match &job.extent {
+            Extent::One => migrator.step(1),
+            Extent::All => migrator.all(),
+            Extent::To(tag) => migrator.target(tag),
+        }
+    }
+
+    /// Ask to confirm `job`, saying what it would run
+    fn ask(&mut self, job: Job) {
+        let plan = match self.migrator(&job).plan() {
+            Ok(plan) => plan,
+            Err(e) => {
+                self.message = e.to_string();
+                return;
+            }
         };
-        let res = migrator.apply();
-        let message = match res {
-            Ok(report) if report.is_empty() => match direction {
-                Direction::Up => "No un-applied migrations".to_string(),
-                Direction::Down => "Nothing to un-apply".to_string(),
-            },
+        let Some(last) = plan.tags().last() else {
+            self.message = nothing_to_do(job.direction).to_string();
+            return;
+        };
+        let verb = match job.direction {
+            Direction::Up => "Apply",
+            Direction::Down => "Revert",
+        };
+        self.message = match plan.len() {
+            1 => format!("{} `{}`? [y/N]", verb, last),
+            n => format!("{} {} migrations, through `{}`? [y/N]", verb, n, last),
+        };
+        self.confirm = Some(job);
+    }
+
+    /// Run `job` after the next draw
+    fn start(&mut self, job: Job) {
+        self.message = match job.direction {
+            Direction::Up => "Applying...",
+            Direction::Down => "Reverting...",
+        }
+        .to_string();
+        self.job = Some(job);
+    }
+
+    fn run_job(&mut self) {
+        let Some(job) = self.job.take() else {
+            return;
+        };
+        let message = match self.migrator(&job).apply() {
+            Ok(report) if report.is_empty() => nothing_to_do(job.direction).to_string(),
             Ok(report) => {
                 let n = report.len();
                 format!(
-                    "Applied {} {} migration{}",
+                    "{} {} migration{}",
+                    match job.direction {
+                        Direction::Up => "Applied",
+                        Direction::Down => "Reverted",
+                    },
                     n,
-                    direction.to_string().to_lowercase(),
                     if n == 1 { "" } else { "s" }
                 )
             }
-            Err(e) => format!("{}", e),
+            Err(e) => e.to_string(),
         };
         self.refresh(&message);
     }
 
     fn refresh(&mut self, message: &str) {
-        match self.config.reload() {
-            Ok(config) => {
-                self.config = config;
-                match self.config.migration_statuses() {
-                    Ok(statuses) => {
-                        self.statuses = statuses;
-                        self.message = message.to_string();
-                    }
-                    Err(e) => self.message = format!("{}", e),
-                }
-            }
-            Err(e) => self.message = format!("{}", e),
-        }
+        self.message = match self.reload() {
+            Ok(()) => message.to_string(),
+            Err(e) => e.to_string(),
+        };
         // keep the selection in bounds
         match self.list_state.selected() {
-            Some(i) if !self.statuses.is_empty() => {
-                self.list_state.select(Some(i.min(self.statuses.len() - 1)));
-            }
-            Some(_) => self.list_state.select(None),
-            None if !self.statuses.is_empty() => self.list_state.select(Some(0)),
-            None => {}
+            _ if self.statuses.is_empty() => self.list_state.select(None),
+            Some(i) => self.select(i.min(self.statuses.len() - 1)),
+            None => self.select(0),
         }
     }
 
+    fn reload(&mut self) -> migrant_lib::Result<()> {
+        self.config = self.config.reload()?;
+        self.statuses = self.config.migration_statuses()?;
+        self.files = migration_files(&self.config);
+        Ok(())
+    }
+
     fn render(&mut self, frame: &mut Frame) {
-        let [header_area, list_area, footer_area] = Layout::vertical([
+        let width = frame.area().width.saturating_sub(2);
+        let message_height = wrapped_height(&self.message, width).min(8);
+        let [header_area, main_area, footer_area] = Layout::vertical([
             Constraint::Length(3),
             Constraint::Min(1),
-            Constraint::Length(4),
+            Constraint::Length(wrapped_height(HELP, width) + message_height + 2),
         ])
         .areas(frame.area());
+        let halves = if frame.area().width >= WIDE {
+            Layout::horizontal([Constraint::Fill(1), Constraint::Fill(1)])
+        } else {
+            Layout::vertical([Constraint::Fill(1), Constraint::Fill(1)])
+        };
+        let [list_area, detail_area] = halves.areas(main_area);
 
         let applied = self.statuses.iter().filter(|m| m.applied()).count();
         let header = Paragraph::new(Line::from(vec![
@@ -186,6 +327,7 @@ impl App {
                 let color = match mark {
                     '!' => Color::Red,
                     '~' => Color::Yellow,
+                    _ if row.drifted || row.out_of_order => Color::Yellow,
                     '✓' => Color::Green,
                     _ => Color::DarkGray,
                 };
@@ -202,17 +344,136 @@ impl App {
             .highlight_symbol("> ");
         frame.render_stateful_widget(list, list_area, &mut self.list_state);
 
-        let footer = Paragraph::new(vec![
-            Line::from(Span::styled(
-                "u: apply up  d: apply down  a: apply all up  D: apply all down  r: refresh  q: quit",
-                Style::new().fg(Color::DarkGray),
-            )),
-            Line::from(self.message.as_str()),
-        ])
-        .wrap(Wrap { trim: false })
-        .block(Block::bordered());
+        let detail = self.detail();
+        // Stop scrolling when the last line is at the top.
+        let last = u16::try_from(detail.len().saturating_sub(1)).unwrap_or(u16::MAX);
+        self.detail_scroll = self.detail_scroll.min(last);
+        let title = self.selected().map_or("", |s| s.tag()).to_string();
+        let detail = Paragraph::new(detail)
+            .scroll((self.detail_scroll, 0))
+            .block(Block::bordered().title(title));
+        frame.render_widget(detail, detail_area);
+
+        let mut footer = vec![Line::from(Span::styled(
+            HELP,
+            Style::new().fg(Color::DarkGray),
+        ))];
+        let message_style = if self.confirm.is_some() {
+            Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD)
+        } else {
+            Style::new()
+        };
+        footer.extend(
+            self.message
+                .lines()
+                .map(|line| Line::from(Span::styled(line, message_style))),
+        );
+        let footer = Paragraph::new(footer)
+            .wrap(Wrap { trim: false })
+            .block(Block::bordered());
         frame.render_widget(footer, footer_area);
     }
+
+    /// The selected migration's state and SQL
+    fn detail(&self) -> Vec<Line<'static>> {
+        let Some(status) = self.selected() else {
+            return vec![];
+        };
+        let mut lines = vec![];
+        lines.push(Line::from(match (status.applied(), status.applied_at()) {
+            (true, Some(at)) => format!("applied {}", ago(at, SystemTime::now())),
+            (true, None) => "applied".to_string(),
+            (false, _) => "not applied".to_string(),
+        }));
+        if status.drifted() {
+            for (name, checksum) in [
+                ("recorded checksum", status.recorded_checksum()),
+                ("current checksum ", status.checksum()),
+            ] {
+                lines.push(Line::from(format!("{}: {}", name, checksum.unwrap_or("-"))));
+            }
+        }
+        if let Some(files) = self.files.iter().find(|f| f.tag() == status.tag()) {
+            for path in [files.up_path(), files.down_path()].into_iter().flatten() {
+                lines.extend(file_lines(path));
+            }
+        }
+        lines
+    }
+}
+
+/// The files of the migrations directory. Reading `config`'s statuses reports
+/// any error in it.
+fn migration_files(config: &Config) -> Vec<FileMigration> {
+    if config.is_explicit() {
+        return vec![];
+    }
+    config
+        .migration_location()
+        .and_then(migrant_lib::discover_migrations)
+        .unwrap_or_default()
+}
+
+/// The contents of the file at `path`, under its name
+fn file_lines(path: &Path) -> Vec<Line<'static>> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let mut lines = vec![
+        Line::default(),
+        Line::from(Span::styled(
+            format!("-- {} --", name),
+            Style::new().fg(Color::DarkGray),
+        )),
+    ];
+    match fs::read_to_string(path) {
+        // A tab has no width in the terminal buffer.
+        Ok(sql) => lines.extend(sql.lines().map(|l| Line::from(l.replace('\t', "    ")))),
+        Err(e) => lines.push(Line::from(e.to_string())),
+    }
+    lines
+}
+
+fn nothing_to_do(direction: Direction) -> &'static str {
+    match direction {
+        Direction::Up => "Nothing to apply",
+        Direction::Down => "Nothing to revert",
+    }
+}
+
+/// How long before `now` the time `at` was, in its largest whole unit
+fn ago(at: SystemTime, now: SystemTime) -> String {
+    let secs = now.duration_since(at).unwrap_or_default().as_secs();
+    let (n, unit) = match secs {
+        0..60 => return "just now".to_string(),
+        60..3_600 => (secs / 60, "minute"),
+        3_600..86_400 => (secs / 3_600, "hour"),
+        _ => (secs / 86_400, "day"),
+    };
+    format!("{} {}{} ago", n, unit, if n == 1 { "" } else { "s" })
+}
+
+/// How many rows `text` takes when wrapped at words to `width`, or a little more
+fn wrapped_height(text: &str, width: u16) -> u16 {
+    let width = usize::from(width).max(1);
+    let rows = text
+        .lines()
+        .map(|line| {
+            let mut rows = 1;
+            let mut used = 0;
+            for word in line.split_inclusive(' ') {
+                let len = word.chars().count();
+                if used > 0 && used + word.trim_end().chars().count() > width {
+                    rows += 1;
+                    used = 0;
+                }
+                used += len;
+                // A word longer than a row is broken up.
+                rows += used.saturating_sub(1) / width;
+                used = used.saturating_sub(1) % width + 1;
+            }
+            rows
+        })
+        .sum::<usize>();
+    u16::try_from(rows.max(1)).unwrap_or(u16::MAX)
 }
 
 #[cfg(all(test, feature = "sqlite"))]
@@ -244,12 +505,22 @@ mod tests {
         KeyEvent::new(code, KeyModifiers::NONE)
     }
 
+    /// Press `code` and make the run it starts, as the event loop does
+    fn press(app: &mut App, code: KeyCode) {
+        app.handle_key(key(code));
+        app.run_job();
+    }
+
     fn applied_count(app: &App) -> usize {
         app.statuses.iter().filter(|m| m.applied()).count()
     }
 
     fn buffer_text(app: &mut App) -> String {
-        let mut terminal = Terminal::new(TestBackend::new(60, 16)).unwrap();
+        sized_buffer_text(app, 80, 24)
+    }
+
+    fn sized_buffer_text(app: &mut App, width: u16, height: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal.draw(|frame| app.render(frame)).unwrap();
         let buffer = terminal.backend().buffer().clone();
         let mut text = String::new();
@@ -274,7 +545,7 @@ mod tests {
         assert!(text.contains("[ ] create-users"));
         assert!(text.contains("[ ] create-posts"));
 
-        app.handle_key(key(KeyCode::Char('u')));
+        press(&mut app, KeyCode::Char('u'));
         let text = buffer_text(&mut app);
         assert!(text.contains("1/2 applied"));
         assert!(text.contains("[✓] create-users"));
@@ -312,35 +583,37 @@ mod tests {
         assert_eq!(0, applied_count(&app));
 
         // `d` with nothing applied reports there's nothing to do
-        app.handle_key(key(KeyCode::Char('d')));
-        assert_eq!("Nothing to un-apply", app.message);
+        press(&mut app, KeyCode::Char('d'));
+        assert_eq!("Nothing to revert", app.message);
 
         // `u` applies one up migration at a time
-        app.handle_key(key(KeyCode::Char('u')));
+        press(&mut app, KeyCode::Char('u'));
         assert_eq!(1, applied_count(&app));
-        assert_eq!("Applied 1 up migration", app.message);
-        app.handle_key(key(KeyCode::Char('u')));
+        assert_eq!("Applied 1 migration", app.message);
+        press(&mut app, KeyCode::Char('u'));
         assert_eq!(2, applied_count(&app));
 
         // `u` with everything applied reports completion
-        app.handle_key(key(KeyCode::Char('u')));
+        press(&mut app, KeyCode::Char('u'));
         assert_eq!(2, applied_count(&app));
-        assert_eq!("No un-applied migrations", app.message);
+        assert_eq!("Nothing to apply", app.message);
 
         // `D` un-applies everything
-        app.handle_key(key(KeyCode::Char('D')));
+        press(&mut app, KeyCode::Char('D'));
+        press(&mut app, KeyCode::Char('y'));
         assert_eq!(0, applied_count(&app));
-        assert_eq!("Applied 2 down migrations", app.message);
+        assert_eq!("Reverted 2 migrations", app.message);
 
         // `a` applies everything
-        app.handle_key(key(KeyCode::Char('a')));
+        press(&mut app, KeyCode::Char('a'));
+        press(&mut app, KeyCode::Char('y'));
         assert_eq!(2, applied_count(&app));
-        assert_eq!("Applied 2 up migrations", app.message);
+        assert_eq!("Applied 2 migrations", app.message);
 
         // `d` un-applies one down migration
-        app.handle_key(key(KeyCode::Char('d')));
+        press(&mut app, KeyCode::Char('d'));
         assert_eq!(1, applied_count(&app));
-        assert_eq!("Applied 1 down migration", app.message);
+        assert_eq!("Reverted 1 migration", app.message);
     }
 
     // TUI-4
@@ -391,5 +664,136 @@ mod tests {
             app.handle_key(quit_key);
             assert!(app.quit);
         }
+    }
+
+    // TUI-3
+    #[test]
+    fn runs_of_several_migrations_are_confirmed() {
+        let mut app = test_app();
+        for cancel in [KeyCode::Char('n'), KeyCode::Esc, KeyCode::Char('a')] {
+            press(&mut app, KeyCode::Char('a'));
+            assert_eq!(
+                "Apply 2 migrations, through `create-posts`? [y/N]",
+                app.message
+            );
+            press(&mut app, cancel);
+            assert_eq!("Cancelled", app.message);
+            assert_eq!(0, applied_count(&app));
+            assert!(!app.quit);
+        }
+
+        // `t` applies through the selected migration, or reverts what is after it.
+        press(&mut app, KeyCode::Char('t'));
+        assert_eq!("Apply `create-users`? [y/N]", app.message);
+        press(&mut app, KeyCode::Char('y'));
+        assert_eq!(1, applied_count(&app));
+        press(&mut app, KeyCode::Char('t'));
+        assert_eq!("Nothing to revert", app.message);
+        press(&mut app, KeyCode::Char('u'));
+        assert_eq!(2, applied_count(&app));
+        press(&mut app, KeyCode::Char('t'));
+        assert_eq!("Revert `create-posts`? [y/N]", app.message);
+        press(&mut app, KeyCode::Char('y'));
+        assert_eq!("Reverted 1 migration", app.message);
+        assert_eq!(1, applied_count(&app));
+    }
+
+    /// An app for a settings file in a new directory, with one migration
+    fn file_app() -> (tempfile::TempDir, App) {
+        let dir = tempfile::tempdir().unwrap();
+        let migration = dir.path().join("migrations/20200101000000_create-users");
+        fs::create_dir_all(&migration).unwrap();
+        let up = (0..40).fold(
+            "create table users (\n\tid integer\n);\n".to_string(),
+            |sql, n| format!("{sql}-- line {n}\n"),
+        );
+        fs::write(migration.join("up.sql"), up).unwrap();
+        fs::write(migration.join("down.sql"), "drop table users;\n").unwrap();
+        let settings = dir.path().join("Migrant.toml");
+        fs::write(
+            &settings,
+            "database_type = \"sqlite\"\ndatabase_path = \"db.db\"\nmigration_location = \"migrations\"\n",
+        )
+        .unwrap();
+        let app = App::new(&Config::from_settings_file(&settings).unwrap()).unwrap();
+        (dir, app)
+    }
+
+    // TUI-5
+    #[test]
+    fn the_detail_pane_shows_the_selected_migration() {
+        let (dir, mut app) = file_app();
+        let text = buffer_text(&mut app);
+        assert!(text.contains("not applied"), "{text}");
+        assert!(text.contains("-- up.sql --"), "{text}");
+        assert!(text.contains("    id integer"), "{text}");
+        press(&mut app, KeyCode::PageDown);
+        let text = buffer_text(&mut app);
+        assert!(!text.contains("-- up.sql --"), "{text}");
+        for _ in 0..30 {
+            press(&mut app, KeyCode::PageDown);
+        }
+        // The end of the file stays in view.
+        let text = buffer_text(&mut app);
+        assert!(text.contains("drop table users;"), "{text}");
+        for _ in 0..30 {
+            press(&mut app, KeyCode::PageUp);
+        }
+
+        press(&mut app, KeyCode::Char('u'));
+        let up = dir
+            .path()
+            .join("migrations/20200101000000_create-users/up.sql");
+        fs::write(up, "select 1;").unwrap();
+        press(&mut app, KeyCode::Char('r'));
+        // Beside the list in a wide terminal.
+        let text = sized_buffer_text(&mut app, 180, 16);
+        assert!(text.contains("applied just now"), "{text}");
+        let recorded = app.statuses[0].recorded_checksum().unwrap();
+        assert!(text.contains(recorded), "{text}");
+        assert!(text.contains("(changed since applied)"), "{text}");
+    }
+
+    // TUI-6
+    #[test]
+    fn a_held_lock_is_an_error() {
+        let (dir, mut app) = file_app();
+        press(&mut app, KeyCode::Char('u'));
+        app.lock_timeout = Duration::from_millis(50);
+        let other = migrant_lib::rusqlite::Connection::open(dir.path().join("db.db")).unwrap();
+        other.execute_batch("begin immediate").unwrap();
+        press(&mut app, KeyCode::Char('d'));
+        assert!(app.message.contains("LockTimeout"), "{}", app.message);
+        other.execute_batch("rollback").unwrap();
+        press(&mut app, KeyCode::Char('d'));
+        assert_eq!("Reverted 1 migration", app.message);
+    }
+
+    // TUI-6
+    #[test]
+    fn the_footer_fits_a_long_message() {
+        let mut app = test_app();
+        app.message = format!("first line\n{}END", "word ".repeat(30));
+        for width in [40, 60, 80, 120] {
+            let text = sized_buffer_text(&mut app, width, 40);
+            assert!(text.contains("first line"), "{text}");
+            assert!(text.contains("END"), "{text}");
+            assert!(text.contains("quit"), "{text}");
+        }
+    }
+
+    #[test]
+    fn ages_use_the_largest_whole_unit() {
+        let now = SystemTime::now();
+        for (secs, expected) in [
+            (0, "just now"),
+            (59, "just now"),
+            (60, "1 minute ago"),
+            (7_199, "1 hour ago"),
+            (86_400 * 400, "400 days ago"),
+        ] {
+            assert_eq!(expected, ago(now - Duration::from_secs(secs), now));
+        }
+        assert_eq!("just now", ago(now + Duration::from_secs(90), now));
     }
 }

@@ -24,6 +24,8 @@
   rules for repeatable migrations
 - `apply --format json` and `redo --format json` print what the run did, including one that failed
 - `apply` warns when an `up.sql` is blank
+- `tui` shows the state and SQL of the selected migration, and `t` applies through it, or reverts
+  what was applied after it
 - The error for a database this binary was built without says which features it has and how to
   install one with the missing feature
 
@@ -43,6 +45,8 @@
 - `apply` and `redo` print each migration's tag as `Applying: <tag>  ✓` (or `Reverting`,
   `Re-applying`), instead of the path of its file. A failure that `--force` continues past is
   printed to stderr
+- In `tui`, `a` (apply all) and `D` (revert all) show what they would run and wait for `y`. A run
+  gives up after waiting 5 seconds for another one's lock. It froze the interface until then
 - `setup` says when it is done. It printed nothing
 - Postgres connections show as `migrant` in `pg_stat_activity`, unless the connection parameters set
   an `application_name`
