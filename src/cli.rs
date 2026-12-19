@@ -12,10 +12,12 @@ fn force_arg() -> Arg {
         .value_parser(["accept-failures", "skip-failures"])
         .default_missing_value("accept-failures")
         .value_name("mode")
+        .requires_if("skip-failures", "allow-out-of-order")
         .help(
-            "Continue past failed migrations. `accept-failures` (the default) records a \
-             failed migration as applied; `skip-failures` leaves it unrecorded so it is \
-             retried on the next run",
+            "Continue past failed migrations, and exit with status 4 if there were any. \
+             `accept-failures` (the default) records a failed migration as applied; \
+             `skip-failures` leaves it unrecorded so it is retried on the next run, and \
+             requires `--allow-out-of-order`, since later migrations are applied ahead of it",
         )
 }
 
@@ -132,6 +134,14 @@ pub fn build_cli() -> Command {
                 .conflicts_with("quiet")
                 .help("Print debug messages to stderr. Give it twice for the database drivers' too"),
         )
+        .after_help(
+            "Exit status:\n  \
+             0  success\n  \
+             1  error\n  \
+             2  invalid arguments\n  \
+             3  `status --check` found a database that is not up to date\n  \
+             4  a migration failed and `--force` continued past it",
+        )
         .subcommand(
             Command::new("self")
                 .about("Self referential things")
@@ -233,7 +243,7 @@ pub fn build_cli() -> Command {
                         .long("check")
                         .action(ArgAction::SetTrue)
                         .help(
-                            "Exit with status 2 when a migration is pending, changed since it \
+                            "Exit with status 3 when a migration is pending, changed since it \
                              was applied, applied out of order, or applied but not in the \
                              migrations directory",
                         ),

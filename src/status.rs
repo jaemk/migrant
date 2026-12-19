@@ -101,6 +101,8 @@ impl StatusRow {
 /// The full migration-table status: per-migration rows plus summary counts.
 #[derive(Debug, Clone, Serialize)]
 pub struct StatusReport {
+    /// Version of the JSON format. Adding a field doesn't change it.
+    pub schema_version: u32,
     pub total: usize,
     /// Migrations with a bookkeeping row
     pub applied: usize,
@@ -126,6 +128,7 @@ impl StatusReport {
     /// Build a report from rows, computing the summary counts.
     fn from_rows(migrations: Vec<StatusRow>) -> Self {
         StatusReport {
+            schema_version: 1,
             total: migrations.len(),
             applied: migrations.iter().filter(|r| r.applied).count(),
             pending: migrations.iter().filter(|r| r.pending).count(),
@@ -254,6 +257,7 @@ mod tests {
     fn json_round_trips_to_the_documented_shape() {
         let json = report().render_json().unwrap();
         let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value["schema_version"], 1);
         assert_eq!(value["total"], 2);
         assert_eq!(value["applied"], 1);
         assert_eq!(value["pending"], 1);
