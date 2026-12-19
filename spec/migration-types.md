@@ -33,6 +33,15 @@ the method for a different backend returns `Error::Config`. `migrant_lib::postgr
 `an_in_transaction_fn_migration_rolls_back_its_work`), `tests/server_dbs.rs` driver-handle
 phases.
 
+## MIGTYPE-11
+
+The connection is held for the length of a `with_*` closure. Calling `execute`,
+`sqlite_connection`, or another `with_*` method inside one, on the same thread, returns
+`Error::Config` instead of waiting forever. The handle from `sqlite_connection()` is a plain
+mutex: a caller that keeps it locked while calling another method still deadlocks. Coverage:
+`using_conn_config_inside_a_connection_closure_is_an_error` in `tests/sqlite.rs` and the
+transaction-safety phases of `tests/server_dbs.rs`.
+
 ## MIGTYPE-4
 
 `Config::use_migrations(&[...])` registers an explicit, ordered migration list;
