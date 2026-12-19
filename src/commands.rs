@@ -1,6 +1,7 @@
 //! Interactive and terminal-facing commands: `init`, `list`, `edit`, `shell`.
 
 use std::env;
+use std::ffi::OsStr;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -17,16 +18,61 @@ fn prompt(msg: &str) -> Result<String> {
     print!("{}", msg);
     io::stdout().flush()?;
     let mut s = String::new();
-    io::stdin().read_line(&mut s)?;
+    if io::stdin().read_line(&mut s)? == 0 {
+        println!();
+        return Err("This command asks for input, and stdin is closed".into());
+    }
     Ok(s.trim().to_string())
 }
 
-/// Open `path` with `$EDITOR` (default `vim`) and wait for it to exit
+/// The editor to run and its arguments: `$VISUAL`, then `$EDITOR`, then `vim`
+/// (`notepad` on Windows)
+fn editor_command() -> Vec<String> {
+    ["VISUAL", "EDITOR"]
+        .into_iter()
+        .filter_map(|var| env::var(var).ok())
+        .map(|value| split_command(&value))
+        .find(|command| !command.is_empty())
+        .unwrap_or_else(|| {
+            let default = if cfg!(windows) { "notepad" } else { "vim" };
+            vec![default.to_string()]
+        })
+}
+
+/// Split a command into a program and its arguments at whitespace outside of
+/// single or double quotes. A backslash is an ordinary character, as in a
+/// Windows path. The path of an existing file is one program even with spaces
+/// in it.
+fn split_command(command: &str) -> Vec<String> {
+    if Path::new(command).is_file() {
+        return vec![command.to_string()];
+    }
+    let mut words = vec![];
+    let mut word: Option<String> = None;
+    let mut quote = None;
+    for c in command.chars() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            None if c == '"' || c == '\'' => {
+                quote = Some(c);
+                word.get_or_insert_default();
+            }
+            None if c.is_whitespace() => words.extend(word.take()),
+            _ => word.get_or_insert_default().push(c),
+        }
+    }
+    words.extend(word);
+    words
+}
+
+/// Open `path` in the user's editor and wait for it to exit
 fn open_in_editor(path: &Path) -> Result<()> {
-    let editor = env::var("EDITOR").unwrap_or_else(|_| "vim".to_string());
+    let command = editor_command();
+    let editor = command.join(" ");
     println!("* Running: `{} {}`", editor, path.display());
     prompt(" -- Press [ENTER] to open now or [CTRL+C] to exit and edit manually")?;
-    let status = Command::new(&editor)
+    let status = Command::new(&command[0])
+        .args(&command[1..])
         .arg(path)
         .spawn()
         .map_err(|e| format!("Error running editor `{}`: {}", editor, e))?
@@ -37,33 +83,60 @@ fn open_in_editor(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The full tags of the migrations called `name`, i.e. `<timestamp>_<name>`,
-/// or only `name` itself when it is a migration's full tag
+/// The migration whose full tag is `arg`, or else every one called `arg`, i.e.
+/// `<timestamp>_<arg>`
+fn named<'a>(migrations: &'a [FileMigration], arg: &str) -> Vec<&'a FileMigration> {
+    if let Some(migration) = migrations.iter().find(|m| m.tag() == arg) {
+        return vec![migration];
+    }
+    migrations
+        .iter()
+        .filter(|m| m.tag().split_once('_').is_some_and(|(_, name)| name == arg))
+        .collect()
+}
+
+/// The migrations whose tag has `arg` anywhere in it
+fn containing<'a>(migrations: &'a [FileMigration], arg: &str) -> Vec<&'a FileMigration> {
+    migrations
+        .iter()
+        .filter(|m| m.tag().contains(arg))
+        .collect()
+}
+
+fn join_tags(migrations: &[&FileMigration]) -> String {
+    let tags: Vec<&str> = migrations.iter().map(|m| m.tag()).collect();
+    tags.join(", ")
+}
+
+/// The full tags of the migrations that `name` is the tag or the name of
 pub fn tags_named(config: &Config, name: &str) -> Result<Vec<String>> {
     let migrations = migrant_lib::discover_migrations(config.migration_location()?)?;
-    let tags: Vec<&str> = migrations.iter().map(FileMigration::tag).collect();
-    if tags.contains(&name) {
-        return Ok(vec![name.to_owned()]);
-    }
-    Ok(tags
+    Ok(named(&migrations, name)
         .into_iter()
-        .filter(|tag| tag.split_once('_').is_some_and(|(_, n)| n == name))
-        .map(str::to_owned)
+        .map(|m| m.tag().to_owned())
         .collect())
 }
 
 /// Resolve an `apply --to` argument to a migration tag: a full tag, or the
-/// name after a timestamp when exactly one migration has that name. Anything
-/// else is passed through for the migrator to reject.
+/// name after a timestamp when exactly one migration has that name
 pub fn resolve_tag(config: &Config, arg: &str) -> Result<String> {
-    let named = tags_named(config, arg)?;
+    let migrations = migrant_lib::discover_migrations(config.migration_location()?)?;
+    let named = named(&migrations, arg);
     match named.as_slice() {
-        [tag] => Ok(tag.clone()),
-        [] => Ok(arg.to_owned()),
+        [migration] => Ok(migration.tag().to_owned()),
+        [] => {
+            let similar = containing(&migrations, arg);
+            let similar = if similar.is_empty() {
+                String::new()
+            } else {
+                format!(". Similar: {}", join_tags(&similar))
+            };
+            Err(format!("No migration is named `{}`{}", arg, similar).into())
+        }
         _ => Err(format!(
             "`{}` names more than one migration: {}",
             arg,
-            named.join(", ")
+            join_tags(&named)
         )
         .into()),
     }
@@ -98,77 +171,88 @@ pub fn print_plan(plan: &Report) {
     }
 }
 
-/// Write a `Migrant.toml` template to `dir`.
+/// Write a `Migrant.toml` to `dir`, which must not have one.
+///
+/// With a `url`, the file has it as its `database_url`. Otherwise the file is a
+/// template to fill in.
 ///
 /// When `interactive`, the location is confirmed, the database type is
-/// prompted for if `db_type` is `None`, and the written file is opened for
-/// editing before `setup` runs.
+/// prompted for if neither `db_type` nor `url` gives it, a template is opened
+/// for editing, and `setup` runs.
 pub fn init(
     dir: &Path,
     db_type: Option<&str>,
+    url: Option<&str>,
     env_defaults: bool,
     interactive: bool,
 ) -> Result<()> {
-    let db_kind = db_type.map(str::parse::<DbKind>).transpose()?;
+    let db_kind = match (db_type, url) {
+        (Some(db_type), _) => Some(db_type.parse::<DbKind>()?),
+        (None, Some(url)) if !url.starts_with("env:") => {
+            Some(Settings::from_url(url)?.database_type())
+        }
+        _ => None,
+    };
     let dir = if interactive {
         confirm_config_dir(dir)?
     } else {
         dir.to_owned()
     };
+    let initializer = Config::init_in(&dir).with_env_defaults(env_defaults);
+    let path = initializer.path();
+    if path.try_exists()? {
+        return Err(format!(
+            "`{}` already exists. Edit it, or delete it first",
+            path.display()
+        )
+        .into());
+    }
     let db_kind = match db_kind {
         Some(kind) => kind,
         None if interactive => prompt_for_database_type()?,
         None => return Err("A database type must be specified with `--type`".into()),
     };
 
-    // Prompted types get an explicit `migrations` location; `--type` keeps the
-    // template's defaults.
-    let migrations = if db_type.is_none() {
-        Some("migrations")
-    } else {
-        None
-    };
-    let initializer = Config::init_in(&dir).with_env_defaults(env_defaults);
     let initializer = match db_kind {
         DbKind::Sqlite => {
             let mut options = Settings::configure_sqlite();
-            if let Some(loc) = migrations {
-                options = options.migration_location(loc);
+            if let Some(url) = url {
+                options = options.database_url(url);
             }
             initializer.with_sqlite_options(options)
         }
         DbKind::Postgres => {
             let mut options = Settings::configure_postgres();
-            if let Some(loc) = migrations {
-                options = options.migration_location(loc);
+            if let Some(url) = url {
+                options = options.database_url(url);
             }
             initializer.with_postgres_options(options)
         }
         DbKind::MySql => {
             let mut options = Settings::configure_mysql();
-            if let Some(loc) = migrations {
-                options = options.migration_location(loc);
+            if let Some(url) = url {
+                options = options.database_url(url);
             }
             initializer.with_mysql_options(options)
         }
         other => return Err(format!("unsupported database type: {}", other).into()),
     };
 
-    println!(
-        "\n ** Writing {} config template to {:?}",
-        db_kind,
-        initializer.path()
-    );
-    let path = initializer.initialize()?;
-    println!(
-        "\n ** Please update `{}` with your database credentials and run `setup`\n",
-        CONFIG_FILE
-    );
+    println!("\n ** Writing {} config to {:?}", db_kind, path);
+    initializer.initialize()?;
+    if url.is_none() {
+        println!(
+            "\n ** Please update `{}` with your database credentials and run `setup`\n",
+            CONFIG_FILE
+        );
+    }
 
     if interactive {
-        println!(" -- After editing, the `setup` command will be run for you");
-        open_in_editor(&path)?;
-        println!();
+        if url.is_none() {
+            println!(" -- After editing, the `setup` command will be run for you");
+            open_in_editor(&path)?;
+            println!();
+        }
         setup(&Config::from_settings_file(&path)?, false)?;
     }
     Ok(())
@@ -247,26 +331,20 @@ pub fn list(config: &Config) -> Result<()> {
     Ok(())
 }
 
-/// Open the up or down file of the migration whose tag contains `tag`,
-/// prompting for a selection when several match.
-pub fn edit(config: &Config, tag: &str, direction: Direction) -> Result<()> {
-    let mig_dir = config.migration_location()?;
-    let available = migrant_lib::discover_migrations(&mig_dir)?;
-    if available.is_empty() {
-        println!("No migrations found under {:?}", mig_dir);
-        return Ok(());
+/// Open the up or down file of the migration that `arg` is the tag or name of,
+/// or else whose tag contains it, prompting for a selection when several match.
+pub fn edit(config: &Config, arg: &str, direction: Direction) -> Result<()> {
+    let migrations = migrant_lib::discover_migrations(config.migration_location()?)?;
+    let mut matches = named(&migrations, arg);
+    if matches.is_empty() {
+        matches = containing(&migrations, arg);
     }
-
-    let matches = available
-        .into_iter()
-        .filter(|m| m.tag().contains(tag))
-        .collect::<Vec<_>>();
-    let mig = match matches.len() {
-        0 => return Err(format!("No migrations found with tag: {}", tag).into()),
-        1 => &matches[0],
+    let mig = match matches.as_slice() {
+        [] => return Err(format!("No migration is named `{}`", arg).into()),
+        [migration] => migration,
         _ => {
             println!("* Multiple tags found!");
-            select_from_matches(tag, &matches)?
+            select_from_matches(arg, &matches)?
         }
     };
     let file = match direction {
@@ -278,7 +356,7 @@ pub fn edit(config: &Config, tag: &str, direction: Direction) -> Result<()> {
     open_in_editor(file)
 }
 
-fn select_from_matches<'a>(tag: &str, matches: &'a [FileMigration]) -> Result<&'a FileMigration> {
+fn select_from_matches<'a>(tag: &str, matches: &[&'a FileMigration]) -> Result<&'a FileMigration> {
     let max = matches.len();
     loop {
         println!("* Migrations matching `{}`:", tag);
@@ -287,7 +365,7 @@ fn select_from_matches<'a>(tag: &str, matches: &'a [FileMigration]) -> Result<&'
         }
         let ans = prompt(&format!("\n Please select a migration [1-{}] >> ", max))?;
         match ans.parse::<usize>() {
-            Ok(n) if (1..=max).contains(&n) => return Ok(&matches[n - 1]),
+            Ok(n) if (1..=max).contains(&n) => return Ok(matches[n - 1]),
             Ok(_) => println!("\nPlease select a number between 1-{}", max),
             Err(e) => println!("\nError: {}", e),
         }
@@ -302,7 +380,8 @@ fn select_from_matches<'a>(tag: &str, matches: &'a [FileMigration]) -> Result<&'
 /// | `sqlite`    | `sqlite3`                                                  |
 /// | `mysql`     | `mysqlsh` (`mysql-shell`) if installed, otherwise `mysql`  |
 pub fn shell(config: &Config) -> Result<()> {
-    let spec = build_shell_command(config, program_on_path("mysqlsh"))?;
+    let path = env::var_os("PATH").unwrap_or_default();
+    let spec = build_shell_command(config, program_in(&path, "mysqlsh"))?;
     let mut command = Command::new(&spec.program);
     command.args(&spec.args);
     for (key, value) in &spec.envs {
@@ -333,12 +412,11 @@ struct ShellCommandSpec {
     envs: Vec<(String, String)>,
 }
 
-/// Check whether an executable with the given name exists on `$PATH`.
-fn program_on_path(name: &str) -> bool {
-    let Some(path) = env::var_os("PATH") else {
-        return false;
-    };
-    env::split_paths(&path).any(|dir| dir.join(name).is_file())
+/// Whether a directory in `path`, a `$PATH` value, has the program `name`
+/// (`name.exe` on Windows)
+fn program_in(path: &OsStr, name: &str) -> bool {
+    let file = format!("{}{}", name, env::consts::EXE_SUFFIX);
+    env::split_paths(path).any(|dir| dir.join(&file).is_file())
 }
 
 fn decode(s: &str) -> Result<String> {
@@ -500,6 +578,45 @@ mod tests {
 
     fn has_env(spec: &ShellCommandSpec, key: &str) -> bool {
         spec.envs.iter().any(|(k, v)| k == key && v == RAW_PASSWORD)
+    }
+
+    #[test]
+    fn editor_commands_split_into_arguments() {
+        for (command, words) in [
+            ("vim", &["vim"][..]),
+            ("  code  -w\t--new-window ", &["code", "-w", "--new-window"]),
+            (
+                r#""C:\Program Files\ed\ed.exe" -w"#,
+                &[r"C:\Program Files\ed\ed.exe", "-w"],
+            ),
+            (
+                r#"emacs --eval '(say "hi")' ''"#,
+                &["emacs", "--eval", r#"(say "hi")"#, ""],
+            ),
+            (r#"ed --name="a b""#, &["ed", "--name=a b"]),
+            ("  ", &[]),
+        ] {
+            assert_eq!(split_command(command), words, "{command}");
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let spaced = dir.path().join("my editor");
+        std::fs::write(&spaced, "").unwrap();
+        let spaced = spaced.to_str().unwrap();
+        assert_eq!(split_command(spaced), [spaced]);
+    }
+
+    #[test]
+    fn programs_are_found_with_the_platform_suffix() {
+        let empty = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let file = format!("mysqlsh{}", env::consts::EXE_SUFFIX);
+        std::fs::write(dir.path().join(file), "").unwrap();
+
+        let path = env::join_paths([empty.path(), dir.path()]).unwrap();
+        assert!(program_in(&path, "mysqlsh"));
+        assert!(!program_in(&path, "mysql"));
+        assert!(!program_in(OsStr::new(""), "mysqlsh"));
     }
 
     #[test]
