@@ -117,6 +117,31 @@ and printed once per command, except the migrator's own, which the above covers.
 `debug`, and twice, `trace` and other crates' records. They conflict. `tui` logs nothing.
 Coverage: `run_output_and_verbosity`, `force_modes_through_the_cli`.
 
+## CLIMIG-15
+
+`apply --format json` and `redo --format json` print one JSON document to stdout when the run ends,
+in place of the progress and list of CLIMIG-13, and of the plan with `--dry-run`. `apply` prints
+`{ schema_version, direction, entries, duration_ms, error }`, with entries as `ReportEntry`
+serializes (LIBRAR-18). When an error ends the run, `error` is its message, `entries` has the
+migrations that finished before it, and the error is also printed to stderr with exit status 1.
+`redo` prints `{ schema_version, down, up }`, `up` being null when the down run failed.
+`schema_version` is 1, and changes as in CLIMIG-6. An error before the run prints no document.
+Coverage: `runs_print_json`.
+
+## CLIMIG-16
+
+`migrant check [DIR]` validates the migrations in DIR, or in the configured migration location,
+without connecting to a database. With DIR it reads no settings file. It fails with status 1 for a
+missing directory, for the first error of discovery (MIGTYPE-12), and after listing every migration
+that has a blank `up.sql`, a file that can't be read as UTF-8, or a repeatable declaration that is
+rejected (REPEAT-7). A blank `down.sql` is a warning. Coverage:
+`check_validates_migration_files_without_a_database`.
+
+## CLIMIG-17
+
+Applying a migration whose `up.sql` is blank succeeds with a warning (MIGTYPE-15). Coverage:
+`applying_a_blank_up_file_warns`.
+
 ## CLIMIG-12
 
 `apply` and `redo` accept `--allow-empty-down`, which sets `Migrator::allow_empty_down`

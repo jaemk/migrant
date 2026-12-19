@@ -151,7 +151,8 @@ impl MySqlConn {
     }
 
     pub(crate) fn execute_batch(&mut self, stmt: &str) -> Result<()> {
-        if stmt.is_empty() {
+        // The server rejects whitespace alone: `Query was empty`.
+        if stmt.trim().is_empty() {
             return Ok(());
         }
         self.conn.query_drop(stmt).driver()

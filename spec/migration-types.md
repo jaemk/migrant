@@ -115,5 +115,12 @@ being run.
 `FnMigration::up_closure` and `down_closure` are `up` and `down` with the error type fixed to
 `BoxError`, so a closure using `?` needs no type annotation for its argument or its error.
 
+## MIGTYPE-15
+
+SQL with no statements, blank or only comments, runs as nothing on every backend. Applying a
+`FileMigration` or `EmbeddedMigration` whose up-SQL is blank logs a warning. Coverage:
+`server_dbs.rs` `assert_sql_without_statements_runs`; `tests/migrant.rs`
+`applying_a_blank_up_file_warns`.
+
 Coverage: `migrant_lib/tests/sqlite.rs`, `server_dbs.rs`, `reload_memory.rs`. MIGTYPE-13 and
 MIGTYPE-14: `sqlite.rs` `a_closure_migration_knows_its_tag_and_direction`.

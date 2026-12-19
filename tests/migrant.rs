@@ -2178,6 +2178,169 @@ fn run_output_and_verbosity() {
         .stdout(contains("Reverting: 20200103000000_bad  ✓\n"));
 }
 
+/// The single JSON document that a command printed to stdout
+fn stdout_json(assert: assert_cmd::assert::Assert) -> serde_json::Value {
+    serde_json::from_slice(&assert.get_output().stdout).expect("stdout is one JSON document")
+}
+
+// CLIMIG-15
+#[test]
+fn runs_print_json() {
+    let dir = sqlite_project();
+    for (stamp, name) in [("20200101000000", "a"), ("20200102000000", "b")] {
+        let up = format!("create table {name} (x integer);");
+        raw_migration(dir.path(), stamp, name, &up, &format!("drop table {name};"));
+    }
+    let run = |args: &[&str]| migrant().current_dir(dir.path()).args(args).assert();
+    let outcomes = |run: &serde_json::Value| -> Vec<(String, String)> {
+        run["entries"]
+            .as_array()
+            .expect("entries")
+            .iter()
+            .map(|e| {
+                let field = |name: &str| e[name].as_str().expect("a string").to_owned();
+                (field("tag"), field("outcome"))
+            })
+            .collect()
+    };
+    let entry = |tag: &str, outcome: &str| (tag.to_owned(), outcome.to_owned());
+    let (a, b) = ("20200101000000_a", "20200102000000_b");
+
+    let plan = stdout_json(run(&["apply", "--dry-run", "--format", "json"]).success());
+    assert_eq!(plan["schema_version"], 1);
+    assert_eq!(plan["direction"], "up");
+    assert_eq!(outcomes(&plan), [entry(a, "planned"), entry(b, "planned")]);
+
+    let applied = stdout_json(run(&["apply", "-f", "json"]).success());
+    assert_eq!(
+        outcomes(&applied),
+        [entry(a, "applied"), entry(b, "applied")]
+    );
+    assert!(applied["duration_ms"].is_u64());
+    assert!(applied["error"].is_null());
+    assert!(applied["entries"][0]["duration_ms"].is_u64());
+    let nothing = stdout_json(run(&["apply", "--format", "json"]).success());
+    assert_eq!(outcomes(&nothing), []);
+
+    let redone = stdout_json(run(&["redo", "--format", "json"]).success());
+    assert_eq!(redone["schema_version"], 1);
+    assert_eq!(redone["down"]["direction"], "down");
+    assert_eq!(outcomes(&redone["down"]), [entry(b, "applied")]);
+    assert_eq!(outcomes(&redone["up"]), [entry(b, "applied")]);
+
+    // A run that fails still has what it applied before that.
+    raw_migration(dir.path(), "20200103000000", "c", "select 1;", "");
+    raw_migration(dir.path(), "20200104000000", "bad", "nope;", "select 1;");
+    let c = "20200103000000_c";
+    let bad = "20200104000000_bad";
+    let failed = run(&["apply", "--format", "json"])
+        .code(1)
+        .stderr(contains("Error: MigrationFailed"));
+    let failed = stdout_json(failed);
+    assert_eq!(outcomes(&failed), [entry(c, "applied")]);
+    let error = failed["error"].as_str().expect("an error");
+    assert!(error.contains(bad) && error.contains("nope"), "{error}");
+
+    let failed = run(&["redo", "--format", "json"])
+        .code(1)
+        .stderr(contains("hint: "));
+    let failed = stdout_json(failed);
+    assert!(failed["up"].is_null());
+    let error = failed["down"]["error"].as_str().expect("an error");
+    assert!(error.contains("EmptyDown"), "{error}");
+
+    let forced = stdout_json(run(&["apply", "--force", "--format", "json"]).code(4));
+    assert_eq!(outcomes(&forced), [entry(bad, "failed_recorded")]);
+    assert!(forced["error"].is_null());
+    assert!(forced["entries"][0]["error"].is_string());
+}
+
+// CLIMIG-16
+#[test]
+fn check_validates_migration_files_without_a_database() {
+    let dir = sqlite_project();
+    let root = dir.path().join("migrations");
+    let check = |args: &[&str]| {
+        migrant()
+            .current_dir(dir.path())
+            .arg("check")
+            .args(args)
+            .assert()
+    };
+    check(&[]).code(1).stderr(contains("does not exist"));
+
+    raw_migration(
+        dir.path(),
+        "20200101000000",
+        "a",
+        "select 1;",
+        "-- nothing\n",
+    );
+    check(&[])
+        .success()
+        .stdout(contains("No problems in the 1 migrations"))
+        .stderr("");
+    check(&["-q"]).success().stdout("").stderr("");
+    assert!(!dir.path().join("db.db").exists(), "it connected");
+
+    // A blank down.sql is only a warning.
+    raw_migration(dir.path(), "20200102000000", "b", "select 1;", "\n");
+    check(&[])
+        .success()
+        .stderr(predicates::str::starts_with("Warning: ").and(contains("--allow-empty-down")));
+
+    // Every problem is listed.
+    raw_migration(dir.path(), "20200103000000", "blank", "\u{feff} \r\n", "");
+    raw_migration(
+        dir.path(),
+        "20200104000000",
+        "seed",
+        "-- migrant:repeatable\nselect 1;",
+        "select 1;",
+    );
+    raw_migration(dir.path(), "20200105000000", "latin1", "select 1;", "");
+    std::fs::write(root.join("20200105000000_latin1/up.sql"), b"-- \xe9\n").expect("write up.sql");
+    check(&[]).code(1).stdout("").stderr(
+        contains("20200103000000_blank")
+            .and(contains("is blank"))
+            .and(contains("`20200104000000_seed` defines a down direction"))
+            .and(contains("20200105000000_latin1"))
+            .and(contains("3 of 5 migrations")),
+    );
+
+    // With a directory, the settings file isn't read.
+    std::fs::write(dir.path().join("Migrant.toml"), "invalid").expect("write Migrant.toml");
+    check(&[]).code(1).stderr(contains("Migrant.toml"));
+    for name in ["blank", "seed", "latin1"] {
+        remove_migration(dir.path(), name);
+    }
+    check(&["migrations"]).success();
+    std::fs::create_dir(root.join("no-stamp")).expect("create dir");
+    std::fs::write(root.join("no-stamp/up.sql"), "select 1;").expect("write up.sql");
+    check(&["migrations"]).code(1).stderr(contains("no-stamp"));
+}
+
+// CLIMIG-17
+#[test]
+fn applying_a_blank_up_file_warns() {
+    let dir = sqlite_project();
+    raw_migration(dir.path(), "20200101000000", "blank", "\n", "");
+    raw_migration(dir.path(), "20200102000000", "comment", "-- none\n", "");
+    migrant()
+        .current_dir(dir.path())
+        .arg("apply")
+        .assert()
+        .success()
+        .stdout(predicates::str::starts_with(
+            "Applying: 20200101000000_blank\n20200101000000_blank  ✓\n\
+             Applying: 20200102000000_comment  ✓\n",
+        ))
+        .stderr(contains(
+            "Warning: `20200101000000_blank` has blank up SQL, so applying it runs nothing\n",
+        ))
+        .stderr(contains("_comment").not());
+}
+
 // CLIMIG-12
 #[test]
 fn reverting_an_empty_down_needs_the_flag() {

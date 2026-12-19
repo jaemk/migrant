@@ -252,6 +252,44 @@ fn assert_table_versions(settings: &Settings, mut execute: impl FnMut(&str)) {
 }
 
 /// Drop the migration table so the next run starts from a clean database.
+/// SQL that is blank, or only comments, applies and reverts, as does SQL with a
+/// comment after its last statement.
+fn assert_sql_without_statements_runs(settings: &Settings) {
+    let mut failures = vec![];
+    for sql in [
+        "",
+        "\n",
+        " \r\n\t",
+        "-- nothing to undo",
+        "-- nothing to undo\n",
+        "--\n-- two\n\n",
+        "/* nothing\nto undo */\n",
+        "select 1; -- done",
+        "select 1;\n\n-- done\n",
+    ] {
+        let config = Config::with_settings(settings.clone())
+            .use_migrations(&[EmbeddedMigration::with_tag("no-statements")
+                .up(sql)
+                .down(sql)
+                .boxed()])
+            .unwrap();
+        for direction in [Direction::Up, Direction::Down] {
+            let result = Migrator::with_config(&config)
+                .direction(direction)
+                .force(ForceMode::AcceptFailures)
+                .allow_empty_down(true)
+                .apply();
+            match result {
+                Ok(report) if report.entries().iter().all(|e| e.error().is_none()) => {
+                    assert_eq!(report.tags(), ["no-statements"], "{sql:?}");
+                }
+                other => failures.push((sql, direction, format!("{other:?}"))),
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
 #[cfg(feature = "postgres")]
 fn drop_pg_migration_table(conn_str: &str) {
     let mut client = postgres::Client::connect(conn_str, postgres::NoTls)
@@ -335,6 +373,7 @@ fn postgres_end_to_end() {
     drop_pg_migration_table(&conn_str);
     // checksum-drift phase, also against the same database
     assert_checksum_drift_detected(&settings);
+    assert_sql_without_statements_runs(&settings);
     drop_pg_migration_table(&conn_str);
     // repeatable re-run phase, also against the same database
     drop_pg_roles_table(&conn_str);
@@ -1033,6 +1072,7 @@ fn mysql_end_to_end() {
     drop_mysql_migration_table(&conn_str);
     // checksum-drift phase, also against the same database
     assert_checksum_drift_detected(&settings);
+    assert_sql_without_statements_runs(&settings);
     drop_mysql_migration_table(&conn_str);
     // repeatable re-run phase, also against the same database
     drop_mysql_roles_table(&conn_str);

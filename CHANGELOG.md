@@ -20,6 +20,10 @@
 - `status --format json` has a `schema_version`, now 1. Adding a field doesn't change it
 - `init --url <URL>` writes a `database_url` instead of a template. `--url env:VAR` needs `--type`
 - `edit` uses `$VISUAL` before `$EDITOR`, and either can have arguments, e.g. `code --wait`
+- `check [DIR]` checks the migration files without a database: names, missing or blank files, and the
+  rules for repeatable migrations
+- `apply --format json` and `redo --format json` print what the run did, including one that failed
+- `apply` warns when an `up.sql` is blank
 - The error for a database this binary was built without says which features it has and how to
   install one with the missing feature
 
@@ -90,6 +94,7 @@
   with `table ... already exists` or `database is locked`
 - A sqlite `database_path` in a missing directory works with `apply`. `status`, `list`, `new`, and
   `apply --dry-run` read a missing database file as nothing applied without creating it
+- A migration file holding only whitespace applies on mysql. It failed with `Query was empty`
 - `apply` and `redo` work on MariaDB, where they failed with `could not acquire mysql advisory
   lock`
 - A migration file starting with a UTF-8 byte-order mark applies on postgres, and a directive on

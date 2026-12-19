@@ -2,12 +2,14 @@
 
 use std::env;
 use std::ffi::OsStr;
+use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use migrant_lib::{Config, DbKind, Direction, FileMigration, Report, Settings};
+use migrant_lib::{Config, DbKind, Direction, FileMigration, Migratable, Settings};
 
+use crate::output::Run;
 use crate::status::StatusRow;
 use crate::Result;
 
@@ -153,15 +155,15 @@ pub fn warn_missing_migrations_dir(config: &Config) -> Result<()> {
 }
 
 /// Print an `apply --dry-run` plan
-pub fn print_plan(plan: &Report) {
-    let verb = match plan.direction() {
+pub fn print_plan(plan: &Run) {
+    let verb = match plan.direction {
         Direction::Up => "apply",
         _ => "revert",
     };
-    if plan.is_empty() {
+    if plan.entries.is_empty() {
         println!("Nothing to {}", verb);
     }
-    for entry in plan.entries() {
+    for entry in &plan.entries {
         let note = if entry.repeatable() {
             " (repeatable)"
         } else {
@@ -169,6 +171,84 @@ pub fn print_plan(plan: &Report) {
         };
         println!("Would {}: {}{}", verb, entry.tag(), note);
     }
+}
+
+/// Check the migrations in `dir` without a database, printing every problem.
+///
+/// A problem is what would make a run fail, and an `up.sql` that was never
+/// written.
+pub fn check(dir: &Path, quiet: bool) -> Result<()> {
+    if !dir.is_dir() {
+        return Err(format!("migrations directory {} does not exist", dir.display()).into());
+    }
+    let migrations = migrant_lib::discover_migrations(dir)?;
+    let mut invalid = 0;
+    for migration in &migrations {
+        let problems = check_migration(migration)?;
+        for problem in &problems {
+            log::error!("{}", problem);
+        }
+        invalid += usize::from(!problems.is_empty());
+    }
+    if invalid > 0 {
+        return Err(format!(
+            "{} of {} migrations in {} can't be applied as they are",
+            invalid,
+            migrations.len(),
+            dir.display()
+        )
+        .into());
+    }
+    if !quiet {
+        println!(
+            "No problems in the {} migrations in {}",
+            migrations.len(),
+            dir.display()
+        );
+    }
+    Ok(())
+}
+
+/// Whether the file at `path` holds only whitespace
+fn is_blank_file(path: &Path) -> std::result::Result<bool, String> {
+    let sql = fs::read_to_string(path).map_err(|e| format!("{}: {}", path.display(), e))?;
+    let sql = sql.strip_prefix('\u{feff}').unwrap_or(&sql);
+    Ok(sql.trim().is_empty())
+}
+
+fn check_migration(migration: &FileMigration) -> Result<Vec<String>> {
+    let mut problems = vec![];
+    if let Some(up) = migration.up_path() {
+        match is_blank_file(up) {
+            Ok(true) => problems.push(format!(
+                "{} is blank. A comment is enough if there is nothing to run",
+                up.display()
+            )),
+            Ok(false) => {}
+            Err(e) => problems.push(e),
+        }
+    }
+    if let Some(down) = migration.down_path() {
+        match is_blank_file(down) {
+            Ok(true) if !migration.is_repeatable() => log::warn!(
+                "{} is blank, so reverting the migration needs `--allow-empty-down`. A comment \
+                 is enough if there is nothing to undo",
+                down.display()
+            ),
+            Ok(_) => {}
+            Err(e) => problems.push(e),
+        }
+    }
+    // Registering it checks the rules for repeatable migrations. The settings
+    // are not used.
+    let settings = Settings::configure_sqlite().memory().build()?;
+    if let Err(e) = Config::with_settings(settings)
+        .use_cli_compatible_tags(true)
+        .use_migrations([migration.clone().boxed()])
+    {
+        problems.push(e.to_string());
+    }
+    Ok(problems)
 }
 
 /// Write a `Migrant.toml` to `dir`, which must not have one.
