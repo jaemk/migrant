@@ -1,9 +1,8 @@
-//! `migrant status`: report the state of every managed migration in either a
-//! human-readable text form or machine-readable JSON.
+//! The state of every managed migration, as `status`, `list`, and `tui` show
+//! it: human-readable rows or machine-readable JSON.
 //!
-//! The rendering is factored out of `main` into pure functions over a
-//! serializable [`StatusReport`] so both formats are unit-testable without a
-//! live database.
+//! The rendering is factored out into pure functions over a serializable
+//! [`StatusReport`] so it is unit-testable without a live database.
 
 use std::time::UNIX_EPOCH;
 
@@ -22,35 +21,80 @@ pub struct StatusRow {
     pub pending: bool,
     /// An applied versioned migration whose SQL changed since it was applied
     pub drifted: bool,
+    /// Applied, but not among the managed migrations
+    pub missing: bool,
+    /// Applied while an earlier migration is not
+    pub out_of_order: bool,
     /// When it was applied (a repeatable migration: last ran), in unix seconds
     pub applied_at: Option<u64>,
     pub checksum: Option<String>,
     pub recorded_checksum: Option<String>,
 }
 
+impl From<&MigrationStatus> for StatusRow {
+    fn from(s: &MigrationStatus) -> Self {
+        StatusRow {
+            tag: s.tag().to_string(),
+            applied: s.applied(),
+            repeatable: s.repeatable(),
+            pending: s.pending(),
+            drifted: s.drifted(),
+            missing: s.missing(),
+            out_of_order: s.out_of_order(),
+            applied_at: s
+                .applied_at()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs()),
+            checksum: s.checksum().map(str::to_owned),
+            recorded_checksum: s.recorded_checksum().map(str::to_owned),
+        }
+    }
+}
+
 impl StatusRow {
-    /// The status mark: applied, not applied, or applied but due to re-run.
-    fn mark(&self) -> char {
+    /// The status mark: applied, not applied, applied but due to re-run, or
+    /// applied but missing.
+    pub fn mark(&self) -> char {
         match (self.applied, self.pending) {
+            _ if self.missing => '!',
             (true, true) => '~',
             (true, false) => '✓',
             (false, _) => ' ',
         }
     }
 
-    /// The trailing annotation, empty for an unchanged versioned migration. A
+    /// The trailing annotation, empty for an ordinary versioned migration. A
     /// repeatable migration that has never run "will run"; only one with a
     /// recorded row it no longer matches "will re-run".
-    fn note(&self) -> &'static str {
+    pub fn note(&self) -> String {
+        let mut notes = Vec::new();
+        if self.repeatable {
+            notes.push("repeatable");
+            match (self.pending, self.applied) {
+                (true, true) => notes.push("will re-run"),
+                (true, false) => notes.push("will run"),
+                (false, _) => {}
+            }
+        }
+        if self.missing {
+            notes.push("applied, not in migrations");
+        }
         if self.drifted {
-            return "  (changed since applied)";
+            notes.push("changed since applied");
         }
-        match (self.repeatable, self.pending, self.applied) {
-            (false, _, _) => "",
-            (true, true, true) => "  (repeatable, will re-run)",
-            (true, true, false) => "  (repeatable, will run)",
-            (true, false, _) => "  (repeatable)",
+        if self.out_of_order {
+            notes.push("applied out of order");
         }
+        if notes.is_empty() {
+            String::new()
+        } else {
+            format!("  ({})", notes.join(", "))
+        }
+    }
+
+    /// The row as text: `[<mark>] <tag>` and the annotation
+    pub fn render_text(&self) -> String {
+        format!("[{}] {}{}", self.mark(), self.tag, self.note())
     }
 }
 
@@ -65,30 +109,18 @@ pub struct StatusReport {
     pub pending: usize,
     /// Applied versioned migrations whose SQL changed since they were applied
     pub drifted: usize,
+    /// Applied migrations that are not among the managed ones (also counted in
+    /// `applied` and `total`)
+    pub missing: usize,
+    /// Migrations applied while an earlier one is not
+    pub out_of_order: usize,
     pub migrations: Vec<StatusRow>,
 }
 
 impl StatusReport {
     /// Build a report from the library's migration statuses.
     pub fn from_statuses(statuses: &[MigrationStatus]) -> Self {
-        Self::from_rows(
-            statuses
-                .iter()
-                .map(|s| StatusRow {
-                    tag: s.tag().to_string(),
-                    applied: s.applied(),
-                    repeatable: s.repeatable(),
-                    pending: s.pending(),
-                    drifted: s.drifted(),
-                    applied_at: s
-                        .applied_at()
-                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                        .map(|d| d.as_secs()),
-                    checksum: s.checksum().map(str::to_owned),
-                    recorded_checksum: s.recorded_checksum().map(str::to_owned),
-                })
-                .collect(),
-        )
+        Self::from_rows(statuses.iter().map(StatusRow::from).collect())
     }
 
     /// Build a report from rows, computing the summary counts.
@@ -98,31 +130,44 @@ impl StatusReport {
             applied: migrations.iter().filter(|r| r.applied).count(),
             pending: migrations.iter().filter(|r| r.pending).count(),
             drifted: migrations.iter().filter(|r| r.drifted).count(),
+            missing: migrations.iter().filter(|r| r.missing).count(),
+            out_of_order: migrations.iter().filter(|r| r.out_of_order).count(),
             migrations,
         }
     }
 
     /// Render the report as human-readable text: a summary line followed by one
-    /// `[✓]`/`[ ]`/`[~]` row per migration.
+    /// `[✓]`/`[ ]`/`[~]`/`[!]` row per migration.
     pub fn render_text(&self) -> String {
         let mut out = format!(
             "Migration status: {} applied, {} pending",
             self.applied, self.pending
         );
         // Only mentioned when there is something to report.
-        if self.drifted > 0 {
-            out.push_str(&format!(", {} changed since applied", self.drifted));
+        for (count, what) in [
+            (self.drifted, "changed since applied"),
+            (self.missing, "not in migrations"),
+            (self.out_of_order, "applied out of order"),
+        ] {
+            if count > 0 {
+                out.push_str(&format!(", {} {}", count, what));
+            }
         }
         out.push_str(&format!(" ({} total)", self.total));
         for row in &self.migrations {
-            out.push_str(&format!("\n  [{}] {}{}", row.mark(), row.tag, row.note()));
+            out.push_str("\n  ");
+            out.push_str(&row.render_text());
         }
         out
     }
 
-    /// `true` when nothing is pending and no applied migration changed
+    /// `true` when `apply` would succeed with nothing to run: no migration is
+    /// pending, changed since it was applied, out of order, or applied but
+    /// missing. Runs ignore a removed repeatable migration, so this does too.
     pub fn is_current(&self) -> bool {
-        self.pending == 0 && self.drifted == 0
+        self.migrations
+            .iter()
+            .all(|r| !(r.pending || r.drifted || r.out_of_order || (r.missing && !r.repeatable)))
     }
 
     /// Render the report as pretty-printed JSON.
@@ -142,6 +187,8 @@ mod tests {
             repeatable,
             pending,
             drifted: false,
+            missing: false,
+            out_of_order: false,
             applied_at: applied.then_some(1_700_000_000),
             checksum: Some("c".to_string()),
             recorded_checksum: applied.then(|| "c".to_string()),
@@ -281,5 +328,48 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&r.render_json().unwrap()).unwrap();
         assert_eq!(value["drifted"], 1);
         assert_eq!(value["migrations"][0]["drifted"], true);
+    }
+
+    // CLIMIG-6
+    #[test]
+    fn missing_and_out_of_order_rows_are_annotated_and_counted() {
+        let mut missing = row("20160101000000_gone", true, false, false);
+        missing.missing = true;
+        let mut late = row("20180101000000_late", true, false, false);
+        late.out_of_order = true;
+        let r = StatusReport::from_rows(vec![
+            row("20170812145327_initial", false, false, true),
+            late,
+            missing,
+        ]);
+        let text = r.render_text();
+        assert!(
+            text.starts_with(
+                "Migration status: 2 applied, 1 pending, 1 not in migrations, \
+                 1 applied out of order (3 total)"
+            ),
+            "unexpected summary line: {text}"
+        );
+        assert!(text.contains("[✓] 20180101000000_late  (applied out of order)"));
+        assert!(text.contains("[!] 20160101000000_gone  (applied, not in migrations)"));
+        let value: serde_json::Value = serde_json::from_str(&r.render_json().unwrap()).unwrap();
+        assert_eq!(value["missing"], 1);
+        assert_eq!(value["out_of_order"], 1);
+        assert_eq!(value["migrations"][1]["out_of_order"], true);
+        assert_eq!(value["migrations"][2]["missing"], true);
+    }
+
+    #[test]
+    fn a_missing_versioned_migration_is_not_current() {
+        let mut gone = row("20160101000000_gone", true, false, false);
+        gone.missing = true;
+        assert!(!StatusReport::from_rows(vec![gone.clone()]).is_current());
+        // `apply` ignores a removed repeatable migration.
+        gone.repeatable = true;
+        let r = StatusReport::from_rows(vec![gone]);
+        assert!(r.is_current());
+        assert!(r
+            .render_text()
+            .contains("(repeatable, applied, not in migrations)"));
     }
 }

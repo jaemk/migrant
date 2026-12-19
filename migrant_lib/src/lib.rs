@@ -215,7 +215,7 @@ pub use crate::migrator::{
     Direction, ForceMode, MigrationOutcome, Migrator, Progress, Report, ReportEntry,
 };
 pub use crate::ops::{
-    discover_migrations, search_for_settings_file, MigrationStatus, NewMigration,
+    discover_migrations, search_for_settings_file, AppliedMigration, MigrationStatus, NewMigration,
 };
 
 #[cfg(feature = "embed")]

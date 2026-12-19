@@ -9,6 +9,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, List, ListItem, ListState, Paragraph, Wrap};
 use ratatui::{DefaultTerminal, Frame};
 
+use crate::status::StatusRow;
+
 pub fn run(config: &Config) -> super::Result<()> {
     use std::io::IsTerminal;
     if !std::io::stdout().is_terminal() {
@@ -177,31 +179,18 @@ impl App {
             .statuses
             .iter()
             .map(|mig| {
-                // An applied repeatable migration whose SQL changed is marked
-                // `~`: it is recorded, but the next up run re-runs it.
-                let (mark, style) = match (mig.applied(), mig.pending()) {
-                    (true, true) => ("~", Style::new().fg(Color::Yellow)),
-                    (true, false) => ("✓", Style::new().fg(Color::Green)),
-                    (false, _) => (" ", Style::new().fg(Color::DarkGray)),
-                };
-                // Matches the `list`/`status` annotations so the three
-                // renderings of a migration row agree.
-                let note = match (
-                    mig.drifted(),
-                    mig.repeatable(),
-                    mig.pending(),
-                    mig.applied(),
-                ) {
-                    (true, ..) => "  (changed since applied)",
-                    (false, false, _, _) => "",
-                    (false, true, true, true) => "  (repeatable, will re-run)",
-                    (false, true, true, false) => "  (repeatable, will run)",
-                    (false, true, false, _) => "  (repeatable)",
+                let row = StatusRow::from(mig);
+                let mark = row.mark();
+                let color = match mark {
+                    '!' => Color::Red,
+                    '~' => Color::Yellow,
+                    '✓' => Color::Green,
+                    _ => Color::DarkGray,
                 };
                 ListItem::new(Line::from(vec![
-                    Span::styled(format!("[{}] ", mark), style),
+                    Span::styled(format!("[{}] ", mark), Style::new().fg(color)),
                     Span::raw(mig.tag().to_string()),
-                    Span::styled(note, Style::new().fg(Color::DarkGray)),
+                    Span::styled(row.note(), Style::new().fg(Color::DarkGray)),
                 ]))
             })
             .collect::<Vec<_>>();
@@ -366,6 +355,25 @@ mod tests {
         app.handle_key(key(KeyCode::Char('r')));
         assert_eq!(1, applied_count(&app));
         assert_eq!("Refreshed", app.message);
+    }
+
+    // TUI-1
+    #[test]
+    fn lists_applied_migrations_that_are_missing() {
+        let app = test_app();
+        Migrator::with_config(&app.config).apply().unwrap();
+        let config = app
+            .config
+            .use_migrations(&[EmbeddedMigration::with_tag("create-users")
+                .up("create table users (id integer primary key);")
+                .boxed()])
+            .unwrap();
+        let text = buffer_text(&mut App::new(&config).unwrap());
+        assert!(text.contains("[✓] create-users"), "{text}");
+        assert!(
+            text.contains("[!] create-posts  (applied, not in migrations)"),
+            "{text}"
+        );
     }
 
     // TUI-4

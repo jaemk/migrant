@@ -4,7 +4,8 @@ tui subcommand with interactive migration list and apply controls.
 
 ## TUI-1
 
-`migrant tui` launches a terminal UI listing all managed migrations with applied status.
+`migrant tui` launches a terminal UI listing all managed migrations, and applied ones that are
+missing, with the marks and annotations of `status` (CLIMIG-6).
 
 ## TUI-2
 

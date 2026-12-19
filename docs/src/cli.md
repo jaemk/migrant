@@ -44,20 +44,23 @@ its own directory.
   `<tag>` in `$EDITOR`.
 
 `migrant list`
-: List available migrations and mark those applied.
+: List the migrations with the same marks and annotations as `status`.
 
 `migrant status [--format <text|json>] [--check]`
 : Report every managed migration with its applied/pending state and summary
   counts. `--format text` (the default) prints a summary line plus a
-  `[✓]`/`[ ]`/`[~]` row per migration; `--format json` prints the same data as
-  JSON for scripting:
-  `{ total, applied, pending, drifted, migrations: [{ tag, applied, repeatable,
-  pending, drifted, applied_at, checksum, recorded_checksum }] }`, with
-  `applied_at` in unix seconds. `pending` means the next `apply` runs it. A
-  repeatable migration is annotated, and marked `[~]` when it is due to re-run
-  (counted as both applied and pending). An applied migration whose SQL changed
-  is annotated `(changed since applied)`. `--check` exits with status 2 when
-  anything is pending or changed since applied, for CI and deploy gates.
+  `[✓]`/`[ ]`/`[~]`/`[!]` row per migration; `--format json` prints the same
+  data as JSON for scripting:
+  `{ total, applied, pending, drifted, missing, out_of_order, migrations: [{ tag,
+  applied, repeatable, pending, drifted, missing, out_of_order, applied_at,
+  checksum, recorded_checksum }] }`, with `applied_at` in unix seconds. `pending`
+  means the next `apply` runs it. A repeatable migration is annotated, and marked
+  `[~]` when it is due to re-run (counted as both applied and pending). An
+  applied migration whose SQL changed is annotated `(changed since applied)`, and
+  one applied while an earlier migration is not, `(applied out of order)`. An
+  applied migration that is not in the migrations directory is listed last,
+  marked `[!]`. `--check` exits with status 2 when anything is pending or `apply`
+  would fail one of its consistency checks, for CI and deploy gates.
 
 `migrant apply [--down] [--step <N> | --all] [--to <TAG>] [--dry-run] [--force[=<mode>]] [--fake] [--no-sync | --lock-timeout <SECS>] [--rerun-repeatable] [--allow-unknown-tags] [--allow-out-of-order] [--allow-checksum-mismatch]`
 : Apply every pending migration. `--down` reverts instead of applying, and

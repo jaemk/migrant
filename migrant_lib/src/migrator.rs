@@ -13,7 +13,7 @@ use crate::connection::ConnConfig;
 use crate::drivers::TableState;
 use crate::errors::*;
 use crate::macros::{bail, err};
-use crate::migratable::{validate_migrations, BoxError, Migratable};
+use crate::migratable::{BoxError, Migratable};
 use crate::ops;
 use crate::util::print_flush;
 use crate::DbKind;
@@ -824,7 +824,7 @@ impl Migrator {
         // `record_tag`), and the advisory lock keeps other migrators out, so
         // nothing needs re-reading between steps. The exception is sqlite, where
         // a step reports the state as `Stale`.
-        let migrations = Self::available_migrations(&config)?;
+        let migrations = ops::available_migrations(&config)?;
         let available = Available::new(&migrations);
         if let Some(target) = &self.target {
             Self::check_target(self.direction, &available, &config.applied, target)?;
@@ -893,24 +893,26 @@ impl Migrator {
         Ok(())
     }
 
-    /// The set of migrations being managed: either those explicitly defined
-    /// on the config, or file-migrations discovered under `migration_location`
-    fn available_migrations(config: &Config) -> Result<Vec<Box<dyn Migratable>>> {
-        let migrations: Vec<Box<dyn Migratable>> = match config.migrations {
-            Some(ref migrations) => migrations.clone(),
-            None => {
-                let location = config.migration_location()?;
-                ops::search_for_migrations(&location)?
-                    .into_iter()
-                    .map(|fm| fm.boxed())
-                    .collect()
-            }
-        };
-        // Explicit sets are validated when registered, but file-discovered ones
-        // declare themselves repeatable through a directive in their SQL, so the
-        // same rules are enforced here.
-        validate_migrations(&migrations)?;
-        Ok(migrations)
+    /// Run every `Up`-run strictness check against the database's current
+    /// applied state (see [`Config::check`])
+    pub(crate) fn check_consistency(config: &Config) -> Result<()> {
+        let mut config = config.clone();
+        config.refresh_applied()?;
+        let migrations = ops::available_migrations(&config)?;
+        Self::check_applied_consistency(
+            &Available::new(&migrations),
+            &AppliedState::new(
+                &config.applied,
+                &config.recorded_checksums,
+                &config.recorded_repeatable,
+            ),
+            &HashSet::new(),
+            StrictChecks {
+                allow_unknown_tags: false,
+                allow_out_of_order: false,
+                allow_checksum_mismatch: false,
+            },
+        )
     }
 
     /// A target must be an available versioned migration, and an applied one

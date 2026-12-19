@@ -107,6 +107,8 @@ and return `self`, and `database_path`/`migration_location` no longer return a
   and `allow_checksum_mismatch` opt out.
 - No `Config::reload()` is needed before `apply`, `migration_statuses`, or
   `pending_migrations`. They read applied state from the database.
+- `migration_statuses` also returns applied migrations that are not in the
+  migration set. Skip those with `missing()` set to get only the managed ones.
 
 ### Function migrations
 
@@ -195,7 +197,7 @@ migration's transaction. `with_sqlite_connection`, `with_postgres_client`, and
 | `migrant_lib::pending_migrations(&config)` (1.0.0-rc.5) | `config.pending_migrations()` |
 | `migrant_lib::list`, `shell`, `edit` | removed; use `config.migration_statuses()` and `discover_migrations` (`FileMigration::up_path`/`down_path`) |
 | `SettingsFileInitializer::interactive` | removed; `initialize()` never prompts and returns the written path |
-| `MigrationStatus` fields | `tag()`, `applied()`, `repeatable()`, `pending()`, `drifted()`, `applied_at()`, `checksum()`, `recorded_checksum()` |
+| `MigrationStatus` fields | `tag()`, `applied()`, `repeatable()`, `pending()`, `drifted()`, `missing()`, `out_of_order()`, `applied_at()`, `checksum()`, `recorded_checksum()` |
 | `MigrationStatus::stale()` (1.0.0-rc.5) | `MigrationStatus::pending()` |
 | `status --format json` `stale` (1.0.0-rc.5) | per row `pending`; summary `pending` counts re-runs, `stale` count removed |
 | `&Direction` arguments | `Direction` by value |

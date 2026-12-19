@@ -1367,6 +1367,7 @@ fn statuses_report_applied_at_checksums_and_drift() {
         .clone()
         .use_migrations(migrations("create table users (id integer, name text);"))
         .unwrap();
+    assert!(edited.check().unwrap_err().is_checksum_mismatch());
     let edited = edited.migration_statuses().unwrap();
     assert!(edited[0].drifted());
     assert!(!edited[0].pending());
@@ -2287,6 +2288,92 @@ fn plan_lists_what_apply_would_run_without_running_it() {
         .unwrap();
     assert_eq!(plan.tags(), ["create-roles"]);
     assert!(applied_tags(&config).contains(&"create-roles".to_string()));
+}
+
+// LIBRAR-15, LIBRAR-16
+#[test]
+fn statuses_report_missing_and_out_of_order_migrations() {
+    let config = abc_config();
+    Migrator::with_config(&config).step(1).apply().unwrap();
+    config.check().expect("a pending migration is consistent");
+
+    // `c` applied while `b` is not.
+    raw_insert_tag(&config, "c");
+    let err = config.check().unwrap_err();
+    assert!(err.is_migration_ordering(), "{err:?}");
+    assert_eq!(err.tag(), Some("c"));
+    let out_of_order = |config: &Config| {
+        config
+            .migration_statuses()
+            .unwrap()
+            .iter()
+            .map(|s| s.out_of_order())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(out_of_order(&config), [false, false, true]);
+
+    Migrator::with_config(&config)
+        .allow_out_of_order(true)
+        .apply()
+        .unwrap();
+    config.check().expect("no gap remains");
+    assert_eq!(out_of_order(&config), [false, false, false]);
+
+    // Tags the config doesn't manage, in recorded order after its own.
+    raw_insert_tag(&config, "z-unknown");
+    raw_insert_tag(&config, "unknown");
+    let statuses = config.migration_statuses().unwrap();
+    let tags = statuses.iter().map(|s| s.tag()).collect::<Vec<_>>();
+    assert_eq!(tags, ["a", "b", "c", "z-unknown", "unknown"]);
+    assert!(statuses[..3].iter().all(|s| !s.missing()));
+    for status in &statuses[3..] {
+        assert!(status.missing() && status.applied() && !status.pending());
+        assert!(!status.drifted() && !status.out_of_order());
+        assert!(status.applied_at().is_some());
+        assert_eq!(status.checksum(), None);
+    }
+    assert!(config.pending_migrations().unwrap().is_empty());
+    let err = config.check().unwrap_err();
+    assert!(err.is_migration_not_found(), "{err:?}");
+    assert_eq!(err.tag(), Some("z-unknown"));
+
+    let applied = config.applied_migrations().unwrap();
+    let applied = applied
+        .iter()
+        .map(|m| (m.tag(), m.known(), m.checksum().is_some()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        applied,
+        [
+            ("a", true, true),
+            ("c", true, false),
+            ("b", true, true),
+            ("z-unknown", false, false),
+            ("unknown", false, false),
+        ],
+        "in recorded order"
+    );
+}
+
+// LIBRAR-16, REPEAT-5
+#[test]
+fn a_removed_repeatable_migration_is_missing_but_consistent() {
+    let settings = Settings::configure_sqlite().memory().build().unwrap();
+    let config = repeatable_config(&settings, "insert into roles (name) values ('admin');");
+    Migrator::with_config(&config).apply().unwrap();
+
+    let config = config
+        .use_migrations(&[EmbeddedMigration::with_tag("create-roles")
+            .up("create table roles (name text);")
+            .down("drop table roles;")
+            .boxed()])
+        .unwrap();
+    let statuses = config.migration_statuses().unwrap();
+    assert_eq!(statuses[1].tag(), "seed-roles");
+    assert!(statuses[1].missing() && statuses[1].repeatable());
+    assert!(config.applied_migrations().unwrap()[1].repeatable());
+    config.check().expect("runs ignore a removed repeatable");
+    assert!(Migrator::with_config(&config).apply().unwrap().is_empty());
 }
 
 #[test]
