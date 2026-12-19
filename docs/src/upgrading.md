@@ -41,6 +41,9 @@ missing table.
   out-of-order pending migration, or an applied migration whose SQL changed
   since it ran. Opt out per run with `--allow-unknown-tags`,
   `--allow-out-of-order`, or `--allow-checksum-mismatch`.
+- A migration whose SQL has its own `commit` or `rollback` fails on SQLite and
+  PostgreSQL. Remove it, or add a `-- migrant:no-transaction` comment line. This
+  applies to pending migrations only.
 - `down.sql` is optional. A migration without one removes only its bookkeeping
   row when reverted.
 - `--force` takes a mode: `accept-failures` (bare `--force`) or

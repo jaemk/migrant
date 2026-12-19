@@ -5,8 +5,9 @@ use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
+#[cfg(feature = "sqlite")]
+use std::sync::Mutex;
 use std::time::Duration;
 
 use log::{debug, error, info, warn};
@@ -21,6 +22,9 @@ mod builders;
 mod database_url;
 mod init;
 mod settings;
+mod shared;
+
+use shared::SharedConn;
 
 pub use builders::{MySqlSettingsBuilder, PostgresSettingsBuilder, SqliteSettingsBuilder};
 pub use init::SettingsFileInitializer;
@@ -58,14 +62,7 @@ pub struct Config {
     pub(crate) legacy_recorded: HashMap<String, String>,
     pub(crate) migrations: Option<Vec<Box<dyn Migratable>>>,
     pub(crate) cli_compatible: bool,
-    conn: Arc<Mutex<Option<DbConnection>>>,
-    /// Bumped whenever an established connection is dropped (and will be
-    /// re-established on next use). Session-scoped state -- notably the
-    /// migration advisory lock -- does not survive such a drop, so the
-    /// migrator uses this to detect a lost lock mid-run. Shared with the
-    /// connection itself: clones and reloads that carry the connection over
-    /// carry the generation with it.
-    conn_generation: Arc<AtomicU64>,
+    conn: Arc<SharedConn>,
 }
 
 impl Config {
@@ -80,8 +77,7 @@ impl Config {
             legacy_recorded: HashMap::new(),
             migrations: None,
             cli_compatible: false,
-            conn: Arc::new(Mutex::new(None)),
-            conn_generation: Arc::new(AtomicU64::new(0)),
+            conn: Arc::default(),
         }
     }
 
@@ -127,13 +123,19 @@ impl Config {
     /// Run a closure with the live database connection, establishing
     /// the connection first if necessary.
     pub(crate) fn with_conn<T>(&self, f: impl FnOnce(&mut DbConnection) -> Result<T>) -> Result<T> {
-        let mut guard = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
-        if guard.is_none() {
-            *guard = Some(DbConnection::connect(self)?);
+        let mut held = self.conn.hold()?;
+        if held.is_none() {
+            *held = Some(DbConnection::connect(self)?);
         }
-        let conn = guard.as_mut().expect("connection just established");
+        let conn = held.as_mut().expect("connection just established");
         let res = f(conn);
-        if res.is_err() && self.database_type() != DbKind::Sqlite {
+        if res.is_err()
+            && self.database_type() != DbKind::Sqlite
+            // A failed statement in the migrator's transaction is the
+            // migration's to handle: rolling back here would drop its earlier
+            // work behind its back. The migrator rolls back if it fails.
+            && !self.conn.in_transaction()
+        {
             // A server error may leave the connection stuck in an
             // aborted-transaction state. Recover it in place with a rollback
             // rather than dropping it, so session-scoped state -- notably the
@@ -143,8 +145,8 @@ impl Config {
             // operation reconnects. Sqlite is excluded: its driver handles
             // rollback and an in-memory database would be lost if dropped.
             if conn.rollback().is_err() {
-                *guard = None;
-                self.conn_generation.fetch_add(1, Ordering::SeqCst);
+                *held = None;
+                self.conn.bump_generation();
             }
         }
         res
@@ -156,16 +158,16 @@ impl Config {
     /// Unlike [`with_conn`](Config::with_conn), an error does not trigger the
     /// in-place rollback: this hands the connection to migration code, whose
     /// failure the migrator rolls back itself.
-    #[cfg(any(feature = "postgres", feature = "mysql"))]
+    #[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
     pub(crate) fn with_raw_conn<T, E: From<Error>>(
         &self,
         f: impl FnOnce(&mut DbConnection) -> std::result::Result<T, E>,
     ) -> std::result::Result<T, E> {
-        let mut guard = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
-        if guard.is_none() {
-            *guard = Some(DbConnection::connect(self)?);
+        let mut held = self.conn.hold()?;
+        if held.is_none() {
+            *held = Some(DbConnection::connect(self)?);
         }
-        f(guard.as_mut().expect("connection just established"))
+        f(held.as_mut().expect("connection just established"))
     }
 
     /// Drop a server database connection so the next use reconnects. Sqlite
@@ -179,21 +181,18 @@ impl Config {
         if self.database_type() == DbKind::Sqlite {
             return;
         }
-        let conn = self
-            .conn
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        if conn.is_some() {
-            self.conn_generation.fetch_add(1, Ordering::SeqCst);
+        let Ok(mut held) = self.conn.hold() else {
+            return;
+        };
+        if held.take().is_some() {
+            self.conn.bump_generation();
         }
-        drop(conn);
     }
 
     /// Generation of the current connection. Changes whenever an established
-    /// connection had to be dropped (see `conn_generation`).
+    /// connection had to be dropped (see `SharedConn`).
     pub(crate) fn connection_generation(&self) -> u64 {
-        self.conn_generation.load(Ordering::SeqCst)
+        self.conn.generation()
     }
 
     /// Execute a batch of sql statements on the database, without a leading
@@ -203,13 +202,27 @@ impl Config {
         self.with_conn(|conn| conn.execute_batch(sql))
     }
 
-    /// Begin a transaction on the live connection
-    pub(crate) fn begin_transaction(&self) -> Result<()> {
-        self.with_conn(|conn| conn.begin())
+    /// Begin a transaction on the live connection, returning its
+    /// [`transaction_id`](Self::transaction_id)
+    pub(crate) fn begin_transaction(&self) -> Result<Option<i64>> {
+        let id = self.with_conn(|conn| {
+            conn.begin()?;
+            conn.transaction_id()
+        })?;
+        self.conn.set_in_transaction(true);
+        Ok(id)
+    }
+
+    /// Identifies the open transaction: the value changes once the transaction
+    /// [`begin_transaction`](Self::begin_transaction) opened has ended. MySQL
+    /// always returns the same value, since its DDL commits implicitly.
+    pub(crate) fn transaction_id(&self) -> Result<Option<i64>> {
+        self.with_conn(|conn| conn.transaction_id())
     }
 
     /// Commit the current transaction on the live connection
     pub(crate) fn commit_transaction(&self) -> Result<()> {
+        self.conn.set_in_transaction(false);
         self.with_conn(|conn| conn.commit())
     }
 
@@ -219,6 +232,7 @@ impl Config {
     /// have been torn down (which itself rolls back the transaction on server
     /// databases), so failures to issue an explicit `rollback` are ignored.
     pub(crate) fn rollback_transaction(&self) {
+        self.conn.set_in_transaction(false);
         let _ = self.with_conn(|conn| conn.rollback());
     }
 
@@ -452,7 +466,6 @@ impl Config {
                 // reloaded config connects using the new settings.
                 if reloaded.settings == self.settings {
                     reloaded.conn = Arc::clone(&self.conn);
-                    reloaded.conn_generation = Arc::clone(&self.conn_generation);
                 }
                 reloaded
             }

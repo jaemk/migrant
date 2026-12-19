@@ -163,10 +163,12 @@ impl SqliteConn {
             return Ok(());
         }
         let conn = self.lock();
+        let was_autocommit = conn.is_autocommit();
         let res = conn.execute_batch(stmt);
-        if res.is_err() && !conn.is_autocommit() {
-            // A failed batch may leave an open transaction on the shared
-            // connection; roll it back so later operations aren't poisoned.
+        if res.is_err() && was_autocommit && !conn.is_autocommit() {
+            // A failed batch may leave the transaction it began open on the
+            // shared connection; roll it back so later operations aren't
+            // poisoned. One that was already open belongs to the caller.
             let _ = conn.execute_batch("rollback");
         }
         res.driver()
@@ -176,12 +178,23 @@ impl SqliteConn {
         self.lock().execute_batch("begin").driver()
     }
 
+    /// `Some` while a transaction is open. Sqlite doesn't number them, so one
+    /// that ended and was replaced by another is not told apart.
+    pub(crate) fn transaction_id(&self) -> Result<Option<i64>> {
+        Ok((!self.lock().is_autocommit()).then_some(0))
+    }
+
     pub(crate) fn commit(&self) -> Result<()> {
         self.lock().execute_batch("commit").driver()
     }
 
     pub(crate) fn rollback(&self) -> Result<()> {
-        self.lock().execute_batch("rollback").driver()
+        let res = self.lock().execute_batch("rollback").driver();
+        // A migration that panicked holding the connection poisoned the handle
+        // applications lock through `sqlite_connection`. With its transaction
+        // gone the connection is sound.
+        self.handle.clear_poison();
+        res
     }
 
     /// Sqlite has no cross-process advisory lock (a single connection already

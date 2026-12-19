@@ -46,6 +46,38 @@ both DDL and DML migrations atomic. MySQL/MariaDB commit DDL implicitly, so
 wrapping only makes pure-DML migrations atomic there; DDL cannot be rolled back
 regardless of this setting.
 
+## TXN-6
+
+A wrapped migration that ends the migrator's transaction (its own `commit` or
+`rollback`) fails with `MigrationFailed`, whose source names the
+`-- migrant:no-transaction` directive, and is not recorded. What it committed
+stays. The migrator compares a transaction id from `begin` with one taken after
+the migration: `txid_current()` on Postgres, which also catches a `commit`
+followed by a new `begin`, and sqlite's autocommit flag, which does not.
+MySQL/MariaDB are not checked, since DDL ends the transaction there (TXN-4).
+
+## TXN-7
+
+A panic in a migration rolls its transaction back before it resumes, so the
+`Config` (and its clones, which share the connection) stays usable.
+
+## TXN-8
+
+A failed statement whose error the migration handles leaves the migrator's
+transaction open with its earlier work. Postgres rejects further statements in
+it, so the migration fails there. The migrator rolls back when the migration
+returns an error.
+
+## TXN-9
+
+A transaction that fails to commit (e.g. a deferred constraint) is a failed
+migration: `MigrationFailed` with its tag, and `force` modes apply to it.
+
 Coverage: `migrant_lib/tests/sqlite.rs`
-(`failed_migration_rolls_back_atomically`, `no_transaction_migration_leaves_partial_state`);
-`server_dbs.rs` (`postgres_end_to_end` atomic-rollback phase, run via `test.sh`).
+(`failed_migration_rolls_back_atomically`, `no_transaction_migration_leaves_partial_state`,
+`a_migration_that_ends_its_transaction_fails`,
+`a_panicking_migration_rolls_back_and_leaves_the_config_usable`,
+`a_statement_error_the_migration_handles_keeps_its_transaction`,
+`a_failed_commit_fails_the_migration`);
+`server_dbs.rs` (`postgres_end_to_end` atomic-rollback phase and the transaction-safety
+phases of both databases, run via `test.sh`).

@@ -366,6 +366,12 @@ impl DbConnection {
         dispatch!(self, c => c.begin())
     }
 
+    /// A value that changes once the transaction open on this connection ends.
+    /// Constant on mysql, where it can't be told.
+    pub(crate) fn transaction_id(&mut self) -> Result<Option<i64>> {
+        dispatch!(self, c => c.transaction_id())
+    }
+
     /// Commit the current transaction on this connection
     pub(crate) fn commit(&mut self) -> Result<()> {
         dispatch!(self, c => c.commit())
