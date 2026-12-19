@@ -1,5 +1,8 @@
 # Install
 
+1.0 is a release candidate, and these pages describe it. `cargo install migrant`
+without a `--version`, and the `jaemk/migrant:latest` image, are still 0.x.
+
 The `migrant` CLI builds without any database features by default, so pick at
 least one of `postgres` / `sqlite` / `mysql`. The `update` feature enables
 `migrant self update`, and `vendored-openssl` statically links OpenSSL for
@@ -22,13 +25,13 @@ migrant self update
 
 ```sh
 # with postgres
-cargo install migrant --features postgres
+cargo install migrant --version 1.0.0-rc.7 --features postgres
 
 # with bundled sqlite
-cargo install migrant --features sqlite
+cargo install migrant --version 1.0.0-rc.7 --features sqlite
 
 # everything, including self-update
-cargo install migrant --features 'postgres sqlite mysql update'
+cargo install migrant --version 1.0.0-rc.7 --features 'postgres sqlite mysql update'
 ```
 
 Note that a `cargo install` without the `update` feature cannot self-update. On
@@ -37,18 +40,19 @@ unless `vendored-openssl` is enabled too. The `sqlite` feature bundles SQLite.
 
 ## Docker
 
-An image for amd64 and arm64 is published as `jaemk/migrant:latest`. Its
-entrypoint is `migrant`, and it runs in `/project`, so mount the directory with
-your `Migrant.toml` there:
+An image for amd64 and arm64 is published as `jaemk/migrant`, with a tag per
+version. Its entrypoint is `migrant`, and it runs in `/project`, so mount the
+directory with your `Migrant.toml` there:
 
 ```sh
-docker run --rm -v "$PWD:/project" jaemk/migrant status
+docker run --rm -v "$PWD:/project" jaemk/migrant:1.0.0-rc.7 status
 ```
 
 It runs as user 10001, which can read a mounted project but usually not write to
 it. For `new`, or a SQLite database in the project, run it as yourself with
 `--user "$(id -u):$(id -g)"`. Add `-e DATABASE_URL` for each variable that the
-settings file refers to.
+settings file refers to. See [Deploy](recipes.md#deploy) for an image with your
+migrations in it.
 
 ## As a library
 

@@ -2491,6 +2491,77 @@ fn recipe_adopting_an_existing_database() {
     run(&["status", "--check"]).success();
 }
 
+// docs/src/recipes.md: converted from another tool, the applied migrations are
+// recorded, and a migration for a later change runs.
+#[test]
+fn recipe_moving_from_another_tool() {
+    let dir = sqlite_project();
+    execute_sql(
+        dir.path(),
+        "create table users (id integer); create table _sqlx_migrations (x integer);",
+    );
+    let users = "create table users (id integer);";
+    raw_migration(dir.path(), "20000101000000", "initial_setup", "-- none", "");
+    raw_migration(dir.path(), "20240102030405", "add_users", users, "");
+    let run = |args: &[&str]| migrant().current_dir(dir.path()).args(args).assert();
+
+    run(&["check"]).success();
+    run(&["apply", "--fake"]).success();
+    let cleanup = "drop table if exists _sqlx_migrations;";
+    raw_migration(dir.path(), "20260101000000", "drop-old-table", cleanup, "");
+    run(&["apply"]).success();
+    run(&["status", "--check"]).success();
+}
+
+// docs/src/troubleshooting.md: a migration that was recorded while it was
+// blank, and one whose SQL was finished by hand.
+#[test]
+fn troubleshooting_recorded_without_its_sql() {
+    let dir = sqlite_project();
+    let run = |args: &[&str]| migrant().current_dir(dir.path()).args(args).assert();
+    raw_migration(
+        dir.path(),
+        "20260101000000",
+        "users",
+        "",
+        "drop table users;",
+    );
+    run(&["apply", "--allow-empty-up"]).success();
+    edit_migration_up(dir.path(), "users", "create table users (id integer);");
+    run(&["apply"])
+        .code(1)
+        .stderr(contains("has changed since it was applied"));
+    run(&["apply", "--down", "--fake"]).success();
+    run(&["apply"]).success();
+    execute_sql(dir.path(), "insert into users values (1);");
+
+    let email = "alter table users add column email text;";
+    raw_migration(dir.path(), "20260102000000", "email", email, "");
+    execute_sql(dir.path(), email);
+    run(&["apply"]).code(1);
+    run(&["apply", "--fake", "--step", "1"]).success();
+    run(&["status", "--check"]).success();
+}
+
+// docs/src/recipes.md: a settings file per environment.
+#[test]
+fn recipe_a_settings_file_per_environment() {
+    let dir = sqlite_project();
+    raw_migration(dir.path(), "20260101000000", "users", "select 1;", "");
+    std::fs::write(
+        dir.path().join("Migrant.staging.toml"),
+        "database_url = \"sqlite:staging.db\"\n",
+    )
+    .expect("write settings");
+    migrant()
+        .current_dir(dir.path())
+        .args(["--config", "Migrant.staging.toml", "apply"])
+        .assert()
+        .success();
+    assert!(dir.path().join("staging.db").exists());
+    assert!(!dir.path().join("db.db").exists());
+}
+
 // docs/src/recipes.md: a branch merged after a later migration was applied.
 #[test]
 fn recipe_applying_an_earlier_migration_late() {

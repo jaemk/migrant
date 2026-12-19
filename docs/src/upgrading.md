@@ -1,6 +1,7 @@
 # Upgrading to 1.0
 
-Changes needed when moving from 0.x (or a 1.0 release candidate) to 1.0. The
+Changes needed when moving from 0.x to 1.0. For a project on a release candidate,
+see [From a release candidate](#from-a-release-candidate). The
 [CLI changelog](https://github.com/jaemk/migrant/blob/main/CHANGELOG.md) and
 [migrant_lib changelog](https://github.com/jaemk/migrant/blob/main/migrant_lib/CHANGELOG.md)
 list every change.
@@ -15,20 +16,10 @@ upgrade it separately, run:
 migrant setup
 ```
 
-or `Config::setup()` from the library. Either also rewrites tags that versions
-before 1.0.0-rc.3 recorded truncated at the first `_`. `status`, `list`, and
+or `Config::setup()` from the library. Either also rewrites tags that 0.x
+recorded truncated at the first `_`. `status`, `list`, and
 other reads fail on an un-upgraded table. Existing rows get a null checksum, so
 they are not drift-checked.
-
-Checksums recorded by a 1.0 release candidate through rc.6 hashed line endings as
-they were on disk. A migration applied by one from a file with `\r\n` line
-endings or a byte-order mark now reports a checksum mismatch. Set its `checksum`
-to null in the table to clear it. A repeatable migration re-runs once instead.
-
-The advisory lock's name changed after 1.0.0-rc.6 on MySQL, and on PostgreSQL
-with a custom `migrations_table`. A release candidate through rc.6 and a later
-version don't wait for each other there, so don't run both against one database
-at the same time.
 
 A new database needs no setup: an `apply` (or a library `Up` run) creates the
 missing table.
@@ -158,12 +149,11 @@ annotation. It runs outside a transaction unless built with
 ### Custom `Migratable`
 
 A custom `Migratable` must be `Send + Sync`. `apply_up`/`apply_down` take a
-`ConnConfig` (was `&Config`) and return `Result<(), BoxError>`, and `tag()`
-returns `&str`:
+`ConnConfig` and return `Result<(), BoxError>`, and `tag()` returns `&str`:
 
 ```rust,ignore
-// before (1.0.0-rc.5)
-fn apply_up(&self, config: &Config) -> Result<(), BoxError> { ... }
+// before
+fn apply_up(&self, kind: DbKind, config: &Config) -> Result<(), Box<dyn Error>> { ... }
 fn tag(&self) -> String { ... }
 
 // after
@@ -221,13 +211,31 @@ migration's transaction. `with_sqlite_connection`, `with_postgres_client`, and
 | 0.x | 1.0 |
 | --- | --- |
 | `migrant_lib::new` | `config.create_migration(tag)` (returns `NewMigration`) |
-| `migrant_lib::create_migration(&config, tag)` (1.0.0-rc.5) | `config.create_migration(tag)` |
-| `migrant_lib::create_repeatable_migration(&config, tag)` (1.0.0-rc.5) | `config.create_repeatable_migration(tag)` |
-| `migrant_lib::migration_statuses(&config)` (1.0.0-rc.5) | `config.migration_statuses()` |
-| `migrant_lib::pending_migrations(&config)` (1.0.0-rc.5) | `config.pending_migrations()` |
 | `migrant_lib::list`, `shell`, `edit` | removed; use `config.migration_statuses()` and `discover_migrations` (`FileMigration::up_path`/`down_path`) |
 | `SettingsFileInitializer::interactive` | removed; `initialize()` never prompts and returns the written path |
 | `MigrationStatus` fields | `tag()`, `applied()`, `repeatable()`, `pending()`, `drifted()`, `missing()`, `out_of_order()`, `applied_at()`, `checksum()`, `recorded_checksum()` |
-| `MigrationStatus::stale()` (1.0.0-rc.5) | `MigrationStatus::pending()` |
-| `status --format json` `stale` (1.0.0-rc.5) | per row `pending`; summary `pending` counts re-runs, `stale` count removed |
 | `&Direction` arguments | `Direction` by value |
+
+## From a release candidate
+
+- Checksums through rc.6 hashed line endings as they were on disk. A migration
+  applied from a file with `\r\n` line endings or a byte-order mark reports a
+  checksum mismatch. Run `migrant repair` to record the new checksum. A
+  repeatable migration runs once more instead.
+- The advisory lock's name changed after rc.6 on MySQL, and on PostgreSQL with a
+  custom `migrations_table`. Don't run rc.6 or earlier at the same time as a later
+  version against one database there.
+- `migrant self update` fails in release binaries through rc.7. Download the new
+  one.
+- A custom `Migratable` takes a `ConnConfig` instead of a `&Config` since rc.6.
+
+Renamed since rc.5:
+
+| before | after |
+| --- | --- |
+| `migrant_lib::create_migration(&config, tag)` | `config.create_migration(tag)` |
+| `migrant_lib::create_repeatable_migration(&config, tag)` | `config.create_repeatable_migration(tag)` |
+| `migrant_lib::migration_statuses(&config)` | `config.migration_statuses()` |
+| `migrant_lib::pending_migrations(&config)` | `config.pending_migrations()` |
+| `MigrationStatus::stale()` | `MigrationStatus::pending()` |
+| `status --format json` `stale` | per row `pending`; summary `pending` counts re-runs, `stale` count removed |

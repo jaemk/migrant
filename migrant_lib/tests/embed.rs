@@ -48,6 +48,39 @@ fn embedded_directory_applies_like_the_files_on_disk() {
     assert!(statuses[2].repeatable());
 }
 
+/// docs/src/recipes.md: testing an application's migrations
+#[test]
+fn recipe_applying_and_reverting_embedded_migrations() -> migrant_lib::Result<()> {
+    let config = Config::with_settings(Settings::configure_sqlite().memory().build()?)
+        .use_cli_compatible_tags(true)
+        .use_migrations(embed_migrations!("tests/embed_migrations"))?;
+    Migrator::with_config(&config).apply()?;
+    Migrator::with_config(&config)
+        .direction(Direction::Down)
+        .all()
+        .apply()?;
+    let report = Migrator::with_config(&config).apply()?;
+    assert_eq!(report.tags().len(), 2);
+    Ok(())
+}
+
+/// docs/src/recipes.md: applying embedded migrations when an application starts
+#[cfg(feature = "tokio")]
+#[test]
+fn recipe_applying_embedded_migrations_at_startup() {
+    async fn migrate(database_url: &str) -> migrant_lib::Result<()> {
+        let config = Config::with_settings(Settings::from_url(database_url)?)
+            .use_cli_compatible_tags(true)
+            .use_migrations(embed_migrations!("tests/embed_migrations"))?;
+        Migrator::with_config(&config).apply_async().await?;
+        Ok(())
+    }
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(migrate("sqlite::memory:"))
+        .unwrap();
+}
+
 #[test]
 fn embedded_directives_and_optional_down_apply() {
     let migrations = embed_migrations!("tests/embed_migrations");

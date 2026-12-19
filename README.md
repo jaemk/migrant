@@ -32,7 +32,7 @@ If a `.env` file exists, it will be "sourced" automatically before your `Migrant
 by default, so do not wrap your SQL in your own `begin`/`commit`. For DDL a backend cannot run in a
 transaction (e.g. postgres `create index concurrently` or `alter type ... add value`), opt a direction out
 with a `-- migrant:no-transaction` comment line in that migration file. See the
-[docs](https://jaemk.github.io/migrant/).
+[docs](https://jaemk.github.io/migrant/guide/).
 
 
 ### Installation
@@ -53,53 +53,48 @@ The binary releases are built with all features.
 
 **Building from source (`crates.io`):**
 
+Without a `--version` this installs 0.x until 1.0 is released.
+
 ```shell
 # install with `postgres`
-cargo install migrant --features postgres
+cargo install migrant --version 1.0.0-rc.7 --features postgres
 
 # install with bundled sqlite
-cargo install migrant --features sqlite
+cargo install migrant --version 1.0.0-rc.7 --features sqlite
 
 # all
-cargo install migrant --features 'postgres sqlite mysql update'
+cargo install migrant --version 1.0.0-rc.7 --features 'postgres sqlite mysql update'
 ```
 
 ### Simple Usage
 
-`migrant init [--type <database-type>, --url <database-url>, --location <project-dir>, --default-from-env, --no-confirm]` - Initialize project by creating a `Migrant.toml` file with db info/credentials.
-`--url` writes a `database_url` instead of a template to fill in; `env:VAR` reads it from an environment variable and needs `--type`.
-When run interactively (without `--no-confirm`), `setup` will be run automatically.
-`--default-from-env` seeds all settings values as `env:VAR` references instead of literal values.
+```shell
+migrant init --url sqlite:app.db   # write a Migrant.toml and create the migrations table
+migrant new create-users --edit    # create migrations/<timestamp>_create-users/{up,down}.sql
+migrant apply                      # apply every pending migration
+migrant status                     # show what is applied and pending
+migrant redo                       # revert the latest migration and apply it again
+migrant apply --down               # revert the latest migration
+```
 
-`migrant setup` - Verify database info/credentials and setup a `__migrant_migrations` table if missing.
+For postgres or mysql, `migrant init --type postgres --url env:DATABASE_URL` reads the connection from the
+environment or a `.env` file.
 
-`migrant new <tag> [--repeatable]` - Generate new up & down files with the given `<tag>` under the specified `migration_location`. `--repeatable` generates only an `up.sql`, carrying the `-- migrant:repeatable` directive, for a migration that re-runs whenever its SQL changes.
+| Command | |
+|---------|---|
+| `init`, `setup` | Create a `Migrant.toml`, and the migrations table |
+| `new`, `edit` | Create and edit migrations |
+| `apply`, `redo` | Apply, revert, and re-apply migrations |
+| `list`, `status`, `tui` | Show the state of each migration |
+| `check` | Check the migration files without a database |
+| `repair` | Accept changed migrations and forget deleted ones |
+| `shell`, `connect-string`, `which-config` | Open a database repl, and show what is configured |
+| `self update`, `self completions` | Update the binary, and print shell completions |
 
-`migrant edit <tag> [--down]` - Edit the `up` [or `down`] migration file with the given `<tag>` in `$VISUAL` or `$EDITOR`.
-
-`migrant list` - Display all available .sql files and mark those applied.
-
-`migrant status [--format <text|json>] [--check]` - Report every managed migration's applied/pending state with summary counts, as pretty text (default) or JSON. Repeatable migrations are annotated and marked when due to re-run, and applied migrations whose SQL changed, that were applied out of order, or that are not in the migrations directory are flagged. `--check` exits 3 when anything is pending or flagged.
-
-`migrant check [DIR]` - Check the migration files without a database: names, missing or blank files, and the rules for repeatable migrations. With `DIR`, no `Migrant.toml` is needed.
-
-`migrant apply [--down, --step N, --all, --to TAG, --dry-run, --format <text|json>, --force, --fake, --no-sync, --lock-timeout SECS, --rerun-repeatable, --allow-unknown-tags, --allow-out-of-order, --allow-checksum-mismatch, --allow-empty-up, --allow-empty-down]` - Apply all pending migrations. `--down` reverses direction and applies a single step by default; `--step N` applies exactly N steps in either direction, and `--all` every remaining one (`--down --all` reverts everything). `--to TAG` stops at a migration: up through TAG, or down to TAG leaving it applied. `--dry-run` prints what would run. `--format json` prints what the run did as JSON. `--lock-timeout SECS` fails instead of waiting longer than SECS for another run's lock. `--rerun-repeatable` re-runs every repeatable migration even if its SQL is unchanged. The `--allow-*` flags each bypass one otherwise-fatal consistency check.
-
-`migrant repair [TAG..., --dry-run, --no-confirm, --no-sync, --lock-timeout SECS]` - Accept applied migrations that have changed and forget ones that were deleted, without running any SQL.
-
-`migrant redo [--all, --format <text|json>, --force, --no-sync, --lock-timeout SECS, --rerun-repeatable, --allow-unknown-tags, --allow-out-of-order, --allow-checksum-mismatch, --allow-empty-up, --allow-empty-down]` - Re-apply the latest migration (down then up). Repeatable migrations are forward-only, so `redo` does not revert them and says so.
-
-`migrant tui` - Open an interactive terminal UI for viewing and applying migrations.
-
-`migrant shell` - Open a repl
-
-`migrant which-config` - Display the full path of the `Migrant.toml` file being used. `migrant --config <path>` (or `MIGRANT_CONFIG`) selects a settings file instead of searching for one.
-
-`migrant connect-string` - Display either the connection-string generated from config-params or the database-path for sqlite
-
-`migrant self update` - Update to the latest version released on GitHub.
-
-`migrant self completions <bash|zsh|fish|elvish|powershell> [--path <path>]` - Print a shell completion script, or write it to `--path`.
+See the [quickstart](https://jaemk.github.io/migrant/guide/quickstart.html), every
+[command and option](https://jaemk.github.io/migrant/guide/cli.html), and
+[recipes](https://jaemk.github.io/migrant/guide/recipes.html) for deploying, CI, existing databases, and moving
+from another tool.
 
 
 ### Usage as a library
@@ -130,5 +125,5 @@ See [CONTRIBUTING](https://github.com/jaemk/migrant/blob/main/CONTRIBUTING.md)
 
 ### Docker
 
-`docker run --rm -v "$PWD:/project" jaemk/migrant status` runs the CLI on the project in the current
+`docker run --rm -v "$PWD:/project" jaemk/migrant:1.0.0-rc.7 status` runs the CLI on the project in the current
 directory. See [Install](./docs/src/install.md#docker).
