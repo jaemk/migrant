@@ -227,6 +227,9 @@ migration's transaction. `with_sqlite_connection`, `with_postgres_client`, and
   version against one database there.
 - `migrant self update` fails in release binaries through rc.7. Download the new
   one.
+- `migrant apply` and an `Up` run fail at a migration with blank up SQL since rc.8,
+  instead of recording it. Write a comment in the `up.sql`, or pass
+  `--allow-empty-up` (`Migrator::allow_empty_up(true)`).
 - A custom `Migratable` takes a `ConnConfig` instead of a `&Config` since rc.6.
 
 Renamed since rc.5:

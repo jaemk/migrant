@@ -25,13 +25,13 @@ migrant self update
 
 ```sh
 # with postgres
-cargo install migrant --version 1.0.0-rc.7 --features postgres
+cargo install migrant --version 1.0.0-rc.8 --features postgres
 
 # with bundled sqlite
-cargo install migrant --version 1.0.0-rc.7 --features sqlite
+cargo install migrant --version 1.0.0-rc.8 --features sqlite
 
 # everything, including self-update
-cargo install migrant --version 1.0.0-rc.7 --features 'postgres sqlite mysql update'
+cargo install migrant --version 1.0.0-rc.8 --features 'postgres sqlite mysql update'
 ```
 
 Note that a `cargo install` without the `update` feature cannot self-update. On
@@ -45,7 +45,7 @@ version. Its entrypoint is `migrant`, and it runs in `/project`, so mount the
 directory with your `Migrant.toml` there:
 
 ```sh
-docker run --rm -v "$PWD:/project" jaemk/migrant:1.0.0-rc.7 status
+docker run --rm -v "$PWD:/project" jaemk/migrant:1.0.0-rc.8 status
 ```
 
 It runs as user 10001, which can read a mounted project but usually not write to
@@ -61,7 +61,7 @@ Add `migrant_lib` to your project and enable a backend feature. See
 
 ```toml
 [dependencies]
-migrant_lib = { version = "1.0.0-rc.7", features = ["postgres-native-tls"] }
+migrant_lib = { version = "1.0.0-rc.8", features = ["postgres-native-tls"] }
 ```
 
 Next: the [Quickstart](quickstart.md).
