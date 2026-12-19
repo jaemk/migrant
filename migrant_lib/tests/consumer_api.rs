@@ -10,7 +10,7 @@ fn parse_port(s: &str) -> Result<u16, std::num::ParseIntError> {
 
 /// The crate's own one-argument form still defaults to `migrant_lib::Error`.
 fn memory_settings() -> Result<Settings> {
-    SqliteSettingsBuilder::empty().memory().build()
+    Settings::configure_sqlite().memory().build()
 }
 
 #[test]
@@ -24,7 +24,7 @@ fn builders_are_reachable_from_the_root_and_take_owned_strings() {
     let user = String::from("app_user");
     let password = String::from("secret");
     let host = String::from("db.internal");
-    let settings = PostgresSettingsBuilder::empty()
+    let settings = Settings::configure_postgres()
         .database_name(name)
         .database_user(user)
         .database_password(password)
@@ -39,7 +39,7 @@ fn builders_are_reachable_from_the_root_and_take_owned_strings() {
         "postgres://app%5Fuser:secret@db%2Einternal:5432/app"
     );
 
-    MySqlSettingsBuilder::empty()
+    Settings::configure_mysql()
         .database_name("app")
         .database_user("app_user")
         .database_password("secret")
@@ -47,6 +47,29 @@ fn builders_are_reachable_from_the_root_and_take_owned_strings() {
         .unwrap();
 
     let _: fn(&std::path::Path) -> SettingsFileInitializer = |dir| Config::init_in(dir);
+}
+
+#[test]
+fn a_config_exposes_its_settings() {
+    let settings = Settings::from_url("postgres://me:hunter2@db/app").unwrap();
+    let config = Config::with_settings(settings);
+    let settings: &Settings = config.settings();
+    assert_eq!(settings.database_type(), DbKind::Postgres);
+    assert_eq!(settings.database_host(), Some("db"));
+    assert_eq!(settings.database_port(), Some(5432));
+    assert!(!format!("{config:?}").contains("hunter2"));
+}
+
+#[test]
+fn directions_parse_and_print() {
+    for direction in [Direction::Up, Direction::Down] {
+        assert_eq!(
+            direction.to_string().parse::<Direction>().unwrap(),
+            direction
+        );
+    }
+    assert_eq!("down".parse::<Direction>().unwrap(), Direction::Down);
+    assert!("sideways".parse::<Direction>().unwrap_err().is_config());
 }
 
 #[test]
@@ -75,7 +98,7 @@ fn initializer_writes_without_prompting() {
     assert!(!dir.path().join("Migrant.toml").exists());
 
     let initializer = Config::init_in(dir.path())
-        .with_sqlite_options(SqliteSettingsBuilder::empty().database_path("db.sqlite"));
+        .with_sqlite_options(Settings::configure_sqlite().database_path("db.sqlite"));
     assert_eq!(initializer.database_type(), Some(DbKind::Sqlite));
     let path = initializer.initialize().unwrap();
     assert_eq!(path, initializer.path());

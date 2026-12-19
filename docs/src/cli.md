@@ -4,7 +4,7 @@
 `project-dir` is the closest parent directory containing a `Migrant.toml`.
 Applied migrations are tracked in a `__migrant_migrations` table. Commands are
 run from anywhere inside the project; migrant searches upward for the config.
-`migrant --config <path> <command>` (or `MIGRANT_CONFIG=<path>`) uses that
+`migrant --config <path> <command>` (or a non-empty `MIGRANT_CONFIG=<path>`) uses that
 settings file instead of searching. Relative paths in it still resolve against
 its own directory.
 

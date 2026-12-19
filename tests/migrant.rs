@@ -2102,6 +2102,13 @@ fn config_flag_and_env_select_the_settings_file() {
         project.path().join("db.db").exists(),
         "paths resolve against the settings file's directory"
     );
+    migrant()
+        .current_dir(project.path())
+        .env("MIGRANT_CONFIG", "")
+        .arg("which-config")
+        .assert()
+        .success()
+        .stdout(contains("Migrant.toml"));
 
     migrant()
         .current_dir(elsewhere.path())
