@@ -143,10 +143,14 @@ command.
   (`PGPASSWORD`/`MYSQL_PWD`), never on the command line.
 
 `migrant tui`
-: Interactive terminal UI for viewing and applying migrations. Keys: `j`/`k`
-  (or Down/Up) move the selection, `u` applies the next migration and `d` reverts
-  the last, `a` applies all and `D` reverts all, `r` refreshes from the database,
-  and `q` (or Esc / Ctrl-C) quits.
+: Interactive terminal UI for viewing and applying migrations. It lists them like
+  `status`, with the state and SQL of the selected one. Keys: `j`/`k` (or
+  Down/Up) move the selection, PgUp/PgDn scroll the SQL, `u` applies the next
+  migration and `d` reverts the last, `a` applies all, `D` reverts all, `t`
+  applies through the selected migration or, if it is applied, reverts everything
+  after it, `r` refreshes from the database, and `q` (or Esc / Ctrl-C) quits.
+  `a`, `D`, and `t` show what they would run and wait for `y`. A run waits 5
+  seconds for another one's lock.
 
 ## Maintenance
 
