@@ -218,10 +218,17 @@ impl ServerSettings {
             "" => String::new(),
             password => format!(":{}", encode(password)),
         };
+        let raw_host = self.host_or_default();
+        let host = if raw_host.starts_with('[') && raw_host.ends_with(']') {
+            raw_host.to_string()
+        } else if raw_host.parse::<std::net::Ipv6Addr>().is_ok() {
+            format!("[{raw_host}]")
+        } else {
+            encode(raw_host)
+        };
         let s = format!(
             "{scheme}://{user}{password}@{host}:{port}/{db_name}",
             user = encode(&self.database_user),
-            host = encode(self.host_or_default()),
             port = self.database_port.unwrap_or(default_port),
             db_name = encode(&self.database_name),
         );
@@ -683,6 +690,25 @@ mod tests {
             url,
             "postgres://user%20name:p%40ss%3Aword@my%20host:5432/mydb"
         );
+    }
+
+    #[test]
+    fn connect_string_preserves_ipv6_hosts() {
+        for host in ["::1", "[::1]", "2001:db8::1", "[2001:db8::1]"] {
+            let mut settings = server_settings();
+            settings.database_host = Some(host.into());
+            let expected_host = if host.starts_with('[') {
+                host.to_string()
+            } else {
+                format!("[{host}]")
+            };
+            let url = settings.connect_string("postgres", 5432).unwrap();
+            assert_eq!(
+                url,
+                format!("postgres://user:pass@{expected_host}:5432/mydb"),
+                "host={host}"
+            );
+        }
     }
 
     #[test]

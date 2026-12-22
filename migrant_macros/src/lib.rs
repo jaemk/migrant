@@ -149,7 +149,34 @@ fn scan_migration(root: &Path, dir: &Path) -> Result<Option<Found>, String> {
             )
         })?
         .to_owned();
+    let (stamp, _) = tag.split_once('_').expect("validated full tag has `_`");
+    if !is_valid_stamp(stamp) {
+        return Err(format!(
+            "migration directory `{}`: timestamp `{}` must be a valid UTC date-time `YYYYMMDDhhmmss`",
+            dir.display(),
+            stamp
+        ));
+    }
     let up = up.ok_or_else(|| format!("migration directory `{}` has no up.sql", dir.display()))?;
+    if let Some(ref down_path) = down {
+        let up_sql = fs::read_to_string(&up)
+            .map_err(|e| format!("cannot read `{}`: {}", up.display(), e))?;
+        if sql_declares_repeatable(&up_sql) {
+            let down_sql = fs::read_to_string(down_path)
+                .map_err(|e| format!("cannot read `{}`: {}", down_path.display(), e))?;
+            if !down_sql
+                .strip_prefix('\u{feff}')
+                .unwrap_or(&down_sql)
+                .trim()
+                .is_empty()
+            {
+                return Err(format!(
+                    "repeatable migration `{}` defines a down.sql; repeatable migrations are forward-only",
+                    tag
+                ));
+            }
+        }
+    }
     Ok(Some(Found {
         tag,
         up: utf8(up)?,
@@ -209,6 +236,42 @@ fn is_valid_full_tag(tag: &str) -> bool {
         }
         None => false,
     }
+}
+
+/// Calendar and clock validation matching `migrant_lib::stamp::is_valid`
+fn is_valid_stamp(s: &str) -> bool {
+    if s.len() != 14 || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let field = |start: usize, end: usize| -> u32 { s[start..end].parse().unwrap_or(u32::MAX) };
+    let (year, month, day) = (field(0, 4), field(4, 6), field(6, 8));
+    let (hour, minute, second) = (field(8, 10), field(10, 12), field(12, 14));
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let max_day = match month {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    (1..=12).contains(&month)
+        && (1..=max_day).contains(&day)
+        && hour < 24
+        && minute < 60
+        && second <= 60
+}
+
+fn sql_declares_repeatable(sql: &str) -> bool {
+    sql.strip_prefix('\u{feff}')
+        .unwrap_or(sql)
+        .lines()
+        .any(|line| {
+            matches!(
+                line.trim()
+                    .strip_prefix("--")
+                    .and_then(|rest| rest.split_whitespace().next()),
+                Some(token) if token.eq_ignore_ascii_case("migrant:repeatable")
+            )
+        })
 }
 
 #[cfg(test)]
@@ -282,6 +345,21 @@ mod tests {
         write(dir.path(), "schema.sql", "select 1;");
         let err = scan(dir.path()).unwrap_err();
         assert!(err.contains("not in a migration directory"), "{err}");
+
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "20249999999999_bad_date/up.sql", "select 1;");
+        let err = scan(dir.path()).unwrap_err();
+        assert!(err.contains("valid UTC date-time"), "{err}");
+
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            "20240101000000_seed/up.sql",
+            "-- migrant:repeatable\nselect 1;",
+        );
+        write(dir.path(), "20240101000000_seed/down.sql", "select -1;");
+        let err = scan(dir.path()).unwrap_err();
+        assert!(err.contains("repeatable migration"), "{err}");
     }
 
     #[test]

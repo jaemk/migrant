@@ -15,10 +15,11 @@ CLI-compatible tag mode.
 
 ## LIBRAR-3
 
-`Config::setup()` verifies the database connection and creates the migration tracking
-table if missing, or upgrades one created by an earlier version (BACKEND-7). It also
-rewrites applied tags recorded in the legacy-truncated form to the full tag (BACKEND-8). It
-returns `true` only when the table was created.
+`Config::setup()` verifies the database connection (propagating any connection failure as
+`Error::Driver`) and creates the migration tracking table if missing, or upgrades one created
+by an earlier version (BACKEND-7). It also rewrites applied tags recorded in the
+legacy-truncated form to the full tag (BACKEND-8). It returns `true` only when the table
+was created.
 
 ## LIBRAR-4
 
@@ -98,8 +99,9 @@ proc-macro crate, released at the same version) reads `dir` relative to the call
 `CARGO_MANIFEST_DIR` at compile time and expands to a `Vec<Box<dyn Migratable>>` of
 `EmbeddedMigration`s. It finds migrations as `discover_migrations` does (MIGTYPE-12), orders
 them by tag, and embeds the SQL with `include_str!`, so directives and checksums match the same
-files read at runtime. A missing directory, a misnamed migration directory, a missing `up.sql`,
-or a `.sql` file outside a migration directory is a compile error naming the path.
+files read at runtime. A missing directory, a misnamed migration directory or invalid calendar
+timestamp, a missing `up.sql`, a repeatable migration with a non-blank `down.sql`, or a `.sql`
+file outside a migration directory is a compile error naming the path.
 
 ## LIBRAR-15
 

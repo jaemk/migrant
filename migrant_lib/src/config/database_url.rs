@@ -20,7 +20,7 @@ pub(crate) fn parse(raw: &str) -> Result<DbSettings> {
     let Some((scheme, _)) = raw.split_once(':') else {
         bail!(Config, "Invalid `database_url`: missing a scheme")
     };
-    match scheme {
+    match scheme.to_ascii_lowercase().as_str() {
         "sqlite" => Ok(DbSettings::Sqlite(sqlite(raw)?)),
         "postgres" | "postgresql" => Ok(DbSettings::Postgres(server(raw, DbKind::Postgres)?)),
         "mysql" => Ok(DbSettings::MySql(server(raw, DbKind::MySql)?)),
@@ -184,6 +184,26 @@ mod tests {
         assert_eq!(
             s.connect_string("postgres", 5432).unwrap(),
             "postgres://me:p%40ss@localhost:5432/app"
+        );
+    }
+
+    #[test]
+    fn schemes_are_case_insensitive_and_ipv6_hosts_round_trip() {
+        assert_eq!(sqlite_path("SQLITE::memory:"), SQLITE_MEMORY_PATH);
+        let DbSettings::Postgres(s) = parse("POSTGRESQL://me:pw@[::1]:5433/app").unwrap() else {
+            panic!("expected postgres settings")
+        };
+        assert_eq!(s.database_host.as_deref(), Some("[::1]"));
+        assert_eq!(
+            s.connect_string("postgres", 5432).unwrap(),
+            "postgres://me:pw@[::1]:5433/app"
+        );
+        let DbSettings::MySql(s) = parse("MySQL://me@[::1]/app").unwrap() else {
+            panic!("expected mysql settings")
+        };
+        assert_eq!(
+            s.connect_string("mysql", 3306).unwrap(),
+            "mysql://me@[::1]:3306/app"
         );
     }
 
