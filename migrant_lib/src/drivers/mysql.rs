@@ -193,9 +193,15 @@ impl MySqlConn {
         // Every result is read: the driver drops an error of a later statement
         // along with its unread result, as `query_drop` does.
         let mut results = self.conn.query_iter(stmt).driver()?;
+        let mut statement = 0;
         while let Some(rows) = results.iter() {
+            statement += 1;
             for row in rows {
-                row.driver()?;
+                row.map_err(|error| Error::Driver {
+                    error: Box::new(error),
+                    line: None,
+                    statement: Some(statement).filter(|&n| n > 1),
+                })?;
             }
         }
         Ok(())

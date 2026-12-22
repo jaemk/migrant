@@ -48,13 +48,17 @@ library- or CLI-specific remedy; the CLI adds its flag hints (CLIMIG-7).
 ## ERRORH-6
 
 Database driver errors (`rusqlite`, `postgres`, `mysql`) are reported as
-`Error::Driver { error, line }` (`#[non_exhaustive]`, `error` a `BoxError`), displayed as the
-driver's own message. A `postgres::Error` displays as only `db error`, so for one the message is
+`Error::Driver { error, line, statement }` (`#[non_exhaustive]`, `error` a `BoxError`), displayed as
+the driver's own message. A `postgres::Error` displays as only `db error`, so for one the message is
 built from the server's: ``<SEVERITY>: <message> (line <n>)``, then `DETAIL:`, `HINT:`, and
 `CONTEXT:` on their own lines, each part present when the server sent it. `line` is the line of the
 executed SQL that the server's error position falls on. A client-side `postgres::Error` (e.g. a
 failed connection) is followed by its causes. `MigrationFailed` and `ReportEntry::error()` render a
 `postgres::Error` returned by a function migration the same way, without a line.
+
+On MySQL, `statement` is the number of the statement that failed, from 1, when it is not the first,
+and the message ends with ` (statement <n>)`. It counts results, of which a `call` can have several.
+
 `Error::driver_error()` returns the boxed error for downcasting to the
 driver type. No driver error type appears in `Error`'s variants or `From` impls, so a
 driver version upgrade is not a breaking change to `Error`. Settings file parse

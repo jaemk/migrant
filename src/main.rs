@@ -123,6 +123,18 @@ fn database_hint(message: &str) -> Option<&'static str> {
              `-- migrant:no-transaction`. Postgres also runs several statements in one file as a \
              transaction, so give this one a migration of its own",
         )
+    } else if message.contains("near 'DELIMITER") || message.contains("near 'delimiter") {
+        Some(
+            "`delimiter` is a command for the `mysql` client. Remove it, and end the body of a \
+             procedure or trigger with `;`",
+        )
+    } else if message.contains("(statement ") {
+        Some(
+            "mysql commits a statement that changes the schema right away, so those before the \
+             failed one can still be in place. Undo them before you run it again, or run the \
+             rest by hand and record it with `migrant apply --fake --step 1` (add `--down` if it \
+             was being reverted)",
+        )
     } else if message.contains("syntax error at or near \"\\\"") {
         Some(
             "a line that starts with `\\` is a command for `psql`, e.g. the `\\restrict` in the \
@@ -643,6 +655,15 @@ mod tests {
             (
                 "ERROR: permission denied for schema public",
                 Some("grant create on schema"),
+            ),
+            (
+                "MySqlError { ERROR 1064 (42000): You have an error in your SQL syntax; check the \
+                 manual for the right syntax to use near 'DELIMITER ;;' at line 1 } (statement 2)",
+                Some("client"),
+            ),
+            (
+                "MySqlError { ERROR 1146 (42S02): Table 'app.nope' doesn't exist } (statement 2)",
+                Some("record it with"),
             ),
             ("ERROR: relation \"users\" does not exist", None),
             ("ERROR: role \"me\" does not exist", None),

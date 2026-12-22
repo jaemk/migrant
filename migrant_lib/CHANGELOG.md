@@ -4,6 +4,8 @@
 ### Added
 - `Config::repairs_async` and `Migrator::repair_async`, with the `tokio` feature
 - `Repair` implements `serde::Serialize`
+- `Error::Driver` has the `statement` of a mysql migration that failed, if it isn't the first, and its
+  message ends with it
 - `Settings::ssl_cert_file()` and `database_params()`
 - `EmbeddedMigration::tag()`, `up_sql()`, and `down_sql()`, and `FnMigration::tag()`
 

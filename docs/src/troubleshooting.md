@@ -116,13 +116,16 @@ See [Transactions](transactions.md).
 
 MySQL commits each DDL statement, so the ones before the failure stay, and
 applying the migration again fails at the first of them. The same goes for a
-`-- migrant:no-transaction` migration on any database. Either undo those statements
-by hand, fix the migration, and run `migrant apply`, or run the rest by hand and
-record it:
+`-- migrant:no-transaction` migration on any database. On MySQL the error ends with
+the number of the statement that failed, e.g. `(statement 3)`, unless it was the
+first. Either undo the statements before it by hand, fix the migration, and run
+`migrant apply`, or run the rest by hand and record it:
 
 ```sh
 migrant apply --fake --step 1
 ```
+
+Add `--down` if the migration was being reverted.
 
 One DDL statement per migration avoids this. See
 [Database backends](backends.md#mysql--mariadb).

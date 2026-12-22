@@ -4,6 +4,8 @@
 ### Added
 - Hints for a user that the database rejects, and for one that can't create tables on postgres 15
   and later
+- The error of a mysql migration has the number of the statement that failed, with a hint about the
+  ones before it. There is a hint for `delimiter` lines too
 - `--config` can follow the command, e.g. `migrant apply -c prod.toml`
 - `-y` for `init --no-confirm`
 

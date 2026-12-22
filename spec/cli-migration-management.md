@@ -202,7 +202,8 @@ changed since it was recorded (see [checksum-drift-detection.md](checksum-drift-
 instead of erroring. When a run fails one of these checks, the CLI prints a `hint:` line after the
 error saying how to resolve it, and naming the flag that opts out. So do a database error for SQL
 that can't run in a transaction, naming the `-- migrant:no-transaction` directive, and one for a
-database that doesn't exist, or a user it rejects (`sql_that_needs_no_transaction_has_a_hint`,
+database that doesn't exist, a user it rejects, a mysql migration that failed after its first
+statement, or a `delimiter` line (`sql_that_needs_no_transaction_has_a_hint`,
 `database_errors_have_hints`).
 
 Coverage: `tests/migrant.rs` (kitchen_sink, new_rejects_invalid_tag,
