@@ -536,16 +536,16 @@ pub fn init(
     fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {}", dir.display(), e))?;
     outln!("\n ** Writing {} config to {:?}", db_kind, path);
     initializer.initialize()?;
-    if url.is_none() {
-        outln!(
-            "\n ** Please update `{}` with your database {} and run `setup`\n",
+    match (url, db_kind) {
+        (Some(_), _) => {}
+        (None, DbKind::Sqlite) => outln!(
+            "\n ** The database will be `app.db` next to it, unless you change `database_path`. \
+             Then run `migrant setup`\n"
+        ),
+        (None, _) => outln!(
+            "\n ** Please update `{}` with your database credentials and run `migrant setup`\n",
             CONFIG_FILE,
-            if db_kind == DbKind::Sqlite {
-                "path"
-            } else {
-                "credentials"
-            }
-        );
+        ),
     }
 
     if interactive {

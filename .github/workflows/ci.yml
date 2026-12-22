@@ -143,6 +143,8 @@ jobs:
         run: cargo test -p migrant_lib --features sqlite,postgres-rustls,mysql-rustls --test pg_tls --test mysql_tls --test server_dbs
       - name: test (without tls)
         run: cargo test -p migrant_lib --features postgres,mysql --test pg_tls --test mysql_tls
+      - name: test (guide examples)
+        run: cargo test -p guide_tests --doc
       - name: examples
         run: cargo run -p migrant_lib --example in_memory_sqlite --features sqlite
 

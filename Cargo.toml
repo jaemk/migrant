@@ -22,7 +22,7 @@ exclude = [
 ]
 
 [workspace]
-members = ["migrant_lib", "migrant_macros"]
+members = ["migrant_lib", "migrant_macros", "docs/tests"]
 
 [workspace.package]
 edition = "2021"

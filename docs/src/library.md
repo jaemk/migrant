@@ -65,8 +65,13 @@ Every builder also takes `database_url(...)`, with any other connection
 setter overriding the URL's value. `Settings::from_url(url)` builds settings
 from a URL alone, picking the database from the scheme:
 
-```rust
+```rust,no_run
+# use migrant_lib::Settings;
+# fn run() -> Result<(), Box<dyn std::error::Error>> {
 let settings = Settings::from_url(&std::env::var("DATABASE_URL")?)?;
+# let _ = settings;
+# Ok(())
+# }
 ```
 
 See [Configuration](configuration.md#database_url) for the URL forms.
@@ -96,13 +101,16 @@ checks would return: an applied migration that is missing, out of order, or
 changed. All of them query the database on each call, so they reflect a
 `Migrator` run on the same config without a `reload()`.
 
-```rust
+```rust,no_run
+# fn run(config: &migrant_lib::Config) -> Result<(), Box<dyn std::error::Error>> {
 // Refuse to start against a database this build doesn't match.
 config.check()?;
 let pending = config.pending_migrations()?;
 if !pending.is_empty() {
     return Err(format!("pending migrations: {}", pending.join(", ")).into());
 }
+# Ok(())
+# }
 ```
 
 `config.repairs()` returns the changes to the migrations table that would accept
@@ -112,7 +120,9 @@ does.
 
 ## The Migrator
 
-```rust
+```rust,no_run
+# use migrant_lib::Migrator;
+# fn run(config: &migrant_lib::Config) -> migrant_lib::Result<()> {
 Migrator::with_config(&config)
     .direction(migrant_lib::Direction::Up) // or Down
     .step(2)            // at most 2; or .all()
@@ -120,6 +130,8 @@ Migrator::with_config(&config)
     .fake(false)        // record without running SQL
     .synchronized(true) // advisory lock for server databases (default)
     .apply()?;
+# Ok(())
+# }
 ```
 
 By default an `Up` run applies every pending migration and a `Down` run reverts
@@ -143,13 +155,15 @@ The returned `Report` has the changed tags (`tags()`), the skipped failures
 (`skipped_tags()`), the run's wall time (`duration()`), and an entry per
 attempted migration:
 
-```rust
+```rust,no_run
+# fn show(report: &migrant_lib::Report) {
 for entry in report.entries() {
     println!("{} {:?} in {:?}", entry.tag(), entry.outcome(), entry.duration());
     if let Some(error) = entry.error() {
         println!("  continued past: {error}");
     }
 }
+# }
 ```
 
 For progress while a run is going, `on_progress` is called as each migration
@@ -163,9 +177,14 @@ postgres driver runs its own tokio runtime, so calling one from a tokio runtime
 thread panics with "Cannot start a runtime from within a runtime". The `tokio`
 feature adds methods that run on tokio's blocking thread pool:
 
-```rust
+```rust,no_run
+# use migrant_lib::Migrator;
+# async fn run(config: &migrant_lib::Config) -> migrant_lib::Result<()> {
 config.check_async().await?;
 let report = Migrator::with_config(&config).apply_async().await?;
+# let _ = report;
+# Ok(())
+# }
 ```
 
 - `Migrator`: `apply_async`, `plan_async`, `repair_async`
@@ -185,10 +204,14 @@ wrap the call, and the last use of the `Config`, in
 run a closure with the connection migrations are applied on, e.g. to check data
 after a run without connecting again:
 
-```rust
+```rust,no_run
+# fn run(config: &migrant_lib::Config) -> Result<(), migrant_lib::BoxError> {
 let users: i64 = config.with_postgres_client(|client| {
     Ok(client.query_one("select count(*) from users", &[])?.get(0))
 })?;
+# let _ = users;
+# Ok(())
+# }
 ```
 
 They return `Result<T, BoxError>`, and `Error::Config` for a different database.
@@ -197,7 +220,7 @@ closure fails, a transaction it left open on postgres or mysql is rolled back.
 
 ## Serialization
 
-`Report`, `ReportEntry`, `MigrationStatus`, `AppliedMigration`, `Direction`,
+`Report`, `ReportEntry`, `MigrationStatus`, `AppliedMigration`, `Repair`, `Direction`,
 `MigrationOutcome`, and `DbKind` implement `serde::Serialize`. Durations are in
 milliseconds and times in unix seconds. A `MigrationStatus` has the fields of a
 row of `migrant status --format json`.

@@ -73,6 +73,7 @@ Rules:
 *both* directions out:
 
 ```rust
+# use migrant_lib::EmbeddedMigration;
 EmbeddedMigration::with_tag("add-index")
     .up("create index concurrently idx_users_email on users (email);")
     .down("drop index idx_users_email;")
