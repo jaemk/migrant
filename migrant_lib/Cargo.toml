@@ -11,10 +11,13 @@ repository = "https://github.com/jaemk/migrant"
 keywords = ["database", "migration", "postgres", "sqlite", "mysql"]
 categories = ["database", "development-tools"]
 readme = "README.md"
+# `/migrations` is used by the examples and the doc tests
 exclude = [
-    "/db/*",
-    "/migrations/*",
-    "Migrant.toml",
+    "/*.sh",
+    "/.gitignore",
+    "/CONTRIBUTING.md",
+    "/Migrant.toml",
+    "/db",
 ]
 
 [dependencies]

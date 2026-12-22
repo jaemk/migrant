@@ -41,6 +41,8 @@
   with a deadlock
 - A run logs that it is waiting for another one's lock on postgres and mysql, as on sqlite
 - Connect to IPv6 hosts. Mysql accepted none, and postgres only one without brackets
+- The published crate has the migrations that its examples and doc tests use, without which they don't
+  compile
 - `Settings::from_url` and `database_url` accept a scheme in any case, e.g. `POSTGRES://`
 
 ## [1.0.0-rc.8]
