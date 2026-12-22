@@ -5,7 +5,7 @@
 #
 # The release workflow builds this from the binaries it attaches to the GitHub
 # release, after `stage.sh` puts them in `amd64/` and `arm64/`. To build by hand:
-#   gh release download cli-v1.0.0-rc.9 --repo jaemk/migrant --pattern '*musl*' --dir dist
+#   gh release download cli-v1.0.0-rc.10 --repo jaemk/migrant --pattern '*musl*' --dir dist
 #   bash docker/stage.sh dist
 #   docker build -t migrant docker
 #

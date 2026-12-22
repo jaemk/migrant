@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.0-rc.10]
 ### Fixed
 - A run that waits for another one's lock no longer fails when the server or the role limits how long a
   statement takes, e.g. postgres' `statement_timeout` and `lock_timeout`, mysql's `max_execution_time`,
