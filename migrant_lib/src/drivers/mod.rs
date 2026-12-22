@@ -535,18 +535,16 @@ impl DbConnection {
 
     /// Acquire the session-level advisory lock that serializes migration runs.
     ///
-    /// Blocks until the lock is available, or with a `timeout` polls for it and
-    /// returns [`Error::LockTimeout`] once `timeout` passes. No-op for sqlite,
-    /// which has no advisory lock.
+    /// Polls until the lock is available, or returns [`Error::LockTimeout`] once
+    /// `timeout` passes. A statement that waits for it on the server would be
+    /// canceled by e.g. a role's `statement_timeout`. No-op for sqlite, which
+    /// has no advisory lock.
     pub(crate) fn acquire_lock(&mut self, timeout: Option<Duration>) -> Result<()> {
         let taken: bool = dispatch!(self, c => c.try_lock())?;
         if taken {
             return Ok(());
         }
         info!("Waiting for another migration run to finish");
-        if timeout.is_none() {
-            return dispatch!(self, c => c.acquire_lock());
-        }
         poll(timeout, || {
             let taken: bool = dispatch!(self, c => c.try_lock())?;
             Ok(taken.then_some(()))

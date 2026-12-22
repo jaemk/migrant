@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+### Fixed
+- `apply` waiting for another run's lock no longer fails when the server or the role limits how long a
+  statement takes, e.g. postgres' `statement_timeout` and `lock_timeout`, mysql's `max_execution_time`,
+  and mariadb's `max_statement_time`
+- Run migrations on mariadb with `sql_mode = ORACLE`
+- Accept a `database_url` like `sqlite:///C:/app.db` on Windows
+
 ## [1.0.0-rc.9]
 ### Added
 - Hints for a user that the database rejects, and for one that can't create tables on postgres 15

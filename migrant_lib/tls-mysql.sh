@@ -16,7 +16,7 @@ docker run -d --rm --name "$NAME" \
     -p "$PORT:3306" \
     -v "$DIR:/certs:ro" \
     --entrypoint sh \
-    mysql:8 \
+    mysql:9 \
     -c 'mkdir /tls && cp /certs/ca.crt /certs/server.crt /certs/server.key /tls/ \
         && chown -R mysql /tls && chmod 600 /tls/server.key \
         && exec docker-entrypoint.sh mysqld --ssl-ca=/tls/ca.crt \

@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+### Fixed
+- A run that waits for another one's lock no longer fails when the server or the role limits how long a
+  statement takes, e.g. postgres' `statement_timeout` and `lock_timeout`, mysql's `max_execution_time`,
+  and mariadb's `max_statement_time`
+- Run migrations on mariadb with `sql_mode = ORACLE`
+- Accept a `database_url` like `sqlite:///C:/app.db` on Windows
+
 ## [1.0.0-rc.9]
 ### Added
 - `Config::repairs_async` and `Migrator::repair_async`, with the `tokio` feature

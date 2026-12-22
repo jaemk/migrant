@@ -69,7 +69,7 @@ added with a new migration.
 
 ```toml
 [dependencies]
-migrant_lib = { version = "1", features = ["sqlite"] }
+migrant_lib = { version = "1.0.0-rc.9", features = ["sqlite"] }
 ```
 
 - Features are `sqlite`, `postgres`, `mysql`, and `all` (the `d-*` names are

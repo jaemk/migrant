@@ -60,12 +60,17 @@ mysql -u root -p -e 'create database app'
 "password authentication failed" and "Access denied for user" are also what a
 database says about a user that doesn't exist. For some names, MySQL 8 instead
 causes "Unknown authentication protocol". `migrant connect-string` prints what
-migrant connects with, including the password. To create a user:
+migrant connects with, including the password. To create a user that can migrate an
+existing database `app`:
 
 ```sh
 createuser --pwprompt app
+psql app -c 'grant create on schema public to app'
 mysql -u root -p -e "create user 'app'@'%' identified by '<password>'; grant all on app.* to 'app'@'%'"
 ```
+
+Without the grant, PostgreSQL 15 and later says "permission denied for schema public".
+The owner of a database (`createdb --owner app app`) doesn't need it.
 
 ## The `__migrant_migrations` table was created by an older version
 

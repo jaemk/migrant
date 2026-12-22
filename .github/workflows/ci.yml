@@ -54,7 +54,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        image: postgres:18
         env:
           POSTGRES_USER: migrant
           POSTGRES_PASSWORD: pass
@@ -95,7 +95,7 @@ jobs:
           --health-timeout 5s
           --health-retries 20
       mariadb:
-        image: mariadb:11
+        image: mariadb:12
         env:
           MARIADB_ROOT_PASSWORD: rootpass
           MARIADB_DATABASE: migrant_test

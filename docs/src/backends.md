@@ -15,7 +15,7 @@ The library also has `all` to enable `sqlite`, `postgres-native-tls`, and
 default; invoking an operation whose feature is disabled returns
 `Error::FeatureRequired` rather than panicking.
 
-CI tests PostgreSQL 13 and 16, MySQL 8, MariaDB 11, and the bundled SQLite.
+CI tests PostgreSQL 13 and 18, MySQL 8, MariaDB 12, and the bundled SQLite.
 
 ## SQLite
 

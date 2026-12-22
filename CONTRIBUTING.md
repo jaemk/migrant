@@ -9,7 +9,7 @@ Thanks for contributing!
 - `cargo build`
 
 The `sqlite` feature bundles sqlite, so no system libraries are needed for it.
-The `postgres` feature needs `libpq-dev` at build time on linux.
+The `postgres` and `mysql` features need the OpenSSL headers (`libssl-dev`) at build time on linux.
 
 
 ## Making Changes
@@ -54,6 +54,6 @@ Remember to update the changelog!
   `migrant_lib/Cargo.toml` with `migrant_lib`'s version
 - `cli-v<version>` tags publish `migrant` to crates.io and attach release binaries to a GitHub release
 - Tags must match the corresponding `Cargo.toml` version; tag `lib-v*` first when both change
-- The README, `docs/landing/index.html`, and `install.md`, `library.md`, and `recipes.md` in `docs/src/`
-  name the release candidate to install. Update them with the version, and for 1.0.0 remove the
-  `--version` options and the notes about 0.x
+- The README, `docs/landing/index.html`, and `install.md`, `library.md`, `recipes.md`, and
+  `upgrading.md` in `docs/src/` name the release candidate to install. Update them with the version,
+  and for 1.0.0 remove the `--version` options and the notes about 0.x

@@ -72,7 +72,7 @@ feature errors unchanged rather than as a connection failure.
 
 `Settings::from_url(&str)` parses a connection URL whose scheme selects the backend:
 `postgres://` or `postgresql://`, `mysql://`, and `sqlite:path` / `sqlite://path` /
-`sqlite:///abs/path` / `sqlite::memory:`. The user, password, database name, and host are
+`sqlite:///abs/path` / `sqlite::memory:`. On Windows the path of `sqlite:///C:/path` is `C:/path`. The user, password, database name, and host are
 percent-decoded; a server URL needs a user and a database name, and a missing password is an
 empty one. Query parameters become `database_params`, except postgres `sslrootcert`, which sets
 `ssl_cert_file`, and mysql `ssl-ca`, which does the same. A sqlite URL takes no parameters. Every failure is `Error::Config` and no error

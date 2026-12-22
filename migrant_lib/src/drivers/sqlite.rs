@@ -237,10 +237,6 @@ impl SqliteConn {
 
     /// Sqlite has no advisory lock to hold for a whole run. The migrator takes
     /// the write lock per migration instead (see [`begin`](Self::begin)).
-    pub(crate) fn acquire_lock(&self) -> Result<()> {
-        Ok(())
-    }
-
     pub(crate) fn try_lock(&self) -> Result<bool> {
         Ok(true)
     }
