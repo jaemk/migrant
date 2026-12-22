@@ -1,6 +1,6 @@
 [package]
 name = "migrant"
-version = "1.0.0-rc.8"
+version = "1.0.0-rc.9"
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
@@ -31,7 +31,7 @@ authors = ["James Kominick <james@kominick.com>"]
 license = "MIT"
 
 [workspace.dependencies]
-migrant_lib = { path = "migrant_lib", version = "1.0.0-rc.8" }
+migrant_lib = { path = "migrant_lib", version = "1.0.0-rc.9" }
 
 # cli-only
 clap = "4"

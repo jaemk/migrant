@@ -241,6 +241,8 @@ migration's transaction. `with_sqlite_connection`, `with_postgres_client`, and
 - MySQL migrations with several statements can have been recorded as applied though
   one failed, see
   [above](#mysql-migrations-with-several-statements).
+- A `-- migrant:no-transaction` migration that leaves a transaction of its own open
+  fails on SQLite and PostgreSQL since rc.9. End it with `commit`.
 - `Config::setup()` returns `Error::Driver` when it can't connect to PostgreSQL or
   MySQL since rc.9, not `Error::Config`.
 - `embed_migrations!` rejects an impossible timestamp, such as `20241399000000`, at
