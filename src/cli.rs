@@ -135,6 +135,7 @@ pub fn build_cli() -> Command {
             Arg::new("config")
                 .long("config")
                 .short('c')
+                .global(true)
                 .value_name("PATH")
                 .help(
                     "Settings file to use instead of searching for `Migrant.toml` upward from \
@@ -235,6 +236,7 @@ pub fn build_cli() -> Command {
                 .arg(
                     Arg::new("no-confirm")
                         .long("no-confirm")
+                        .short('y')
                         .action(ArgAction::SetTrue)
                         .help("Disable interactive prompts"),
                 ),

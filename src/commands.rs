@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use migrant_lib::{
-    Config, DbKind, Direction, FileMigration, Migratable, Migrator, Repair, Settings,
+    Config, DbKind, Direction, FileMigration, Migratable, MigrationStatus, Migrator, Repair,
+    Settings,
 };
 
 use crate::output::Run;
@@ -167,49 +168,91 @@ pub fn warn_missing_migrations_dir(config: &Config) -> Result<()> {
 }
 
 /// The tags of the repeatable migrations
-pub fn repeatable_tags(config: &Config) -> Result<Vec<String>> {
-    let statuses = config.migration_statuses()?;
+pub fn repeatable_tags(statuses: &[MigrationStatus]) -> Vec<String> {
     let repeatable = statuses.iter().filter(|s| s.repeatable() && !s.missing());
-    Ok(repeatable.map(|s| s.tag().to_owned()).collect())
+    repeatable.map(|s| s.tag().to_owned()).collect()
 }
 
-/// Fail if, once a `redo` has reverted the migrations tagged `reverting`,
-/// applying them again would fail because of another applied migration.
-pub fn check_redo(
-    config: &Config,
-    reverting: &[String],
-    allow_unknown_tags: bool,
-    allow_checksum_mismatch: bool,
-) -> Result<()> {
-    for status in config.migration_statuses()? {
-        if status.repeatable() || reverting.iter().any(|tag| tag == status.tag()) {
-            continue;
-        }
-        let (problem, flag) = if status.missing() && !allow_unknown_tags {
-            ("is not in the migrations directory", "--allow-unknown-tags")
-        } else if status.drifted() && !allow_checksum_mismatch {
-            (
-                "has changed since it was applied",
-                "--allow-checksum-mismatch",
+/// Checks a `redo` before it reverts anything, for what would stop it from
+/// applying the migrations again
+pub struct RedoCheck {
+    /// The tags that it reverts
+    pub reverting: Vec<String>,
+    /// Whether it applies every migration, also a pending one
+    pub all: bool,
+    pub allow_unknown_tags: bool,
+    pub allow_checksum_mismatch: bool,
+    pub allow_empty_up: bool,
+}
+
+impl RedoCheck {
+    pub fn run(&self, config: &Config, statuses: &[MigrationStatus]) -> Result<()> {
+        let reverting = |status: &MigrationStatus| self.reverting.iter().any(|t| t == status.tag());
+        for status in statuses {
+            if status.repeatable() || reverting(status) {
+                continue;
+            }
+            let (problem, flag) = if status.missing() && !self.allow_unknown_tags {
+                ("is not in the migrations directory", "--allow-unknown-tags")
+            } else if status.drifted() && !self.allow_checksum_mismatch {
+                (
+                    "has changed since it was applied",
+                    "--allow-checksum-mismatch",
+                )
+            } else {
+                continue;
+            };
+            return Err(format!(
+                "Nothing was reverted, because the applied migration `{}` {}. Resolve it with \
+                 `migrant repair`, or pass `{}` to redo anyway",
+                status.tag(),
+                problem,
+                flag
             )
-        } else {
-            continue;
-        };
-        return Err(format!(
-            "Nothing was reverted, because the applied migration `{}` {}. Resolve it with \
-             `migrant repair`, or pass `{}` to redo anyway",
-            status.tag(),
-            problem,
-            flag
-        )
-        .into());
+            .into());
+        }
+        if self.allow_empty_up {
+            return Ok(());
+        }
+        let migrations = migrant_lib::discover_migrations(config.migration_location()?)?;
+        let blank = migrations.iter().find(|m| {
+            !m.defines_up() && (self.all || self.reverting.iter().any(|tag| tag == m.tag()))
+        });
+        match blank {
+            Some(migration) => Err(format!(
+                "Nothing was reverted, because the up.sql of `{}` is blank. Write it (a comment \
+                 is enough if there is nothing to run), or pass `--allow-empty-up` to redo anyway",
+                migration.tag()
+            )
+            .into()),
+            None => Ok(()),
+        }
     }
-    Ok(())
 }
 
 /// Whether `arg` is `tag`, or its name after the timestamp
 fn is_named(tag: &str, arg: &str) -> bool {
     tag == arg || tag.split_once('_').is_some_and(|(_, name)| name == arg)
+}
+
+/// The tag of the repair that `arg` is the tag of, or else the only one that it
+/// is the name of
+fn resolve_repair(repairs: &[Repair], arg: &str) -> Result<String> {
+    if repairs.iter().any(|repair| repair.tag() == arg) {
+        return Ok(arg.to_owned());
+    }
+    let named = repairs.iter().map(Repair::tag);
+    let named: Vec<&str> = named.filter(|tag| is_named(tag, arg)).collect();
+    match named.as_slice() {
+        [tag] => Ok((*tag).to_owned()),
+        [] => Err(format!("No applied migration named `{}` needs a repair", arg).into()),
+        _ => Err(format!(
+            "`{}` names more than one migration that needs a repair: {}",
+            arg,
+            named.join(", ")
+        )
+        .into()),
+    }
 }
 
 /// Accept applied migrations that have changed, and forget ones that are gone,
@@ -223,13 +266,12 @@ pub fn repair(
     quiet: bool,
 ) -> Result<()> {
     let mut repairs = config.repairs()?;
-    for tag in tags {
-        if !repairs.iter().any(|repair| is_named(repair.tag(), tag)) {
-            return Err(format!("No applied migration named `{}` needs a repair", tag).into());
-        }
-    }
     if !tags.is_empty() {
-        repairs.retain(|repair| tags.iter().any(|tag| is_named(repair.tag(), tag)));
+        let mut selected = vec![];
+        for tag in tags {
+            selected.push(resolve_repair(&repairs, tag)?);
+        }
+        repairs.retain(|repair| selected.iter().any(|tag| tag == repair.tag()));
     }
     if repairs.is_empty() {
         if !quiet {
@@ -771,12 +813,17 @@ fn build_shell_command(config: &Config, mysqlsh_available: bool) -> Result<Shell
                 .collect(),
             envs: password_env("MYSQL_PWD"),
         }),
-        // The classic `mysql` client does not accept a URI.
+        // The classic `mysql` client does not accept a URI, or the brackets that
+        // an IPv6 address has in one.
         DbKind::MySql => Ok(ShellCommandSpec {
             program: "mysql".to_string(),
             args: [
                 "-h".to_string(),
-                decode(url.host_str().unwrap_or("localhost"))?,
+                decode(
+                    url.host_str()
+                        .unwrap_or("localhost")
+                        .trim_matches(['[', ']']),
+                )?,
                 "-P".to_string(),
                 url.port().unwrap_or(3306).to_string(),
                 "-u".to_string(),
@@ -1012,6 +1059,13 @@ mod tests {
             spec.args,
             vec!["-h", "db.local", "-P", "3307", "-u", "my user", "-D", "my db"]
         );
+
+        let settings = Settings::from_url("mysql://me@[::1]/app").unwrap();
+        let config = Config::with_settings(settings);
+        let spec = build_shell_command(&config, false).unwrap();
+        assert_eq!(spec.args[..2], ["-h", "::1"]);
+        let spec = build_shell_command(&config, true).unwrap();
+        assert_eq!(spec.args[2], "mysql://me@[::1]:3306/app");
     }
 
     #[test]

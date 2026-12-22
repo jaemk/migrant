@@ -252,15 +252,9 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             _ => println!("{}", config.connect_string()?), // DbKind is #[non_exhaustive]
         },
         Some(("list", _)) => {
-            // load applied migrations from the database
-            let config = config.reload()?;
-
             commands::list(&config)?;
         }
         Some(("status", matches)) => {
-            // load applied migrations from the database
-            let config = config.reload()?;
-
             let statuses = config.migration_statuses()?;
             let report = status::StatusReport::from_statuses(&statuses);
             if wants_json(matches) {
@@ -350,16 +344,13 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             } else if dry_run && !json {
                 commands::print_plan(&run);
             } else if !(dry_run || json || quiet) {
-                commands::list(&config.reload()?)?;
+                commands::list(&config)?;
             }
             if run.has_failures() {
                 return Err(Exit::FORCED_FAILURES.into());
             }
         }
         Some(("redo", matches)) => {
-            // load applied migrations from the database
-            let config = config.reload()?;
-
             let json = wants_json(matches);
             let quiet = quiet || json;
             let force = force_mode(matches)?;
@@ -368,9 +359,9 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             let allow_unknown_tags = matches.get_flag("allow-unknown-tags");
             let allow_out_of_order = matches.get_flag("allow-out-of-order");
             let allow_checksum_mismatch = matches.get_flag("allow-checksum-mismatch");
+            let allow_empty_up = matches.get_flag("allow-empty-up");
             let rerun_repeatable = matches.get_flag("rerun-repeatable");
 
-            warn_redo_skips_repeatable(&config, rerun_repeatable)?;
             let down = lock_timeout(Migrator::with_config(&config), matches)
                 .direction(Direction::Down)
                 .force(force)
@@ -383,22 +374,36 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             let down = if all { down.all() } else { down.step(1) };
             // Find out what would stop either half before reverting anything.
             let plan = output::plan(&down, Direction::Down);
+            let mut repeatable = vec![];
             let down = if plan.failed() {
                 plan
             } else {
-                commands::check_redo(
-                    &config,
-                    &plan.recorded_tags(),
+                let check = commands::RedoCheck {
+                    reverting: plan.recorded_tags(),
+                    all,
                     allow_unknown_tags,
                     allow_checksum_mismatch,
-                )?;
-                output::apply(down, Direction::Down, quiet)
+                    allow_empty_up,
+                };
+                let ready = config
+                    .migration_statuses()
+                    .map_err(Into::into)
+                    .and_then(|statuses| {
+                        if !rerun_repeatable {
+                            note_redo_skips_repeatable(&statuses);
+                        }
+                        repeatable = commands::repeatable_tags(&statuses);
+                        check.run(&config, &statuses)
+                    });
+                match ready {
+                    Ok(()) => output::apply(down, Direction::Down, quiet),
+                    Err(e) => output::Run::not_started(Direction::Down, e),
+                }
             };
             if json && down.failed() {
                 output::print_redo_json(&down, None)?;
             }
             let down = down.finished()?;
-            let config = config.reload()?;
             if !quiet {
                 commands::list(&config)?;
             }
@@ -410,14 +415,14 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
                 .allow_unknown_tags(allow_unknown_tags)
                 .allow_out_of_order(allow_out_of_order)
                 .allow_checksum_mismatch(allow_checksum_mismatch)
-                .allow_empty_up(matches.get_flag("allow-empty-up"));
+                .allow_empty_up(allow_empty_up);
             let up = if all {
                 up.all()
             } else {
                 // What was reverted, which needn't be the first pending
                 // migration, and then the repeatable ones that are due.
                 let mut tags = down.recorded_tags();
-                tags.extend(commands::repeatable_tags(&config)?);
+                tags.extend(repeatable);
                 up.only(tags)
             };
             let up = output::apply(up, Direction::Up, quiet);
@@ -429,7 +434,7 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
                 if down.entries.is_empty() && up.entries.is_empty() {
                     println!("Nothing to redo");
                 }
-                commands::list(&config.reload()?)?;
+                commands::list(&config)?;
             }
             if down.has_failures() || up.has_failures() {
                 return Err(Exit::FORCED_FAILURES.into());
@@ -468,7 +473,7 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
     Ok(())
 }
 
-/// Warn that `redo` will not revert the applied repeatable migrations.
+/// Note that `redo` will not revert the applied repeatable migrations.
 ///
 /// `redo` is the command people reach for while iterating on a migration, but a
 /// repeatable migration is forward-only: the down phase walks past it to the
@@ -476,20 +481,16 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
 /// something the user did not mean to touch. Say so before running rather than
 /// leaving them to infer it from the reverted tag.
 ///
-/// Silent when nothing is affected, or when `--rerun-repeatable` already makes
-/// the up phase re-run them.
-fn warn_redo_skips_repeatable(config: &migrant_lib::Config, rerun_repeatable: bool) -> Result<()> {
-    if rerun_repeatable {
-        return Ok(());
-    }
-    let applied_repeatable = config
-        .migration_statuses()?
-        .into_iter()
+/// Silent when nothing is affected. `--rerun-repeatable` already makes the up
+/// phase re-run them.
+fn note_redo_skips_repeatable(statuses: &[migrant_lib::MigrationStatus]) {
+    let applied_repeatable = statuses
+        .iter()
         .filter(|s| s.repeatable() && s.applied() && !s.missing())
-        .map(|s| s.tag().to_string())
+        .map(|s| s.tag())
         .collect::<Vec<_>>();
     if applied_repeatable.is_empty() {
-        return Ok(());
+        return;
     }
     log::info!(
         "Note: `redo` does not revert repeatable migrations ({}); it targets the most \
@@ -497,7 +498,6 @@ fn warn_redo_skips_repeatable(config: &migrant_lib::Config, rerun_repeatable: bo
          only if its SQL changed -- pass `--rerun-repeatable` to run them regardless.",
         applied_repeatable.join(", ")
     );
-    Ok(())
 }
 
 /// Whether `--format json` is given

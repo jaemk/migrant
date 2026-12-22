@@ -6,7 +6,7 @@ Applied migrations are tracked in a `__migrant_migrations` table. Commands are
 run from anywhere inside the project; migrant searches upward for the config.
 `migrant --config <path> <command>` (or a non-empty `MIGRANT_CONFIG=<path>`) uses that
 settings file instead of searching. Relative paths in it still resolve against
-its own directory.
+its own directory. `-c` is short for `--config`, which can also follow the command.
 
 Results are printed to stdout, and errors, warnings, and other messages to
 stderr. With `--quiet` (`-q`) `apply`, `redo`, and `setup` print only errors, and
@@ -18,7 +18,7 @@ command.
 
 `migrant init [--type <sqlite|postgres|mysql>] [--url <URL>] [--location <dir>] [--default-from-env] [--no-confirm]`
 : Create a `Migrant.toml`, unless there is one already. Run interactively
-  (without `--no-confirm`) it opens the file in your editor and then runs
+  (without `--no-confirm`, or `-y`) it opens the file in your editor and then runs
   `setup`. For SQLite the file works as written, with the database in `app.db`. `--url` writes a `database_url` instead of a template to fill in, so
   there is nothing to edit. Keep a password out of the file and your shell
   history with `--type postgres --url env:DATABASE_URL`, which reads the variable
@@ -122,7 +122,8 @@ See [Troubleshooting](troubleshooting.md) for what to do about each one.
 : Revert the latest migration and apply it again, while you are still writing it.
   Other pending migrations stay pending. `--all` reverts every applied migration
   and then applies every migration. It reverts nothing when another applied
-  migration has changed or is missing, since it could not finish. Takes the
+  migration has changed or is missing, or an `up.sql` it would apply is blank,
+  since it could not finish. Takes the
   `--format`, `--force`, `--rerun-repeatable`, `--lock-timeout`, `--no-sync`, and
   `--allow-*` options of `apply`. Repeatable migrations are not reverted, which it
   prints a note about, and one is only run again when its SQL changed or with
@@ -132,8 +133,9 @@ See [Troubleshooting](troubleshooting.md) for what to do about each one.
 : Make the migrations table match the migration files: accept each applied
   migration whose SQL has changed, by recording its current checksum, and forget
   each one that is no longer in the migrations directory. It lists them and asks
-  first, unless `--no-confirm` is given. `TAG`s limit it to those migrations, and
-  `--dry-run` only lists them. No SQL is run or reverted.
+  first, unless `--no-confirm` (`-y`) is given. `TAG`s, full tags or names without
+  the timestamp, limit it to those migrations, and `--dry-run` only lists them. No
+  SQL is run or reverted.
 
 ## Inspect and connect
 
@@ -195,7 +197,8 @@ message in `error`. An error before the run, such as an invalid `Migrant.toml`, 
 only on stderr.
 
 `redo --format json` prints `{ schema_version, down, up }`, each run as above, with
-`up` null when `down` failed.
+`up` null when `down` failed, also when it reverted nothing because it could not
+finish.
 
 `schema_version` is 1 until a field is removed or changes meaning.
 

@@ -3,11 +3,19 @@
 ## [Unreleased]
 ### Added
 - A hint for a user that the database rejects
+- `--config` can follow the command, e.g. `migrant apply -c prod.toml`
+- `-y` for `init --no-confirm`
 
 ### Changed
 - `setup` prints the database's own error when it can't connect, followed by a hint
+- `repair` fails for a name that several migrations in need of a repair have, listing their tags. It
+  repaired all of them
 
 ### Fixed
+- `redo` reverts nothing when an `up.sql` that it would apply is blank. It failed after reverting
+- `redo --format json` prints its document when it can't connect, or when it reverts nothing because
+  it could not finish. It printed nothing to stdout
+- `shell` connects the classic `mysql` client to an IPv6 host
 - Connect to IPv6 hosts, and accept a `database_url` with an uppercase scheme
 
 ## [1.0.0-rc.8]
