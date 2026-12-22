@@ -1708,7 +1708,7 @@ dependencies = [
 
 [[package]]
 name = "migrant"
-version = "1.0.0-rc.9"
+version = "1.0.0-rc.10"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -1732,7 +1732,7 @@ dependencies = [
 
 [[package]]
 name = "migrant_lib"
-version = "1.0.0-rc.9"
+version = "1.0.0-rc.10"
 dependencies = [
  "log",
  "migrant_macros",
@@ -1757,7 +1757,7 @@ dependencies = [
 
 [[package]]
 name = "migrant_macros"
-version = "1.0.0-rc.9"
+version = "1.0.0-rc.10"
 dependencies = [
  "quote",
  "syn 2.0.118",

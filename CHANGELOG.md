@@ -1,6 +1,9 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.0-rc.10]
+### Changed
+- Update `migrant_lib` to 1.0.0-rc.10. See the migrant_lib changelog
+
 ### Fixed
 - `apply` waiting for another run's lock no longer fails when the server or the role limits how long a
   statement takes, e.g. postgres' `statement_timeout` and `lock_timeout`, mysql's `max_execution_time`,
