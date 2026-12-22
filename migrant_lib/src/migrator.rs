@@ -1575,6 +1575,13 @@ impl Migrator {
                 )
                 .into());
             }
+        } else if config.left_transaction_open()? {
+            // The record would be a part of it, and both would be lost.
+            return Err(err!(
+                Migration,
+                "the migration left a transaction open, which is rolled back. End it with `commit`"
+            )
+            .into());
         }
         config.restore_schema_scope(scope)?;
         self.write_record(config, record)?;

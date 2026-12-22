@@ -81,6 +81,14 @@ restores it after each migration, before writing the bookkeeping row, and after 
 session settings stay as the migration left them. Coverage: `server_dbs.rs`
 `assert_session_scope_is_restored`.
 
+## TXN-11
+
+A migration that runs without the migrator's transaction and leaves one of its own open fails, and that
+transaction is rolled back. The record would otherwise be a part of it, and lost with it at the end of
+the session. MySQL can't tell whether one is open, so a `commit` ends it there. Coverage:
+`a_migration_that_leaves_a_transaction_open_fails` in `sqlite.rs`, and
+`assert_open_transaction_is_noticed` in `server_dbs.rs`.
+
 Coverage: `migrant_lib/tests/sqlite.rs`
 (`failed_migration_rolls_back_atomically`, `no_transaction_migration_leaves_partial_state`,
 `a_migration_that_ends_its_transaction_fails`,

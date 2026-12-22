@@ -408,6 +408,8 @@ fn postgres_end_to_end() {
     drop_pg_migration_table(&conn_str);
     assert_nested_use_and_handled_errors(&settings);
     drop_pg_migration_table(&conn_str);
+    assert_open_transaction_is_noticed(&settings);
+    drop_pg_migration_table(&conn_str);
     // several statements in one migration, and one that changes the search path
     assert_every_statement_is_checked(&settings);
     for change in [
@@ -735,6 +737,42 @@ fn assert_session_scope_is_restored(settings: &Settings, change: &str) {
         assert_eq!(failed.len(), 2, "{report:?}");
         assert!(failed.iter().all(|tag| tag.starts_with("fails")));
     }
+}
+
+/// TXN-11: a migration that opts out of its transaction and leaves one of its own
+/// open is not reported as applied and then lost with the session.
+fn assert_open_transaction_is_noticed(settings: &Settings) {
+    let config = || {
+        Config::with_settings(settings.clone())
+            .use_migrations([
+                EmbeddedMigration::with_tag("create")
+                    .up("create table left_open (n integer);")
+                    .down("drop table left_open;")
+                    .boxed(),
+                EmbeddedMigration::with_tag("open")
+                    .up("begin; insert into left_open values (1);")
+                    .down("-- none")
+                    .no_transaction()
+                    .boxed(),
+            ])
+            .unwrap()
+    };
+    let result = Migrator::with_config(&config()).apply();
+    let applied = config().migration_statuses().unwrap()[1].applied();
+    if config().database_type() == migrant_lib::DbKind::MySql {
+        // It can't tell, so it commits.
+        assert_eq!(result.unwrap().tags(), ["create", "open"]);
+        assert!(applied);
+    } else {
+        let err = result.unwrap_err();
+        assert!(err.to_string().contains("transaction open"), "{err}");
+        assert!(!applied);
+    }
+    Migrator::with_config(&config())
+        .direction(Direction::Down)
+        .all()
+        .apply()
+        .unwrap();
 }
 
 /// BACKEND-13: a migration that turns autocommit off doesn't lose the work and
@@ -1248,6 +1286,8 @@ fn mysql_end_to_end() {
     assert_every_statement_is_checked(&settings);
     drop_mysql_migration_table(&conn_str);
     assert_session_scope_is_restored(&settings, "use information_schema;");
+    drop_mysql_migration_table(&conn_str);
+    assert_open_transaction_is_noticed(&settings);
     drop_mysql_migration_table(&conn_str);
     assert_mysql_autocommit_is_restored(&conn_str, &settings);
     drop_mysql_migration_table(&conn_str);

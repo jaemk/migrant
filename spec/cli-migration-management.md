@@ -179,7 +179,8 @@ Coverage: `repair_accepts_changes_and_forgets_deleted_migrations`.
 `migrant apply --dry-run --sql` prints the SQL that the run would execute in place of the list of
 migrations, in order, as a script for the database's client. Each migration starts with a comment
 naming it, has its last statement ended with `;`, and is between `begin;` and `commit;` if the run
-would wrap it in a transaction. The script doesn't have migrant's own statements, so running it does
+would wrap it in a transaction. On Postgres, `reset search_path;` follows one that mentions it, since a
+run restores it (TXN-10). The script doesn't have migrant's own statements, so running it does
 not record the migrations. With nothing to run it is only a comment. `--sql` without `--dry-run`, or
 with `--format`, is a usage error. Coverage: `apply_dry_run_sql_prints_a_script`,
 `scripts_end_their_last_statement`.

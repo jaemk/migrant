@@ -264,6 +264,12 @@ impl Config {
         self.with_conn(|conn| conn.transaction_id())
     }
 
+    /// Whether a migration that ran without a transaction left one of its own
+    /// open, which mysql commits instead
+    pub(crate) fn left_transaction_open(&self) -> Result<bool> {
+        self.with_conn(|conn| conn.left_transaction_open())
+    }
+
     /// Commit the current transaction on the live connection
     pub(crate) fn commit_transaction(&self) -> Result<()> {
         self.conn.set_in_transaction(false);

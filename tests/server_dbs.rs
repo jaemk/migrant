@@ -149,6 +149,18 @@ fn end_to_end(kind: &str, url: &str, failure: &[&str]) {
         .stdout(contains("[✓] 20260102000000_seed"))
         .stdout(contains("[ ] 20260103000000_broken"));
 
+    // As in the output of `pg_dump`
+    if kind == "postgres" {
+        let set = "select pg_catalog.set_config('search_path', '', false);";
+        project.migration("20260103000000_broken", set, "--");
+        project
+            .run(&["apply", "--dry-run", "--sql"])
+            .success()
+            .stdout(contains("commit;\nreset search_path;\n"));
+        project.run(&["apply"]).success();
+        project.run(&["status", "--check"]).success();
+    }
+
     project
         .run(&["apply", "--down", "--all"])
         .success()

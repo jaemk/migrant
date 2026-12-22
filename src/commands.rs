@@ -362,6 +362,12 @@ pub fn print_plan_sql(config: &Config, plan: &Run) -> Result<()> {
             "{}",
             script(&sql, migration.use_transaction(plan.direction))
         );
+        // As a run restores it, for the migrations that follow.
+        if config.database_type() == DbKind::Postgres
+            && sql.to_ascii_lowercase().contains("search_path")
+        {
+            outln!("reset search_path;");
+        }
     }
     Ok(())
 }

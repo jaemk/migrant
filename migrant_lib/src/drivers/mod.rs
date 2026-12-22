@@ -520,6 +520,12 @@ impl DbConnection {
         dispatch!(self, c => c.transaction_id())
     }
 
+    /// Whether a migration that ran without a transaction left one of its own
+    /// open. Mysql can't tell, so there it is committed instead.
+    pub(crate) fn left_transaction_open(&mut self) -> Result<bool> {
+        dispatch!(self, c => c.left_transaction_open())
+    }
+
     /// Commit the current transaction on this connection
     pub(crate) fn commit(&mut self) -> Result<()> {
         dispatch!(self, c => c.commit())

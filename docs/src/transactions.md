@@ -91,6 +91,10 @@ in the file stay applied. migrant still does not record the migration as applied
 when it fails, so a re-run will attempt it again. Write opted-out migrations so a
 partial application is safe to retry.
 
+A transaction of its own has to end in the migration. One that is left open fails it
+and is rolled back on SQLite and PostgreSQL. MySQL can't tell, so it is committed
+there.
+
 Note that `--force` changes the recording rule: bare `--force`
 (`accept-failures`) records a failed migration as applied anyway, while
 `--force=skip-failures` keeps the not-recorded/retry behavior described above.
