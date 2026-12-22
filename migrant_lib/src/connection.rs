@@ -147,6 +147,9 @@ impl<'a> ConnConfig<'a> {
 
     /// Run `f` with the migrator's mysql connection.
     ///
+    /// Given several statements, the driver's `query_drop` ignores an error in any
+    /// but the first. Run them with [`execute`](ConnConfig::execute) instead.
+    ///
     /// ```rust,no_run
     /// fn backfill(conn: migrant_lib::ConnConfig) -> Result<(), migrant_lib::BoxError> {
     ///     use migrant_lib::mysql::prelude::Queryable;

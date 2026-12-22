@@ -232,6 +232,20 @@ impl Config {
         self.with_conn(|conn| conn.execute_batch(sql))
     }
 
+    /// Where the session looks up an unqualified table name, which a migration
+    /// can change for the rest of the session. `None` on sqlite.
+    pub(crate) fn schema_scope(&self) -> Result<Option<String>> {
+        self.with_conn(|conn| conn.schema_scope())
+    }
+
+    /// Set it back to what [`schema_scope`](Self::schema_scope) returned
+    pub(crate) fn restore_schema_scope(&self, scope: Option<&str>) -> Result<()> {
+        match scope {
+            Some(scope) => self.with_conn(|conn| conn.restore_schema_scope(scope)),
+            None => Ok(()),
+        }
+    }
+
     /// Begin a transaction on the live connection, returning its
     /// [`transaction_id`](Self::transaction_id)
     pub(crate) fn begin_transaction(&self) -> Result<Option<i64>> {

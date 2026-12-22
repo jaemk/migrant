@@ -2,9 +2,27 @@
 
 ## Adopt an existing database
 
-Write a first migration with the current schema, e.g. from `pg_dump --schema-only`,
-so that a new database gets it too. On each database that already has the schema,
-record the migration without running it:
+Write a first migration with the current schema, so that a new database gets it too:
+
+```sh
+migrant new baseline
+```
+
+Fill in its `up.sql` with the output of the database's own tool, without migrant's
+table if there is one:
+
+```sh
+pg_dump --schema-only --no-owner --exclude-table='__migrant_migrations*' app | grep -v '^\\'
+mysqldump --no-data --skip-triggers --ignore-table=app.__migrant_migrations app
+sqlite3 app.db '.schema --nosys'
+```
+
+`sqlite3` can't leave a table out, so delete the `CREATE TABLE __migrant_migrations`
+if it is there. The `grep` removes the `\restrict` lines of newer `pg_dump` versions, which only
+`psql` understands. For the same reason, triggers and procedures from `mysqldump`
+need their `DELIMITER` lines removed.
+
+On each database that already has the schema, record the migration without running it:
 
 ```sh
 migrant apply --fake --to baseline
@@ -78,7 +96,8 @@ To replace a long history with one migration:
 1. Apply every migration to every database. One that is behind can't catch up
    afterwards.
 2. Replace the migration directories with one that has the whole schema, named
-   with a new timestamp.
+   with a new timestamp. [Adopt an existing database](#adopt-an-existing-database)
+   has the commands to dump it.
 3. On each existing database, while nothing else runs migrations, forget the old
    ones and record the new one:
 

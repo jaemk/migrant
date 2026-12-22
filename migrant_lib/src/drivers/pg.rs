@@ -232,6 +232,26 @@ impl PgConn {
             })
     }
 
+    /// The session's `search_path`, which a migration can change
+    pub(crate) fn schema_scope(&mut self) -> Result<Option<String>> {
+        self.client
+            .query_one("select current_setting('search_path')", &[])
+            .driver()?
+            .try_get(0)
+            .driver()
+    }
+
+    pub(crate) fn restore_schema_scope(&mut self, scope: &str) -> Result<()> {
+        self.client
+            .execute(
+                "select set_config('search_path', $1, false) \
+                 where current_setting('search_path') <> $1",
+                &[&scope],
+            )
+            .driver()?;
+        Ok(())
+    }
+
     pub(crate) fn begin(&mut self) -> Result<()> {
         self.client.batch_execute("begin").driver()
     }

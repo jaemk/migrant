@@ -184,6 +184,16 @@ impl SqliteConn {
         res.driver()
     }
 
+    /// Sqlite has no setting that decides where an unqualified table name is
+    /// looked up
+    pub(crate) fn schema_scope(&self) -> Result<Option<String>> {
+        Ok(None)
+    }
+
+    pub(crate) fn restore_schema_scope(&self, _scope: &str) -> Result<()> {
+        Ok(())
+    }
+
     /// Begin a transaction holding the write lock from the start, so that what
     /// it reads stays true until it commits
     pub(crate) fn begin(&self) -> Result<()> {

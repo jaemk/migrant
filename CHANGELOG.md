@@ -12,6 +12,15 @@
   repaired all of them
 
 ### Fixed
+- A mysql migration with several statements fails when any of them does. Only an error in the first
+  one was noticed. After another one `apply` recorded the migration, and the statements that followed
+  it had not run. If you applied such migrations with a 1.0.0 release candidate, compare the schema with
+  them
+- A migration that changes the `search_path` on postgres, as the output of `pg_dump` does, or the
+  database on mysql is recorded instead of failing
+- `apply` and `redo` say that they are waiting for another run's lock
+- The hints for statements that can't run in a transaction no longer suggest a directive that the file
+  already has. There is one for the `psql` commands in the output of `pg_dump`
 - `redo` reverts nothing when an `up.sql` that it would apply is blank. It failed after reverting
 - `redo --format json` prints its document when it can't connect, or when it reverts nothing because
   it could not finish. It printed nothing to stdout

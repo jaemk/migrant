@@ -16,6 +16,13 @@
   `use_migrations` rejected
 
 ### Fixed
+- A mysql migration with several statements fails when any of them does. Only an error in the first
+  one was noticed. After another one the migration was recorded as applied, and the statements that
+  followed it had not run
+- A migration that changes the `search_path` on postgres, as the output of `pg_dump` does, or the
+  database on mysql is recorded. It failed, unless the migrations table could still be found. The
+  setting is restored after each migration
+- A run logs that it is waiting for another one's lock on postgres and mysql, as on sqlite
 - Connect to IPv6 hosts. Mysql accepted none, and postgres only one without brackets
 - `Settings::from_url` and `database_url` accept a scheme in any case, e.g. `POSTGRES://`
 

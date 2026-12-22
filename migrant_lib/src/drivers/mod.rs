@@ -10,6 +10,8 @@ use std::borrow::Cow;
 use std::fmt;
 use std::time::{Duration, Instant};
 
+use log::info;
+
 use crate::config::Config;
 use crate::errors::*;
 use crate::DbKind;
@@ -485,6 +487,17 @@ impl DbConnection {
         dispatch!(self, c => c.execute_batch(sql))
     }
 
+    /// Where the session looks up an unqualified table name: the `search_path`
+    /// on postgres, and the default database on mysql
+    pub(crate) fn schema_scope(&mut self) -> Result<Option<String>> {
+        dispatch!(self, c => c.schema_scope())
+    }
+
+    /// Set it back to what [`schema_scope`](Self::schema_scope) returned
+    pub(crate) fn restore_schema_scope(&mut self, scope: &str) -> Result<()> {
+        dispatch!(self, c => c.restore_schema_scope(scope))
+    }
+
     /// Begin a transaction on this connection, on sqlite holding the write lock
     pub(crate) fn begin(&mut self) -> Result<()> {
         dispatch!(self, c => c.begin())
@@ -523,6 +536,11 @@ impl DbConnection {
     /// returns [`Error::LockTimeout`] once `timeout` passes. No-op for sqlite,
     /// which has no advisory lock.
     pub(crate) fn acquire_lock(&mut self, timeout: Option<Duration>) -> Result<()> {
+        let taken: bool = dispatch!(self, c => c.try_lock())?;
+        if taken {
+            return Ok(());
+        }
+        info!("Waiting for another migration run to finish");
         if timeout.is_none() {
             return dispatch!(self, c => c.acquire_lock());
         }
