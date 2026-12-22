@@ -143,7 +143,8 @@ See [Troubleshooting](troubleshooting.md) for what to do about each one.
 : Open a database repl. Requires the matching client on your `PATH`: `sqlite3`
   for SQLite, `psql` for PostgreSQL, and for MySQL `mysqlsh` when installed,
   falling back to the classic `mysql` client. The password is passed out of band
-  (`PGPASSWORD`/`MYSQL_PWD`), never on the command line.
+  (`PGPASSWORD`/`MYSQL_PWD`), never on the command line. It exits with the
+  client's status.
 
 `migrant tui`
 : Interactive terminal UI for viewing and applying migrations. It lists them like
@@ -211,6 +212,8 @@ finish.
 | 2 | invalid arguments, or no command |
 | 3 | `status --check` found a database that is not up to date |
 | 4 | a migration failed and `--force` continued past it |
+
+`migrant shell` exits with the status of the client that it opens.
 
 ## Behavior worth knowing
 

@@ -20,11 +20,11 @@ const CONFIG_FILE: &str = "Migrant.toml";
 
 /// Print `msg` and read a trimmed line from stdin
 fn prompt(msg: &str) -> Result<String> {
-    print!("{}", msg);
+    out!("{}", msg);
     io::stdout().flush()?;
     let mut s = String::new();
     if io::stdin().read_line(&mut s)? == 0 {
-        println!();
+        outln!();
         return Err("This command asks for input, and stdin is closed".into());
     }
     Ok(s.trim().to_string())
@@ -85,7 +85,7 @@ pub fn load_config(path: &Path) -> Result<Config> {
 pub fn open_in_editor(path: &Path) -> Result<()> {
     let command = editor_command();
     let editor = command.join(" ");
-    println!("* Running: `{} {}`", editor, path.display());
+    outln!("* Running: `{} {}`", editor, path.display());
     let status = Command::new(&command[0])
         .args(&command[1..])
         .arg(path)
@@ -275,7 +275,7 @@ pub fn repair(
     }
     if repairs.is_empty() {
         if !quiet {
-            println!("Nothing to repair");
+            outln!("Nothing to repair");
         }
         return Ok(());
     }
@@ -283,9 +283,9 @@ pub fn repair(
         for repair in &repairs {
             match repair {
                 Repair::Forget { tag, .. } => {
-                    println!("Forget: {}  (not in the migrations directory)", tag);
+                    outln!("Forget: {}  (not in the migrations directory)", tag);
                 }
-                _ => println!("Accept: {}  (changed since applied)", repair.tag()),
+                _ => outln!("Accept: {}  (changed since applied)", repair.tag()),
             }
         }
     }
@@ -293,7 +293,7 @@ pub fn repair(
         return Ok(());
     }
     if interactive {
-        println!(
+        outln!(
             "\nThis only changes the migrations table. No SQL is run or reverted, so the \
              database must already be as the migrations describe."
         );
@@ -303,7 +303,7 @@ pub fn repair(
     }
     migrator.repair(&repairs)?;
     if !quiet {
-        println!("Repaired");
+        outln!("Repaired");
     }
     Ok(())
 }
@@ -315,7 +315,7 @@ pub fn print_plan(plan: &Run) {
         _ => "revert",
     };
     if plan.entries.is_empty() {
-        println!("Nothing to {}", verb);
+        outln!("Nothing to {}", verb);
     }
     for entry in &plan.entries {
         let note = if entry.repeatable() {
@@ -323,7 +323,7 @@ pub fn print_plan(plan: &Run) {
         } else {
             ""
         };
-        println!("Would {}: {}{}", verb, entry.tag(), note);
+        outln!("Would {}: {}{}", verb, entry.tag(), note);
     }
 }
 
@@ -335,7 +335,7 @@ pub fn print_plan_sql(config: &Config, plan: &Run) -> Result<()> {
         _ => "revert",
     };
     if plan.entries.is_empty() {
-        println!("-- Nothing to {}", verb);
+        outln!("-- Nothing to {}", verb);
     }
     let migrations = migrant_lib::discover_migrations(config.migration_location()?)?;
     for (i, entry) in plan.entries.iter().enumerate() {
@@ -355,10 +355,10 @@ pub fn print_plan_sql(config: &Config, plan: &Run) -> Result<()> {
             None => String::new(),
         };
         if i > 0 {
-            println!();
+            outln!();
         }
-        println!("-- {}: {}", verb, entry.tag());
-        print!(
+        outln!("-- {}: {}", verb, entry.tag());
+        out!(
             "{}",
             script(&sql, migration.use_transaction(plan.direction))
         );
@@ -415,7 +415,7 @@ pub fn check(dir: &Path, quiet: bool) -> Result<()> {
         .into());
     }
     if !quiet {
-        println!(
+        outln!(
             "No problems in the {} migrations in {}",
             migrations.len(),
             dir.display()
@@ -533,10 +533,11 @@ pub fn init(
         other => return Err(format!("unsupported database type: {}", other).into()),
     };
 
-    println!("\n ** Writing {} config to {:?}", db_kind, path);
+    fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {}", dir.display(), e))?;
+    outln!("\n ** Writing {} config to {:?}", db_kind, path);
     initializer.initialize()?;
     if url.is_none() {
-        println!(
+        outln!(
             "\n ** Please update `{}` with your database {} and run `setup`\n",
             CONFIG_FILE,
             if db_kind == DbKind::Sqlite {
@@ -549,15 +550,15 @@ pub fn init(
 
     if interactive {
         if url.is_none() {
-            println!(" -- After editing, the `setup` command will be run for you");
+            outln!(" -- After editing, the `setup` command will be run for you");
             prompt(" -- Press [ENTER] to open now or [CTRL+C] to exit and edit manually")?;
             open_in_editor(&path)?;
-            println!();
+            outln!();
         }
         load_config(&path)
             .and_then(|config| setup(&config, false))
             .inspect_err(|_| {
-                eprintln!(
+                errln!(
                     "`{}` was written. Edit it, then run `migrant setup`",
                     path.display()
                 );
@@ -571,7 +572,7 @@ pub fn init(
 pub fn setup(config: &Config, quiet: bool) -> Result<()> {
     config.setup()?;
     if !quiet {
-        println!(
+        outln!(
             "Setup complete. Applied migrations are recorded in `{}`",
             config.migrations_table()
         );
@@ -581,17 +582,17 @@ pub fn setup(config: &Config, quiet: bool) -> Result<()> {
 
 /// Confirm the settings file location, returning the directory to write it to
 fn confirm_config_dir(dir: &Path) -> Result<PathBuf> {
-    println!(
+    outln!(
         " A new `{}` config file will be created at the following location: ",
         CONFIG_FILE
     );
-    println!("   {:?}", dir.join(CONFIG_FILE).display());
+    outln!("   {:?}", dir.join(CONFIG_FILE).display());
     let ans = prompt(" Is this ok? [Y/n] ")?;
     if ans.is_empty() || ans.eq_ignore_ascii_case("y") {
         return Ok(dir.to_owned());
     }
 
-    println!(" You can specify the absolute location now, or nothing to exit");
+    outln!(" You can specify the absolute location now, or nothing to exit");
     let ans = prompt(" >> ")?;
     if ans.is_empty() {
         return Err(format!("No `{}` path provided", CONFIG_FILE).into());
@@ -611,7 +612,7 @@ fn confirm_config_dir(dir: &Path) -> Result<PathBuf> {
 }
 
 fn prompt_for_database_type() -> Result<DbKind> {
-    println!("\n ** Gathering database information...");
+    outln!("\n ** Gathering database information...");
     let db_kind = prompt(" database type (sqlite|postgres|mysql) >> ")?;
     db_kind
         .parse::<DbKind>()
@@ -623,18 +624,18 @@ pub fn list(config: &Config) -> Result<()> {
     let statuses = config.migration_statuses()?;
     if statuses.is_empty() {
         if config.is_explicit() {
-            println!("No migrations specified");
+            outln!("No migrations specified");
         } else {
-            println!(
+            outln!(
                 "No migrations found under {:?}",
                 config.migration_location()?
             );
         }
         return Ok(());
     }
-    println!("Current Migration Status:");
+    outln!("Current Migration Status:");
     for mig in &statuses {
-        println!(" -> {}", StatusRow::from(mig).render_text());
+        outln!(" -> {}", StatusRow::from(mig).render_text());
     }
     Ok(())
 }
@@ -651,7 +652,7 @@ pub fn edit(config: &Config, arg: &str, direction: Direction) -> Result<()> {
         [] => return Err(format!("No migration is named `{}`", arg).into()),
         [migration] => migration,
         _ => {
-            println!("* Multiple tags found!");
+            outln!("* Multiple tags found!");
             select_from_matches(arg, &matches)?
         }
     };
@@ -667,15 +668,15 @@ pub fn edit(config: &Config, arg: &str, direction: Direction) -> Result<()> {
 fn select_from_matches<'a>(tag: &str, matches: &[&'a FileMigration]) -> Result<&'a FileMigration> {
     let max = matches.len();
     loop {
-        println!("* Migrations matching `{}`:", tag);
+        outln!("* Migrations matching `{}`:", tag);
         for (row, mig) in matches.iter().enumerate() {
-            println!("    {}) {}", row + 1, mig.tag());
+            outln!("    {}) {}", row + 1, mig.tag());
         }
         let ans = prompt(&format!("\n Please select a migration [1-{}] >> ", max))?;
         match ans.parse::<usize>() {
             Ok(n) if (1..=max).contains(&n) => return Ok(matches[n - 1]),
-            Ok(_) => println!("\nPlease select a number between 1-{}", max),
-            Err(e) => println!("\nError: {}", e),
+            Ok(_) => outln!("\nPlease select a number between 1-{}", max),
+            Err(e) => outln!("\nError: {}", e),
         }
     }
 }
@@ -687,6 +688,8 @@ fn select_from_matches<'a>(tag: &str, matches: &[&'a FileMigration]) -> Result<&
 /// | `postgres`  | `psql`                                                     |
 /// | `sqlite`    | `sqlite3`                                                  |
 /// | `mysql`     | `mysqlsh` (`mysql-shell`) if installed, otherwise `mysql`  |
+///
+/// Exits with its status when that isn't 0.
 pub fn shell(config: &Config) -> Result<()> {
     let path = env::var_os("PATH").unwrap_or_default();
     let spec = build_shell_command(config, program_in(&path, "mysqlsh"))?;
@@ -695,7 +698,7 @@ pub fn shell(config: &Config) -> Result<()> {
     for (key, value) in &spec.envs {
         command.env(key, value);
     }
-    command
+    let status = command
         .spawn()
         .map_err(|e| {
             format!(
@@ -704,7 +707,11 @@ pub fn shell(config: &Config) -> Result<()> {
             )
         })?
         .wait()?;
-    Ok(())
+    if status.success() {
+        return Ok(());
+    }
+    // A signal ended it if there is no code.
+    Err(crate::Exit(status.code().unwrap_or(1)).into())
 }
 
 /// A database shell invocation: the program, its arguments, and extra

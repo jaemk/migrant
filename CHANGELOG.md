@@ -7,11 +7,17 @@
 - `-y` for `init --no-confirm`
 
 ### Changed
+- `shell` exits with the status of the client. It was 0 also when the client failed
+- `init --location` creates the directory
+- A `.env` file with a line that can't be read is a warning. The line and those after it were ignored
+  silently
 - `setup` prints the database's own error when it can't connect, followed by a hint
 - `repair` fails for a name that several migrations in need of a repair have, listing their tags. It
   repaired all of them
 
 ### Fixed
+- A closed stdout, as in `migrant apply | head`, no longer ends the command with a panic. It stopped
+  `apply` before the remaining migrations
 - A mysql migration with several statements fails when any of them does. Only an error in the first
   one was noticed. After another one `apply` recorded the migration, and the statements that followed
   it had not run. If you applied such migrations with a 1.0.0 release candidate, compare the schema with

@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 use crate::connection::ConnConfig;
 use crate::migratable::{BoxError, Migratable};
 use crate::migrator::Direction;
+use crate::util::read_from_path;
 
 /// SQL comment directive that opts a single migration direction out of the
 /// migrator's automatic transaction wrapping.
@@ -145,6 +146,7 @@ fn file_declares(path: &Option<PathBuf>, directive: &str) -> bool {
 /// unless [`allow_empty_up`](crate::Migrator::allow_empty_up) is set. A file
 /// holding a comment runs, changing nothing.
 #[derive(Clone, Debug)]
+#[must_use = "a migration does nothing until a `Config` uses it"]
 pub struct FileMigration {
     /// The full tag. For a file-discovered migration this is the directory name,
     /// `<YYYYMMDDhhmmss>_<name>`, whose fixed-width stamp makes string order
@@ -241,14 +243,14 @@ impl FileMigration {
 impl Migratable for FileMigration {
     fn apply_up(&self, conn: ConnConfig<'_>) -> std::result::Result<(), BoxError> {
         if let Some(ref up) = self.up {
-            conn.execute(&std::fs::read_to_string(up)?)?;
+            conn.execute(&read_from_path(up)?)?;
         }
         Ok(())
     }
 
     fn apply_down(&self, conn: ConnConfig<'_>) -> std::result::Result<(), BoxError> {
         if let Some(ref down) = self.down {
-            conn.execute(&std::fs::read_to_string(down)?)?;
+            conn.execute(&read_from_path(down)?)?;
         }
         Ok(())
     }
@@ -349,6 +351,7 @@ impl Migratable for FileMigration {
 /// # }
 /// ```
 #[derive(Clone, Debug)]
+#[must_use = "a migration does nothing until a `Config` uses it"]
 pub struct EmbeddedMigration {
     pub(crate) tag: String,
     pub(crate) up: Option<Cow<'static, str>>,
@@ -569,6 +572,7 @@ where
 /// # }
 /// ```
 #[derive(Clone)]
+#[must_use = "a migration does nothing until a `Config` uses it"]
 pub struct FnMigration {
     pub(crate) tag: String,
     pub(crate) up: Option<Arc<dyn MigrationFn>>,

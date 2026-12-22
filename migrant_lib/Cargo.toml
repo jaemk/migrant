@@ -82,3 +82,4 @@ vendored-openssl = ["native-tls?/vendored"]
 
 [package.metadata.docs.rs]
 features = ["all", "tokio", "embed"]
+rustdoc-args = ["--cfg", "docsrs"]

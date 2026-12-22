@@ -24,6 +24,7 @@ fn path_to_string(p: &Path) -> Result<String> {
 ///
 /// Created by [`Settings::configure_sqlite`].
 #[derive(Clone, Default)]
+#[must_use = "a builder does nothing until it is used"]
 pub struct SqliteSettingsBuilder {
     pub(crate) database_url: Option<String>,
     pub(crate) database_path: Option<PathBuf>,
@@ -305,6 +306,7 @@ macro_rules! server_builder_methods {
 ///
 /// Created by [`Settings::configure_postgres`].
 #[derive(Debug, Clone, Default)]
+#[must_use = "a builder does nothing until it is used"]
 pub struct PostgresSettingsBuilder {
     pub(crate) inner: ServerSettingsBuilder,
 }
@@ -323,6 +325,7 @@ impl PostgresSettingsBuilder {
 ///
 /// Created by [`Settings::configure_mysql`].
 #[derive(Debug, Clone, Default)]
+#[must_use = "a builder does nothing until it is used"]
 pub struct MySqlSettingsBuilder {
     pub(crate) inner: ServerSettingsBuilder,
 }

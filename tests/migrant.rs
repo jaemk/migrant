@@ -1461,6 +1461,14 @@ fn init_does_not_overwrite_a_settings_file() {
         let after = std::fs::read_to_string(&path).expect("read Migrant.toml");
         assert_eq!(before, after);
     }
+
+    // The directory is created if there is none.
+    migrant()
+        .current_dir(dir.path())
+        .args(["init", "-y", "-t", "sqlite", "--location", "new/project"])
+        .assert()
+        .success();
+    assert!(dir.path().join("new/project/Migrant.toml").is_file());
 }
 
 // CLIPRO-7: `init --url` writes a file that is ready to use.
@@ -2968,6 +2976,83 @@ fn redo_reverts_nothing_when_it_could_not_apply_it_again() {
     raw_migration(dir.path(), "20200103000000", "new", "", "");
     run(&["redo"]).success();
     blank(&["--all"], "20200103000000_new");
+}
+
+/// A run finishes when nothing reads its output any more, as in `apply | head`
+#[test]
+fn closed_output_does_not_stop_a_run() {
+    use std::process::{Command as StdCommand, Stdio};
+    let dir = sqlite_project();
+    for stamp in ["20200101000000", "20200102000000", "20200103000000"] {
+        raw_migration(dir.path(), stamp, "m", "select 1;", "--");
+    }
+    for args in [
+        &["apply"][..],
+        &["status", "--format", "json"],
+        &["apply", "--down", "--dry-run", "--sql"],
+        &["self", "completions", "bash"],
+        &["nope"],
+    ] {
+        let mut child = StdCommand::new(assert_cmd::cargo::cargo_bin!("migrant"))
+            .env_remove("MIGRANT_CONFIG")
+            .current_dir(dir.path())
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn migrant");
+        drop((child.stdout.take(), child.stderr.take()));
+        let code = child.wait().expect("wait").code();
+        assert_eq!(code, Some(if args == ["nope"] { 2 } else { 0 }), "{args:?}");
+    }
+    assert_eq!(recorded_tags(dir.path()).len(), 3);
+}
+
+// CONFIG-3
+#[test]
+fn an_unreadable_env_file_is_reported() {
+    let dir = sqlite_project();
+    let settings = "database_url = \"env:PROBE_URL\"\n";
+    std::fs::write(dir.path().join("Migrant.toml"), settings).expect("write Migrant.toml");
+    let list = || {
+        migrant()
+            .current_dir(dir.path())
+            .env_remove("PROBE_URL")
+            .arg("list")
+            .assert()
+    };
+    let env = |content: &str| {
+        std::fs::write(dir.path().join(".env"), content).expect("write .env");
+    };
+    env("PROBE_URL=sqlite:db.db\n");
+    list().success().stderr(contains(".env").not());
+    env("SECRET=\"hunter2\nPROBE_URL=sqlite:db.db\n");
+    list()
+        .code(1)
+        .stderr(contains(
+            "Warning: the `.env` file has a line that can't be read",
+        ))
+        .stderr(contains("`PROBE_URL`").and(contains("hunter2").not()));
+}
+
+// SHELL-2
+#[cfg(unix)]
+#[test]
+fn shell_exits_with_the_status_of_the_client() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = sqlite_project();
+    let client = dir.path().join("sqlite3");
+    for status in [0, 7] {
+        std::fs::write(&client, format!("#!/bin/sh\nexit {status}\n")).expect("write client");
+        std::fs::set_permissions(&client, PermissionsExt::from_mode(0o755)).expect("chmod");
+        migrant()
+            .current_dir(dir.path())
+            .env("PATH", dir.path())
+            .arg("shell")
+            .assert()
+            .code(status)
+            .stderr("");
+    }
 }
 
 // CLIMIG-1

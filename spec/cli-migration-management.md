@@ -184,6 +184,12 @@ not record the migrations. With nothing to run it is only a comment. `--sql` wit
 with `--format`, is a usage error. Coverage: `apply_dry_run_sql_prints_a_script`,
 `scripts_end_their_last_statement`.
 
+## CLIMIG-20
+
+Output that can't be written because its reader is gone is dropped, and the command goes on, so
+`apply | head` applies every migration. Any other failure to write to stdout is an error at the end,
+with exit status 1. Coverage: `closed_output_does_not_stop_a_run`.
+
 ## CLIMIG-7
 
 `apply` and `redo` accept `--allow-unknown-tags`, `--allow-out-of-order`, and

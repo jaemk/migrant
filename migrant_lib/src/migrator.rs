@@ -450,6 +450,7 @@ enum Steps {
 /// (idempotent), and prefer one schema change per migration. Postgres and sqlite
 /// run DDL inside transactions and are unaffected.
 #[derive(Debug, Clone)]
+#[must_use = "a `Migrator` does nothing until `apply` is called"]
 pub struct Migrator {
     config: Config,
     direction: Direction,

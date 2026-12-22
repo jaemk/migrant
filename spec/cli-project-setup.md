@@ -5,7 +5,7 @@ init, setup, which-config, and connect-string subcommands for bootstrapping a pr
 ## CLIPRO-1
 
 `migrant init` creates a `Migrant.toml` config file. Flags: `--type <sqlite|postgres|mysql>`
-selects the database type, `--location <dir>` initializes in a specific directory,
+selects the database type, `--location <dir>` initializes in a specific directory, creating it,
 `--default-from-env` seeds values as `env:VAR_NAME` references, `--no-confirm`/`-y` disables
 interactive prompts. When the directory already has a `Migrant.toml` it is left alone, and `init`
 is an error. A prompt with stdin closed is an error, here and in `edit`.
