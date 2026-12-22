@@ -1,13 +1,17 @@
+// `outln!` and the like, which don't panic when the output is closed
+#![warn(clippy::print_stdout, clippy::print_stderr)]
+
 use std::env;
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 
 use migrant_lib::{DbKind, Direction, ForceMode, Migrator};
 
+#[macro_use]
+mod output;
+
 mod cli;
 mod commands;
-mod output;
 mod status;
 mod tui;
 #[cfg(feature = "update")]
@@ -36,21 +40,37 @@ impl std::fmt::Display for Exit {
 impl std::error::Error for Exit {}
 
 fn main() {
-    dotenvy::dotenv().ok();
     let matches = cli::build_cli().get_matches();
     output::init_logger(matches.get_flag("quiet"), matches.get_count("verbose"));
+    load_env_file();
     let result = env::current_dir()
         .map_err(Into::into)
-        .and_then(|dir| run(&dir, &matches));
+        .and_then(|dir| run(&dir, &matches))
+        .and_then(|()| {
+            output::finish().map_err(|e| format!("could not write the output: {}", e).into())
+        });
     if let Err(e) = result {
         if let Some(Exit(code)) = e.downcast_ref::<Exit>() {
             std::process::exit(*code);
         }
-        eprintln!("Error: {}", e);
+        errln!("Error: {}", e);
         if let Some(hint) = e.downcast_ref::<migrant_lib::Error>().and_then(hint) {
-            eprintln!("hint: {}", hint);
+            errln!("hint: {}", hint);
         }
         std::process::exit(1);
+    }
+}
+
+/// Set the variables of a `.env` file that are not set yet
+fn load_env_file() {
+    match dotenvy::dotenv() {
+        Err(e) if e.not_found() => {}
+        // The error has the line, which may hold a password.
+        Err(dotenvy::Error::LineParse(..)) => log::warn!(
+            "the `.env` file has a line that can't be read. It and the lines after it are ignored"
+        ),
+        Err(e) => log::warn!("the `.env` file can't be read: {}", e),
+        Ok(_) => {}
     }
 }
 
@@ -234,7 +254,7 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
         let path = config_path
             .to_str()
             .ok_or_else(|| format!("PathError: Invalid utf8: {:?}", config_path))?;
-        println!("{}", path);
+        outln!("{}", path);
         return Ok(());
     }
     let config = commands::load_config(&config_path)?.use_cli_compatible_tags(true);
@@ -252,12 +272,12 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
                 let path = path
                     .to_str()
                     .ok_or_else(|| format!("PathError: Invalid utf8: {:?}", path))?;
-                println!("{}", path);
+                outln!("{}", path);
             }
             DbKind::Postgres | DbKind::MySql => {
-                println!("{}", config.connect_string()?);
+                outln!("{}", config.connect_string()?);
             }
-            _ => println!("{}", config.connect_string()?), // DbKind is #[non_exhaustive]
+            _ => outln!("{}", config.connect_string()?), // DbKind is #[non_exhaustive]
         },
         Some(("list", _)) => {
             commands::list(&config)?;
@@ -266,9 +286,9 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             let statuses = config.migration_statuses()?;
             let report = status::StatusReport::from_statuses(&statuses);
             if wants_json(matches) {
-                println!("{}", report.render_json()?);
+                outln!("{}", report.render_json()?);
             } else {
-                println!("{}", report.render_text());
+                outln!("{}", report.render_text());
             }
             if matches.get_flag("check") && !report.is_current() {
                 return Err(Exit::NOT_CURRENT.into());
@@ -287,9 +307,9 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             } else {
                 config.create_migration(tag)?
             };
-            println!("Created: {}", new_migration.up_path().display());
+            outln!("Created: {}", new_migration.up_path().display());
             if let Some(down) = new_migration.down_path() {
-                println!("Created: {}", down.display());
+                outln!("Created: {}", down.display());
             }
             if matches.get_flag("edit") {
                 commands::open_in_editor(new_migration.up_path())?;
@@ -440,7 +460,7 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             let up = up.finished()?;
             if !quiet {
                 if down.entries.is_empty() && up.entries.is_empty() {
-                    println!("Nothing to redo");
+                    outln!("Nothing to redo");
                 }
                 commands::list(&config)?;
             }
@@ -542,15 +562,14 @@ fn run_self(self_matches: &clap::ArgMatches) -> Result<()> {
         let shell = *compl_matches
             .get_one::<clap_complete::Shell>("shell")
             .expect("required arg");
+        let mut script = vec![];
+        clap_complete::generate(shell, &mut cli::build_cli(), "migrant", &mut script);
         match compl_matches.get_one::<PathBuf>("path") {
             Some(path) => {
-                let mut file = fs::File::create(path)?;
-                clap_complete::generate(shell, &mut cli::build_cli(), "migrant", &mut file);
-                eprintln!("** Wrote {} completions to {}", shell, path.display());
+                fs::write(path, script).map_err(|e| format!("{}: {}", path.display(), e))?;
+                errln!("** Wrote {} completions to {}", shell, path.display());
             }
-            None => {
-                clap_complete::generate(shell, &mut cli::build_cli(), "migrant", &mut io::stdout());
-            }
+            None => out!("{}", String::from_utf8(script)?),
         }
         return Ok(());
     }

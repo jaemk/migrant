@@ -28,6 +28,7 @@ enum DatabaseConfigOptions {
 /// the `with_*_options` methods; [`initialize`](Self::initialize) writes the
 /// file and returns its path without prompting or printing.
 #[derive(Debug, Clone)]
+#[must_use = "nothing is written until `initialize` is called"]
 pub struct SettingsFileInitializer {
     dir: PathBuf,
     with_env_defaults: bool,
@@ -305,7 +306,7 @@ impl SettingsFileInitializer {
     }
 
     /// Write the settings file template, overwriting any existing file, and
-    /// return its path.
+    /// return its path. The directory must exist.
     ///
     /// A `database_url` is written as it was given, and `env:VAR_NAME` is
     /// accepted there.

@@ -11,6 +11,51 @@ use log::{Level, LevelFilter, Log, Metadata, Record};
 use migrant_lib::{Direction, MigrationOutcome, Migrator, Progress, Report, ReportEntry};
 use serde::{Serialize, Serializer};
 
+/// `print!` and `println!` panic when stdout is closed, as in
+/// `migrant apply | head`, which would stop a run half way. These go on without
+/// the output.
+macro_rules! out {
+    ($($arg:tt)*) => { $crate::output::write_stdout(format_args!($($arg)*)) };
+}
+macro_rules! outln {
+    () => { out!("\n") };
+    ($($arg:tt)*) => { out!("{}\n", format_args!($($arg)*)) };
+}
+/// `eprintln!`, in the same way
+macro_rules! errln {
+    ($($arg:tt)*) => {
+        $crate::output::write_stderr(format_args!("{}\n", format_args!($($arg)*)))
+    };
+}
+
+/// The first error of a write to stdout, unless stdout was closed
+static WRITE_ERROR: Mutex<Option<io::Error>> = Mutex::new(None);
+
+fn note_write(result: io::Result<()>) {
+    if let Err(e) = result {
+        if e.kind() != io::ErrorKind::BrokenPipe {
+            let mut first = WRITE_ERROR.lock().unwrap_or_else(PoisonError::into_inner);
+            first.get_or_insert(e);
+        }
+    }
+}
+
+pub fn write_stdout(args: std::fmt::Arguments<'_>) {
+    note_write(io::stdout().write_fmt(args));
+}
+
+pub fn write_stderr(args: std::fmt::Arguments<'_>) {
+    let _ = io::stderr().write_fmt(args);
+}
+
+/// Whether everything printed was written, e.g. to a file on a disk that has
+/// room for it
+pub fn finish() -> io::Result<()> {
+    note_write(io::stdout().flush());
+    let mut first = WRITE_ERROR.lock().unwrap_or_else(PoisonError::into_inner);
+    first.take().map_or(Ok(()), Err)
+}
+
 /// Version of the JSON that `apply` and `redo` print. Adding a field doesn't
 /// change it.
 const SCHEMA_VERSION: u32 = 1;
@@ -106,7 +151,7 @@ pub fn print_redo_json(down: &Run, up: Option<&Run>) -> serde_json::Result<()> {
 }
 
 fn print_json(document: &impl Serialize) -> serde_json::Result<()> {
-    println!("{}", serde_json::to_string_pretty(document)?);
+    outln!("{}", serde_json::to_string_pretty(document)?);
     Ok(())
 }
 
@@ -156,7 +201,7 @@ fn report_progress(
                     Direction::Up if *rerun => "Re-applying",
                     Direction::Up => "Applying",
                 };
-                print!("{}: {}", verb, tag);
+                out!("{}: {}", verb, tag);
                 let _ = io::stdout().flush();
                 LINE_OPEN.store(true, Ordering::Relaxed);
             }
@@ -171,7 +216,7 @@ fn report_progress(
         })
         .apply();
     if result.is_err() && LINE_OPEN.swap(false, Ordering::Relaxed) {
-        println!("  ✗");
+        outln!("  ✗");
     }
     result
 }
@@ -186,12 +231,12 @@ fn finished(entry: &ReportEntry, quiet: bool) {
     if !quiet {
         // A message logged while it ran ended the migration's line.
         if !LINE_OPEN.swap(false, Ordering::Relaxed) {
-            print!("{}", entry.tag());
+            out!("{}", entry.tag());
         }
-        println!("  {}", result);
+        outln!("  {}", result);
     }
     if let Some(error) = entry.error() {
-        eprintln!(
+        errln!(
             "Error: `{}` failed and {}: {}",
             entry.tag(),
             consequence,
@@ -249,9 +294,9 @@ impl Log for Logger {
             }
         }
         if LINE_OPEN.swap(false, Ordering::Relaxed) {
-            println!();
+            outln!();
         }
-        eprintln!("{}{}", prefix, message);
+        errln!("{}{}", prefix, message);
     }
 
     fn flush(&self) {}

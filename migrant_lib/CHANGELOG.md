@@ -8,6 +8,9 @@
 - `EmbeddedMigration::tag()`, `up_sql()`, and `down_sql()`, and `FnMigration::tag()`
 
 ### Changed
+- `Migrator`, the migration types, and the settings builders are `#[must_use]`
+- An error from reading or writing a file names it, as does one about a migration's file
+- The error for an invalid tag suggests a valid one
 - `Config::setup` returns `Error::Driver` when it can't connect to postgres or mysql. It was
   `Error::Config`, so `is_driver()` and `driver_error()` missed it. It no longer logs how to create
   the database and user

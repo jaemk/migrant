@@ -4,7 +4,6 @@ Connection settings
 use std::collections::BTreeMap;
 use std::env;
 use std::fmt;
-use std::fs;
 use std::net::Ipv6Addr;
 use std::path::{Path, PathBuf};
 
@@ -13,7 +12,7 @@ use serde::Deserialize;
 
 use crate::errors::*;
 use crate::macros::{bail, err};
-use crate::util::encode;
+use crate::util::{encode, read_from_path};
 use crate::{DbKind, SQLITE_MEMORY_PATH};
 
 use super::builders::{MySqlSettingsBuilder, PostgresSettingsBuilder, SqliteSettingsBuilder};
@@ -478,7 +477,7 @@ impl Settings {
     /// database is an `Error::Config`.
     pub fn from_file<T: AsRef<Path>>(path: T) -> Result<Self> {
         let path = path.as_ref();
-        let content = fs::read_to_string(path)?;
+        let content = read_from_path(path)?;
         // `toml`'s own message quotes the line, which may hold a password.
         let invalid = |e: toml::de::Error| {
             let line = e
@@ -667,6 +666,8 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     fn server_settings() -> ServerSettings {

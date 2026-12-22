@@ -28,7 +28,8 @@ hard error naming the variable.
 The `migrant` CLI loads a `.env` file automatically (via dotenvy) before config values
 are resolved. The library does not: `Config::from_settings_file` resolves `env:` values
 from the process environment as-is, and loading a `.env` file is the consumer's
-responsibility.
+responsibility. A line that can't be parsed is a warning that doesn't quote it. The lines after it are
+not loaded. Coverage: `an_unreadable_env_file_is_reported`.
 
 ## CONFIG-4
 

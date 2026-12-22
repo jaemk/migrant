@@ -11,6 +11,11 @@ readme = "README.md"
 keywords = ["database", "migration", "postgres", "sqlite", "mysql"]
 categories = ["command-line-utilities", "database", "development-tools"]
 exclude = [
+    "/.github",
+    "/Makefile",
+    "/docker",
+    "/docs",
+    "/spec",
     "/migrations/*",
     "/db/*",
     "Migrant.toml",

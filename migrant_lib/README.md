@@ -37,8 +37,9 @@
   build it into your application instead.
 - Only one `rusqlite` version can link sqlite in a build, so if your application
   also uses `rusqlite` it must use the same major version as `migrant_lib`
-  (re-exported as `migrant_lib::rusqlite`). A `rusqlite` major upgrade is a
-  `migrant_lib` major release.
+  (re-exported as `migrant_lib::rusqlite`).
+- The API has types of the driver crates, which are re-exported as `migrant_lib::rusqlite`,
+  `postgres`, and `mysql`. An incompatible version of any of them is a `migrant_lib` major release.
 
 
 ## Usage

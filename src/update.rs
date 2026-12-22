@@ -65,14 +65,14 @@ fn update_from(api_url: &str, current: &str, builder: &mut github::UpdateBuilder
         .current_version(current);
     let newer = builder.build()?.get_newer_releases()?;
     let Some(latest) = latest_version(newer.all().iter().map(|r| r.version()), current)? else {
-        println!("Already up to date [v{}]!", current);
+        outln!("Already up to date [v{}]!", current);
         return Ok(());
     };
     builder
         .release_tag(format!("{}{}", TAG_PREFIX, latest))
         .build()?
         .update()?;
-    println!("Updated to {}!", latest);
+    outln!("Updated to {}!", latest);
     Ok(())
 }
 
