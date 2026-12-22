@@ -31,7 +31,7 @@ use migrant_lib::EmbeddedMigration;
 
 # fn run() {
 EmbeddedMigration::with_tag("create-places")
-    .up(include_str!("../migrations/create_places/up.sql"))
+    .up(include_str!("../migrations/20260102000000_create-places/up.sql"))
     .down("drop table places;")
     .boxed();
 # }
@@ -41,10 +41,14 @@ With the `embed` feature, `embed_migrations!` embeds a whole directory of CLI
 migrations (`<timestamp>_<name>/up.sql` and an optional `down.sql`), read at
 compile time relative to your crate's `Cargo.toml` and ordered by tag:
 
-```rust
+```rust,no_run
+# fn run(config: migrant_lib::Config) -> migrant_lib::Result<()> {
 let config = config
     .use_cli_compatible_tags(true)
     .use_migrations(&migrant_lib::embed_migrations!("migrations"))?;
+# let _ = config;
+# Ok(())
+# }
 ```
 
 A misnamed directory, an impossible timestamp, a missing `up.sql`, or a

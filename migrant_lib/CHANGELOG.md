@@ -28,6 +28,8 @@
 - A migration that changes the `search_path` on postgres, as the output of `pg_dump` does, or the
   database on mysql is recorded. It failed, unless the migrations table could still be found. The
   setting is restored after each migration
+- `Config::setup` calls at the same time on a mysql database without the migrations table could fail
+  with a deadlock
 - A run logs that it is waiting for another one's lock on postgres and mysql, as on sqlite
 - Connect to IPv6 hosts. Mysql accepted none, and postgres only one without brackets
 - `Settings::from_url` and `database_url` accept a scheme in any case, e.g. `POSTGRES://`

@@ -1,0 +1,11 @@
+[package]
+name = "guide_tests"
+description = "Compiles the Rust examples of the guide in docs/src"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+migrant_lib = { workspace = true, features = ["all", "bundled-sqlite", "tokio", "embed"] }

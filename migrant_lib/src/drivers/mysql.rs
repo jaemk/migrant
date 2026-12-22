@@ -21,9 +21,19 @@ const LOCK_WAIT_SECS: u32 = 10;
 /// database. It is hashed to stay within the 64-character limit, and lowercased
 /// first because a server can treat database names case-insensitively.
 fn lock_name(database: &str, table: &str) -> String {
+    format!("__migrant_migrations:{}", lock_id(database, table))
+}
+
+/// Name of the advisory lock that serializes creating `table`. It is not
+/// [`lock_name`], so that `setup` doesn't wait for another process's run.
+fn setup_lock_name(database: &str, table: &str) -> String {
+    format!("__migrant_setup:{}", lock_id(database, table))
+}
+
+fn lock_id(database: &str, table: &str) -> String {
     let digest = lock_digest(&format!("{}\0{}", database.to_lowercase(), table));
     let id = u128::from_be_bytes(digest[..16].try_into().expect("16 of 32 bytes"));
-    format!("__migrant_migrations:{:032x}", id)
+    format!("{:032x}", id)
 }
 
 /// A live mysql connection
@@ -68,9 +78,11 @@ impl MySqlConn {
     pub(crate) fn setup_migration_table(&mut self) -> Result<TableSetup> {
         match self.table_state()? {
             TableState::Missing => {
-                let stmt = self.sql(sql::MYSQL_CREATE_TABLE);
-                self.conn.query_drop(&*stmt).driver()?;
-                return Ok(TableSetup::Created);
+                let name = setup_lock_name(&self.database, &self.table);
+                while !self.get_lock(&name, LOCK_WAIT_SECS)? {}
+                let res = self.create_table();
+                let _ = self.release(&name);
+                return res;
             }
             TableState::Current => return Ok(TableSetup::Current),
             TableState::Outdated(_) => {}
@@ -87,6 +99,18 @@ impl MySqlConn {
     fn table_columns(&mut self) -> Result<Vec<String>> {
         let stmt = self.sql(sql::MYSQL_TABLE_COLUMNS);
         self.conn.query(&*stmt).driver()
+    }
+
+    /// Create the table, unless another process did meanwhile. Without the setup
+    /// lock, sessions that create it at the same time can deadlock, even with
+    /// `if not exists`.
+    fn create_table(&mut self) -> Result<TableSetup> {
+        if self.table_state()? != TableState::Missing {
+            return Ok(TableSetup::Current);
+        }
+        let stmt = self.sql(sql::MYSQL_CREATE_TABLE);
+        self.conn.query_drop(&*stmt).driver()?;
+        Ok(TableSetup::Created)
     }
 
     /// Add the columns missing from a table created by an older version
@@ -231,22 +255,23 @@ impl MySqlConn {
     /// Take the named advisory lock, blocking until it is available. The server
     /// releases it automatically if this connection (session) drops.
     pub(crate) fn acquire_lock(&mut self) -> Result<()> {
-        while !self.get_lock(LOCK_WAIT_SECS)? {}
+        let name = lock_name(&self.database, &self.table);
+        while !self.get_lock(&name, LOCK_WAIT_SECS)? {}
         Ok(())
     }
 
     /// Take the named advisory lock if it is free, returning whether it was taken
     pub(crate) fn try_lock(&mut self) -> Result<bool> {
-        self.get_lock(0)
+        let name = lock_name(&self.database, &self.table);
+        self.get_lock(&name, 0)
     }
 
-    /// Wait up to `wait_secs` for the named advisory lock, returning whether it
+    /// Wait up to `wait_secs` for the advisory lock `name`, returning whether it
     /// was taken
-    fn get_lock(&mut self, wait_secs: u32) -> Result<bool> {
-        let name = lock_name(&self.database, &self.table);
+    fn get_lock(&mut self, name: &str, wait_secs: u32) -> Result<bool> {
         let got: Option<Option<i64>> = self
             .conn
-            .exec_first("select get_lock(?, ?)", (&name, wait_secs))
+            .exec_first("select get_lock(?, ?)", (name, wait_secs))
             .driver()?;
         match got.flatten() {
             Some(1) => Ok(true),
@@ -262,6 +287,10 @@ impl MySqlConn {
 
     pub(crate) fn release_lock(&mut self) -> Result<()> {
         let name = lock_name(&self.database, &self.table);
+        self.release(&name)
+    }
+
+    fn release(&mut self, name: &str) -> Result<()> {
         self.conn
             .exec_drop("select release_lock(?)", (name,))
             .driver()
@@ -423,6 +452,7 @@ mod tests {
         assert_ne!(name, lock_name("app", "schema_history"));
         // `GET_LOCK` rejects a name over 64 characters.
         assert!(lock_name(&"d".repeat(64), &"t".repeat(64)).len() <= 64);
+        assert_ne!(name, setup_lock_name("app", DEFAULT_TABLE));
     }
 
     /// Advisory-lock behavior. The scenarios share a lock name, so they run

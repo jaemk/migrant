@@ -57,11 +57,15 @@ unserialized on a new, unlocked session. Re-run migrations to continue.
 Runs are synchronized by default. The `Migrator::synchronized(bool)` builder
 toggles it, for example when an outer mechanism already serializes migrations:
 
-```rust
+```rust,no_run
+# use migrant_lib::Migrator;
+# fn run(config: &migrant_lib::Config) -> migrant_lib::Result<()> {
 Migrator::with_config(&config)
     .synchronized(false) // opt out of the advisory lock
     .all()
     .apply()?;
+# Ok(())
+# }
 ```
 
 The `migrant` CLI exposes the same toggle as `--no-sync` on `apply` and `redo`,
@@ -71,10 +75,14 @@ A run waits as long as another run holds the lock. `lock_timeout` bounds the
 wait; once it passes the run fails with `Error::LockTimeout` before applying
 anything:
 
-```rust
+```rust,no_run
+# use migrant_lib::Migrator;
+# fn run(config: &migrant_lib::Config) -> migrant_lib::Result<()> {
 Migrator::with_config(&config)
     .lock_timeout(std::time::Duration::from_secs(30))
     .apply()?;
+# Ok(())
+# }
 ```
 
 The CLI equivalent is `--lock-timeout SECS`.

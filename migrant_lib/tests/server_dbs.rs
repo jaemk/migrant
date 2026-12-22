@@ -228,20 +228,25 @@ fn assert_table_versions(settings: &Settings, mut execute: impl FnMut(&str)) {
         ])
         .unwrap();
 
-    let barrier = std::sync::Barrier::new(4);
-    std::thread::scope(|scope| {
-        for _ in 0..4 {
-            scope.spawn(|| {
+    // Mysql can answer with a deadlock, but not each time.
+    for _ in 0..5 {
+        let barrier = std::sync::Barrier::new(6);
+        let created = std::thread::scope(|scope| {
+            let setup = || {
                 let config = Config::with_settings(settings.clone());
                 // Connect first, so the calls overlap.
                 config.migration_statuses().ok();
                 barrier.wait();
-                config.setup().unwrap();
-            });
-        }
-    });
+                config.setup().unwrap()
+            };
+            let threads: Vec<_> = (0..6).map(|_| scope.spawn(setup)).collect();
+            let created = threads.into_iter().map(|t| t.join().unwrap());
+            created.filter(|&created| created).count()
+        });
+        assert_eq!(created, 1, "only one of them creates it");
+        execute("drop table __migrant_migrations");
+    }
 
-    execute("drop table __migrant_migrations");
     execute("create table __migrant_migrations(tag varchar(512) unique)");
     execute("insert into __migrant_migrations (tag) values ('a')");
     let err = config.migration_statuses().unwrap_err();
