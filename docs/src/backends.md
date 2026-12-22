@@ -108,6 +108,9 @@ it.
 
 ## MySQL / MariaDB
 
+Migrations run with `autocommit` on, also when it is off in the server's
+configuration.
+
 DDL commits implicitly, one statement at a time. A transaction cannot roll back
 DDL, so transaction wrapping only makes pure-DML migrations atomic. This is a
 property of the database; the `-- migrant:no-transaction` directive and

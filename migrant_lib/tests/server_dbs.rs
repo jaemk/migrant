@@ -732,6 +732,54 @@ fn assert_session_scope_is_restored(settings: &Settings, change: &str) {
     }
 }
 
+/// BACKEND-13: a migration that turns autocommit off doesn't lose the work and
+/// the record of the ones after it that run without a transaction.
+#[cfg(feature = "mysql")]
+fn assert_mysql_autocommit_is_restored(conn_str: &str, settings: &Settings) {
+    use migrant_lib::{BoxError, ConnConfig, FnMigration};
+    use mysql::prelude::Queryable;
+
+    fn insert(conn: ConnConfig) -> Result<(), BoxError> {
+        Ok(conn.execute("insert into autocommit_check values (3);")?)
+    }
+    let mut client = mysql::Conn::new(mysql::Opts::from_url(conn_str).unwrap()).unwrap();
+    client
+        .query_drop("drop table if exists autocommit_check")
+        .unwrap();
+    let embedded = |tag: &str, sql: &'static str| EmbeddedMigration::with_tag(tag).up(sql);
+    let migrations = [
+        embedded(
+            "off",
+            "set autocommit = 0; create table autocommit_check (n integer);
+             insert into autocommit_check values (1);",
+        )
+        .boxed(),
+        embedded(
+            "opted-out",
+            "set autocommit = 0; insert into autocommit_check values (2);",
+        )
+        .no_transaction()
+        .boxed(),
+        FnMigration::with_tag("function").up(insert).boxed(),
+    ];
+    {
+        let config = Config::with_settings(settings.clone())
+            .use_migrations(migrations.clone())
+            .unwrap();
+        let report = Migrator::with_config(&config).apply().unwrap();
+        assert_eq!(report.tags(), ["off", "opted-out", "function"]);
+    }
+    let rows: Vec<i64> = client
+        .query("select n from autocommit_check order by n")
+        .unwrap();
+    assert_eq!(rows, [1, 2, 3]);
+    let config = Config::with_settings(settings.clone())
+        .use_migrations(migrations)
+        .unwrap();
+    assert!(config.pending_migrations().unwrap().is_empty());
+    client.query_drop("drop table autocommit_check").unwrap();
+}
+
 /// MIGTYPE-11, TXN-8: inside a driver closure another `ConnConfig` call is an
 /// error instead of a deadlock, and a statement error the function handles
 /// leaves its transaction open. Postgres refuses further statements in that
@@ -1195,6 +1243,8 @@ fn mysql_end_to_end() {
     assert_every_statement_is_checked(&settings);
     drop_mysql_migration_table(&conn_str);
     assert_session_scope_is_restored(&settings, "use information_schema;");
+    drop_mysql_migration_table(&conn_str);
+    assert_mysql_autocommit_is_restored(&conn_str, &settings);
     drop_mysql_migration_table(&conn_str);
     // the same database through `Settings::from_url`
     apply_and_unapply(&Settings::from_url(&conn_str).unwrap());

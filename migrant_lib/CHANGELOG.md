@@ -22,6 +22,9 @@
 - A mysql migration with several statements fails when any of them does. Only an error in the first
   one was noticed. After another one the migration was recorded as applied, and the statements that
   followed it had not run
+- With mysql's `autocommit` off, in the server's configuration or by an earlier migration of the run, a
+  migration without a transaction and its record were lost, as was the record of a `fake` one, while
+  the run succeeded. It is turned on for every connection and after each migration
 - A migration that changes the `search_path` on postgres, as the output of `pg_dump` does, or the
   database on mysql is recorded. It failed, unless the migrations table could still be found. The
   setting is restored after each migration

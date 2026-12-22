@@ -33,16 +33,21 @@ pub(crate) struct MySqlConn {
     /// migration's `use other_db` doesn't change the lock's name.
     database: String,
     table: String,
+    /// Whether [`begin`](Self::begin) opened a transaction that hasn't ended
+    in_transaction: bool,
 }
 
 impl MySqlConn {
     pub(crate) fn connect(conn_str: &str, root_cert: Option<&Path>) -> Result<Self> {
         let (conn, database) = super::mysql_tls::connect(conn_str, root_cert)?;
-        Ok(Self {
+        let mut conn = Self {
             conn,
             database,
             table: DEFAULT_TABLE.to_owned(),
-        })
+            in_transaction: false,
+        };
+        conn.enable_autocommit()?;
+        Ok(conn)
     }
 
     /// Keep bookkeeping in `table` instead of the default
@@ -179,16 +184,35 @@ impl MySqlConn {
         Ok(database.flatten())
     }
 
+    /// Restore the default database, and autocommit unless a transaction is open,
+    /// which that would commit
     pub(crate) fn restore_schema_scope(&mut self, scope: &str) -> Result<()> {
-        if self.schema_scope()?.as_deref() == Some(scope) {
+        if self.schema_scope()?.as_deref() != Some(scope) {
+            let database = scope.replace('`', "``");
+            self.conn.query_drop(format!("use `{database}`")).driver()?;
+        }
+        if self.in_transaction {
             return Ok(());
         }
-        let database = scope.replace('`', "``");
-        self.conn.query_drop(format!("use `{database}`")).driver()
+        self.enable_autocommit()
+    }
+
+    /// What runs outside a transaction is lost at the end of the session without
+    /// it. The server's configuration, or a migration, can turn it off.
+    fn enable_autocommit(&mut self) -> Result<()> {
+        self.conn.query_drop("set autocommit = 1").driver()
     }
 
     pub(crate) fn begin(&mut self) -> Result<()> {
-        self.conn.query_drop("begin").driver()
+        self.conn.query_drop("begin").driver()?;
+        self.in_transaction = true;
+        Ok(())
+    }
+
+    fn end_transaction(&mut self, statement: &str) -> Result<()> {
+        self.conn.query_drop(statement).driver()?;
+        self.in_transaction = false;
+        self.enable_autocommit()
     }
 
     /// MySQL DDL ends the transaction by design, so this never reports a change
@@ -197,11 +221,11 @@ impl MySqlConn {
     }
 
     pub(crate) fn commit(&mut self) -> Result<()> {
-        self.conn.query_drop("commit").driver()
+        self.end_transaction("commit")
     }
 
     pub(crate) fn rollback(&mut self) -> Result<()> {
-        self.conn.query_drop("rollback").driver()
+        self.end_transaction("rollback")
     }
 
     /// Take the named advisory lock, blocking until it is available. The server

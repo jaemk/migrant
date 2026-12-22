@@ -2,7 +2,8 @@
 
 ## [Unreleased]
 ### Added
-- A hint for a user that the database rejects
+- Hints for a user that the database rejects, and for one that can't create tables on postgres 15
+  and later
 - `--config` can follow the command, e.g. `migrant apply -c prod.toml`
 - `-y` for `init --no-confirm`
 
@@ -22,6 +23,9 @@
   one was noticed. After another one `apply` recorded the migration, and the statements that followed
   it had not run. If you applied such migrations with a 1.0.0 release candidate, compare the schema with
   them
+- With mysql's `autocommit` off, in the server's configuration or by an earlier migration of the run, a
+  `-- migrant:no-transaction` migration and its record were lost, as was the record of `apply --fake`,
+  while `apply` succeeded
 - A migration that changes the `search_path` on postgres, as the output of `pg_dump` does, or the
   database on mysql is recorded instead of failing
 - `apply` and `redo` say that they are waiting for another run's lock
