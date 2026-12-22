@@ -127,10 +127,11 @@ migrator has a transaction open on it.
 
 ## LIBRAR-18
 
-`Report`, `ReportEntry`, `MigrationStatus`, `AppliedMigration`, `Direction`, `MigrationOutcome`,
-and `DbKind` implement `serde::Serialize`, with no feature needed. Enums are snake case strings
-(`DbKind` as its `Display`), durations are `duration_ms`, and times are unix seconds. A
-`MigrationStatus` has the fields of a `status --format json` row.
+`Report`, `ReportEntry`, `MigrationStatus`, `AppliedMigration`, `Repair`, `Direction`,
+`MigrationOutcome`, and `DbKind` implement `serde::Serialize`, with no feature needed. Enums are
+snake case strings (`DbKind` as its `Display`), durations are `duration_ms`, and times are unix
+seconds. A `MigrationStatus` has the fields of a `status --format json` row. A `Repair` is a map
+of its fields and an `action`, `accept_change` or `forget`.
 
 ## LIBRAR-19
 

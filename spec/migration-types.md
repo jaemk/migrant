@@ -127,5 +127,12 @@ SQL with no statements, blank or only comments, runs as nothing on every backend
 (MIGTYPE-8). An `Up` run stops at a migration returning `false` (MIGRATOR-15). Coverage:
 `defines_down_reports_the_down_direction` in `migrant_lib/src/migration.rs`.
 
+## MIGTYPE-17
+
+`FileMigration`, `EmbeddedMigration`, and `FnMigration` have `tag()` without the `Migratable` trait in
+scope. `FileMigration::up_path()` and `down_path()`, and `EmbeddedMigration::up_sql()` and
+`down_sql()`, return what the builder set, or `None`. Coverage: `migrant_lib/tests/consumer_api.rs`
+`migrations_have_accessors` and `discover_migrations_lists_file_migrations`.
+
 Coverage: `migrant_lib/tests/sqlite.rs`, `server_dbs.rs`, `reload_memory.rs`. MIGTYPE-13 and
 MIGTYPE-14: `sqlite.rs` `a_closure_migration_knows_its_tag_and_direction`.

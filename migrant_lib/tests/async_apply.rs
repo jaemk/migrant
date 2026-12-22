@@ -25,12 +25,42 @@ async fn sqlite_applies_and_reverts_from_a_runtime_thread() {
     // Reloading keeps the in-memory database.
     let config = config.reload_async().await.unwrap();
     assert!(config.migration_statuses_async().await.unwrap()[0].applied());
+
+    // The applied migration is gone.
+    let empty = config.clone().use_migrations([]).unwrap();
+    let repairs = empty.repairs_async().await.unwrap();
+    assert_eq!(repairs[0].tag(), "async-create-widgets");
+    let err = empty.check_async().await.unwrap_err();
+    assert!(err.is_migration_not_found(), "{err:?}");
+
     let report = Migrator::with_config(&config)
         .direction(Direction::Down)
         .apply_async()
         .await
         .unwrap();
     assert_eq!(report.tags(), ["async-create-widgets"]);
+
+    // Nothing is recorded for the repair to forget any more.
+    let migrator = Migrator::with_config(&empty);
+    let err = migrator.clone().repair_async(&repairs).await.unwrap_err();
+    assert!(err.is_migration(), "{err:?}");
+    migrator.repair_async(&[]).await.unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn sqlite_repairs_from_a_runtime_thread() {
+    let settings = Settings::configure_sqlite().memory().build().unwrap();
+    let config = Config::with_settings(settings)
+        .use_migrations(migrations())
+        .unwrap();
+    Migrator::with_config(&config).apply_async().await.unwrap();
+    let config = config.use_migrations([]).unwrap();
+    let repairs = config.repairs_async().await.unwrap();
+    Migrator::with_config(&config)
+        .repair_async(&repairs)
+        .await
+        .unwrap();
+    assert!(config.applied_migrations_async().await.unwrap().is_empty());
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -80,6 +110,9 @@ async fn postgres_applies_from_a_runtime_thread() {
     let queries = async {
         let config = config.reload_async().await?;
         let _ = config.check_async().await;
+        // Of other test binaries' migrations, which are not to be repaired.
+        config.repairs_async().await?;
+        Migrator::with_config(&config).repair_async(&[]).await?;
         Migrator::with_config(&config)
             .allow_unknown_tags(true)
             .plan_async()

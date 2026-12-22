@@ -644,6 +644,25 @@ impl Settings {
     pub fn migrations_table(&self) -> &str {
         self.inner.migrations_table()
     }
+
+    /// The root certificate file as it was set, if any. `None` for sqlite.
+    /// [`Config::ssl_cert_file`](super::Config::ssl_cert_file) resolves a
+    /// relative path.
+    pub fn ssl_cert_file(&self) -> Option<&Path> {
+        self.server().and_then(|s| s.ssl_cert_file.as_deref())
+    }
+
+    /// The names and values of the extra connection parameters, sorted by name.
+    /// There are none for sqlite.
+    ///
+    /// A value can be a secret, e.g. of `sslpassword`.
+    pub fn database_params(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.server()
+            .and_then(|s| s.database_params.as_ref())
+            .into_iter()
+            .flatten()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+    }
 }
 
 #[cfg(test)]

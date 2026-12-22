@@ -123,8 +123,8 @@ re-ran, a subset of `Report::tags()`. A `Down` run never selects a repeatable mi
 
 ## MIGRATOR-9
 
-With the `tokio` feature, `Migrator::{apply_async, plan_async}(self)` and
-`Config::{setup_async, reload_async, check_async, migration_statuses_async,
+With the `tokio` feature, `Migrator::{apply_async, plan_async, repair_async}(self, ...)` and
+`Config::{setup_async, reload_async, check_async, repairs_async, migration_statuses_async,
 applied_migrations_async, pending_migrations_async}(&self)` run the method they are named after on
 tokio's blocking thread pool, so they can be awaited from a runtime thread (where the blocking
 postgres driver panics). They close a server connection before returning. A panic inside resumes

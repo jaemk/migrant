@@ -948,6 +948,20 @@ impl Migrator {
         .await
     }
 
+    /// [`repair`](Self::repair) on tokio's blocking thread pool, for async
+    /// code. A server database connection is closed before returning, as with
+    /// [`apply_async`](Self::apply_async).
+    #[cfg(feature = "tokio")]
+    pub async fn repair_async(self, repairs: &[Repair]) -> Result<()> {
+        let repairs = repairs.to_vec();
+        crate::blocking::run(move || {
+            let result = self.repair(&repairs);
+            self.config.close_server_connection();
+            result
+        })
+        .await
+    }
+
     /// The most migrations this run may attempt, `None` for no limit
     fn step_limit(&self) -> Option<usize> {
         match self.steps {
