@@ -77,7 +77,7 @@ struct App {
 
 impl App {
     fn new(config: &Config) -> super::Result<Self> {
-        let config = config.reload()?;
+        let config = config.clone();
         let statuses = config.migration_statuses()?;
         let mut list_state = ListState::default();
         if !statuses.is_empty() {

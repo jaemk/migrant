@@ -2353,6 +2353,35 @@ fn runs_print_json() {
     let error = failed["down"]["error"].as_str().expect("an error");
     assert!(error.contains("EmptyDown"), "{error}");
 
+    // So does a `redo` that finds out that it could not finish.
+    raw_migration(dir.path(), "20200103000000", "c", "select 1;", "--");
+    raw_migration(dir.path(), "20200101000000", "a", "select 1;", "--");
+    let changed = run(&["redo", "--format", "json"])
+        .code(1)
+        .stderr(contains("Nothing was reverted"));
+    let changed = stdout_json(changed);
+    assert_eq!(outcomes(&changed["down"]), []);
+    assert!(changed["up"].is_null());
+    let error = changed["down"]["error"].as_str().expect("an error");
+    assert!(error.contains(a), "{error}");
+    raw_migration(
+        dir.path(),
+        "20200101000000",
+        "a",
+        "create table a (x integer);",
+        "drop table a;",
+    );
+
+    // And one that can't connect.
+    let settings = std::fs::read(dir.path().join("Migrant.toml")).expect("read Migrant.toml");
+    let broken = "database_type = \"sqlite\"\ndatabase_path = \"migrations\"\n";
+    std::fs::write(dir.path().join("Migrant.toml"), broken).expect("write Migrant.toml");
+    let failed = stdout_json(run(&["apply", "--format", "json"]).code(1));
+    assert!(failed["error"].is_string());
+    let failed = stdout_json(run(&["redo", "--format", "json"]).code(1));
+    assert!(failed["down"]["error"].is_string());
+    std::fs::write(dir.path().join("Migrant.toml"), settings).expect("write Migrant.toml");
+
     let forced = stdout_json(run(&["apply", "--force", "--format", "json"]).code(4));
     assert_eq!(outcomes(&forced), [entry(bad, "failed_recorded")]);
     assert!(forced["error"].is_null());
@@ -2870,6 +2899,26 @@ fn repair_accepts_changes_and_forgets_deleted_migrations() {
     run(&["status", "--check"]).success();
     run(&["apply"]).success();
     run(&["repair", "-q"]).success().stdout("");
+
+    // A name that several migrations have is clear while one needs a repair.
+    for stamp in ["20200102000000", "20200103000000"] {
+        raw_migration(dir.path(), stamp, "same", "select 1;", "--");
+    }
+    run(&["apply"]).success();
+    raw_migration(dir.path(), "20200103000000", "same", "select 2;", "--");
+    run(&["repair", "same", "-y"])
+        .success()
+        .stdout(contains("Accept: 20200103000000_same"));
+    for stamp in ["20200102000000", "20200103000000"] {
+        raw_migration(dir.path(), stamp, "same", "select 3;", "--");
+    }
+    run(&["repair", "same", "-y"])
+        .code(1)
+        .stdout("")
+        .stderr(contains("20200102000000_same, 20200103000000_same"));
+    run(&["repair", "20200102000000_same", "-y"])
+        .success()
+        .stdout("Accept: 20200102000000_same  (changed since applied)\nRepaired\n");
 }
 
 // CLIMIG-5
@@ -2898,6 +2947,27 @@ fn redo_reverts_nothing_when_it_could_not_apply_it_again() {
             .and(contains("--allow-unknown-tags")),
     );
     run(&["redo", "--allow-unknown-tags"]).success();
+
+    // A blank up.sql can't be applied.
+    raw_migration(dir.path(), "20200102000000", "b", "\n", "--");
+    let blank = |args: &[&str], tag: &str| {
+        let message = format!("Nothing was reverted, because the up.sql of `{tag}` is blank");
+        run(&[&["redo", "--allow-unknown-tags"], args].concat())
+            .code(1)
+            .stdout("")
+            .stderr(contains(message).and(contains("`--allow-empty-up`")));
+    };
+    blank(&[], "20200102000000_b");
+    run(&["redo", "--allow-unknown-tags", "--allow-empty-up"]).success();
+
+    // A pending one is only in the way of `--all`, which applies it.
+    let run_all = &["repair", "-y"];
+    run(run_all).success();
+    raw_migration(dir.path(), "20200102000000", "b", "select 1;", "--");
+    run(run_all).success();
+    raw_migration(dir.path(), "20200103000000", "new", "", "");
+    run(&["redo"]).success();
+    blank(&["--all"], "20200103000000_new");
 }
 
 // CLIMIG-1
@@ -2937,6 +3007,13 @@ fn config_flag_and_env_select_the_settings_file() {
         .assert()
         .success()
         .stdout(contains("Migrant.toml"));
+    // After the command too
+    migrant()
+        .current_dir(elsewhere.path())
+        .args(["apply", "--all", "-c"])
+        .arg(&settings)
+        .assert()
+        .success();
     migrant()
         .current_dir(elsewhere.path())
         .env("MIGRANT_CONFIG", &settings)
@@ -2973,6 +3050,12 @@ fn config_flag_and_env_select_the_settings_file() {
         ])
         .assert()
         .failure()
+        .stderr(contains("--location"));
+    migrant()
+        .current_dir(elsewhere.path())
+        .args(["init", "-y", "--type", "sqlite", "-c", "x.toml"])
+        .assert()
+        .code(1)
         .stderr(contains("--location"));
 }
 
@@ -3193,7 +3276,8 @@ fn apply_down_all_reverts_everything() {
         .success();
     assert!(recorded_tags(dir.path()).is_empty());
 
-    // `--all` and `--step` are exclusive, and there is no `-a` short form.
+    // `--all` and `--step` are exclusive, and there is no `-a` short form, which
+    // would make reverting everything `apply -da`.
     migrant()
         .current_dir(dir.path())
         .args(["apply", "--all", "--step", "1"])

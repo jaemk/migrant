@@ -27,11 +27,11 @@ pub struct Run {
     duration_ms: u64,
     /// The error that ended the run
     #[serde(serialize_with = "serialize_error")]
-    error: Option<migrant_lib::Error>,
+    error: Option<Box<dyn std::error::Error>>,
 }
 
 fn serialize_error<S: Serializer>(
-    error: &Option<migrant_lib::Error>,
+    error: &Option<Box<dyn std::error::Error>>,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     error
@@ -41,6 +41,16 @@ fn serialize_error<S: Serializer>(
 }
 
 impl Run {
+    /// A run that did nothing because of `error`
+    pub fn not_started(direction: Direction, error: Box<dyn std::error::Error>) -> Run {
+        Run {
+            direction,
+            entries: vec![],
+            duration_ms: 0,
+            error: Some(error),
+        }
+    }
+
     /// Whether the run continued past a failure, with `--force`
     pub fn has_failures(&self) -> bool {
         self.entries.iter().any(|e| e.outcome().is_failure())
@@ -58,7 +68,7 @@ impl Run {
     }
 
     /// The run, unless an error ended it
-    pub fn finished(self) -> migrant_lib::Result<Run> {
+    pub fn finished(self) -> crate::Result<Run> {
         match self.error {
             Some(error) => Err(error),
             None => Ok(self),
@@ -102,15 +112,14 @@ fn print_json(document: &impl Serialize) -> serde_json::Result<()> {
 
 /// The migrations that applying `migrator` would run
 pub fn plan(migrator: &Migrator, direction: Direction) -> Run {
-    let (entries, error) = match migrator.plan() {
-        Ok(plan) => (plan.entries().to_vec(), None),
-        Err(error) => (vec![], Some(error)),
-    };
-    Run {
-        direction,
-        entries,
-        duration_ms: 0,
-        error,
+    match migrator.plan() {
+        Ok(plan) => Run {
+            direction,
+            entries: plan.entries().to_vec(),
+            duration_ms: 0,
+            error: None,
+        },
+        Err(error) => Run::not_started(direction, error.into()),
     }
 }
 
@@ -125,7 +134,7 @@ pub fn apply(migrator: Migrator, direction: Direction, quiet: bool) -> Run {
         direction,
         entries,
         duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-        error: result.err(),
+        error: result.err().map(Into::into),
     }
 }
 

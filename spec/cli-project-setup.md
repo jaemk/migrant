@@ -6,7 +6,7 @@ init, setup, which-config, and connect-string subcommands for bootstrapping a pr
 
 `migrant init` creates a `Migrant.toml` config file. Flags: `--type <sqlite|postgres|mysql>`
 selects the database type, `--location <dir>` initializes in a specific directory,
-`--default-from-env` seeds values as `env:VAR_NAME` references, `--no-confirm` disables
+`--default-from-env` seeds values as `env:VAR_NAME` references, `--no-confirm`/`-y` disables
 interactive prompts. When the directory already has a `Migrant.toml` it is left alone, and `init`
 is an error. A prompt with stdin closed is an error, here and in `edit`.
 
@@ -48,8 +48,8 @@ Coverage: `which_config_does_not_read_the_file`.
 
 ## CLIPRO-5
 
-The top-level `--config <path>` (`-c`) selects the settings file instead of searching; when it
-is absent, the `MIGRANT_CONFIG` environment variable does, unless it is empty. A relative path resolves against the
+The global `--config <path>` (`-c`), before or after the command, selects the settings file instead
+of searching; when it is absent, the `MIGRANT_CONFIG` environment variable does, unless it is empty. A relative path resolves against the
 current directory, and a missing file is an error naming it. Paths inside the file still resolve
 against its directory. `--config` with `init` is an error pointing at `init --location`.
 Coverage: `tests/migrant.rs` `config_flag_and_env_select_the_settings_file`.

@@ -43,7 +43,8 @@ retries it on the next run, and is a usage error without `--allow-out-of-order` 
 
 `migrant apply --all` runs every remaining migration in the chosen direction, so
 `apply --down --all` reverts every applied versioned migration. Going up it matches the
-default. `--all` conflicts with `--step` and has no short form.
+default. `--all` conflicts with `--step`. It has no short form, which would make reverting everything
+`apply -da`. Coverage: `apply_down_all_reverts_everything`.
 
 ## CLIMIG-9
 
@@ -67,9 +68,11 @@ for each migration `Migrator::plan` (MIGRATOR-12) selects, marking repeatable on
 also covers the repeatable migrations (REPEAT-4). `--all` reverts every applied migration and then
 applies every migration. Down-migrations run in reverse application order.
 
-It fails before reverting anything when the plan of the down half fails, or when another applied
-migration is missing or has changed, which would fail the up half, unless `--allow-unknown-tags` or
-`--allow-checksum-mismatch` is given. With nothing applied it prints `Nothing to redo`. Coverage:
+It fails before reverting anything when the plan of the down half fails, or for what would fail the
+up half: another applied migration that is missing or has changed, or a migration to apply whose
+`up.sql` is blank, unless `--allow-unknown-tags`, `--allow-checksum-mismatch`, or `--allow-empty-up`
+is given. With `--all` the last includes pending migrations. With nothing applied it prints
+`Nothing to redo`. Coverage:
 `redo_applies_what_it_reverted`, `redo_reverts_nothing_when_it_could_not_apply_it_again`.
 
 `redo` warns when it will not revert applied repeatable migrations (see
@@ -134,8 +137,10 @@ in place of the progress and list of CLIMIG-13, and of the plan with `--dry-run`
 `{ schema_version, direction, entries, duration_ms, error }`, with entries as `ReportEntry`
 serializes (LIBRAR-18). When an error ends the run, `error` is its message, `entries` has the
 migrations that finished before it, and the error is also printed to stderr with exit status 1.
-`redo` prints `{ schema_version, down, up }`, `up` being null when the down run failed.
-`schema_version` is 1, and changes as in CLIMIG-6. An error before the run prints no document.
+`redo` prints `{ schema_version, down, up }`, `up` being null when the down run failed, or when the
+checks of CLIMIG-5 did, whose message is then the `error` of `down`. `schema_version` is 1, and
+changes as in CLIMIG-6. An error before the run, such as an invalid settings file, prints no
+document. One from connecting to the database is part of the run.
 Coverage: `runs_print_json`.
 
 ## CLIMIG-16
@@ -164,8 +169,8 @@ naming the flag and the alternative of writing a `down.sql`. Coverage:
 
 `migrant repair [TAG]...` lists what `Config::repairs` finds (MIGRATOR-16) as `Accept: <tag>` and
 `Forget: <tag>` lines, asks for confirmation, and makes the repairs. A TAG, a full tag or the name
-after the timestamp, limits it to the migrations with that name, and is an error when none of them
-needs a repair. `--no-confirm`/`-y` doesn't ask, `--dry-run` only lists, and `--no-sync` and
+after the timestamp, limits it to that migration, and is an error when it doesn't need a repair. So
+is a name shared by several migrations that need one, listing them. `--no-confirm`/`-y` doesn't ask, `--dry-run` only lists, and `--no-sync` and
 `--lock-timeout` are as for `apply`. Any answer but `y` changes nothing and exits with status 1.
 Coverage: `repair_accepts_changes_and_forgets_deleted_migrations`.
 
