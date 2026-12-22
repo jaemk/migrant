@@ -128,3 +128,9 @@ a_migrations_table_naming_another_table_is_an_error; `server_dbs.rs` `assert_tab
 
 A postgres connection has the `application_name` `migrant` unless the connection parameters set
 one. Coverage: `server_dbs.rs` `assert_pg_client_runs_in_the_migrators_transaction`.
+
+## BACKEND-12
+
+An error in any statement of a migration's SQL fails the migration. The MySQL driver returns a result
+per statement and discards the error of one that isn't read, so all of them are. Coverage:
+`migrant_lib/tests/server_dbs.rs` `assert_every_statement_is_checked`.

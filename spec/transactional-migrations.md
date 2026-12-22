@@ -73,6 +73,14 @@ returns an error.
 A transaction that fails to commit (e.g. a deferred constraint) is a failed
 migration: `MigrationFailed` with its tag, and `force` modes apply to it.
 
+## TXN-10
+
+A migration can change where its session looks up unqualified table names: the `search_path` on
+Postgres, as the output of `pg_dump` does, or the default database (`use`) on MySQL. The migrator
+restores it after each migration, before writing the bookkeeping row, and after a rollback. Other
+session settings stay as the migration left them. Coverage: `server_dbs.rs`
+`assert_session_scope_is_restored`.
+
 Coverage: `migrant_lib/tests/sqlite.rs`
 (`failed_migration_rolls_back_atomically`, `no_transaction_migration_leaves_partial_state`,
 `a_migration_that_ends_its_transaction_fails`,

@@ -403,6 +403,16 @@ fn postgres_end_to_end() {
     drop_pg_migration_table(&conn_str);
     assert_nested_use_and_handled_errors(&settings);
     drop_pg_migration_table(&conn_str);
+    // several statements in one migration, and one that changes the search path
+    assert_every_statement_is_checked(&settings);
+    for change in [
+        "select pg_catalog.set_config('search_path', '', false);",
+        "set local search_path to pg_catalog;",
+    ] {
+        drop_pg_migration_table(&conn_str);
+        assert_session_scope_is_restored(&settings, change);
+    }
+    drop_pg_migration_table(&conn_str);
     // the same database through `Settings::from_url`
     apply_and_unapply(&Settings::from_url(&conn_str).unwrap());
     drop_pg_migration_table(&conn_str);
@@ -646,6 +656,80 @@ fn assert_pg_ended_transaction_fails(conn_str: &str, settings: &Settings) {
         .unwrap();
     assert_eq!(report.tags(), ["txn"]);
     client.batch_execute(drop_tables).unwrap();
+}
+
+/// BACKEND-12: an error in any statement of a migration fails it, whatever the
+/// statements before and after it return.
+fn assert_every_statement_is_checked(settings: &Settings) {
+    let create = "create table statements (n integer primary key);";
+    let insert = "insert into statements values (1);";
+    let fail = "insert into statements_missing values (1);";
+    for sql in [
+        format!("{create} {fail}"),
+        format!("{create} {insert} select * from statements; {fail} {insert}"),
+        format!("{create} {insert} {insert}"),
+        format!("{create} {insert} select n from statements; select nope from statements;"),
+    ] {
+        let config = Config::with_settings(settings.clone())
+            .use_migrations([EmbeddedMigration::with_tag("statements")
+                .up(sql.clone())
+                .boxed()])
+            .unwrap();
+        let err = Migrator::with_config(&config).apply().unwrap_err();
+        assert!(err.driver_error().is_some(), "{sql}: {err:?}");
+        assert!(!config.migration_statuses().unwrap()[0].applied(), "{sql}");
+        // Mysql has committed the table.
+        let cleanup = EmbeddedMigration::with_tag("cleanup")
+            .up("drop table if exists statements;")
+            .down("-- none")
+            .boxed();
+        let config = Config::with_settings(settings.clone())
+            .use_migrations([cleanup])
+            .unwrap();
+        for direction in [Direction::Up, Direction::Down] {
+            let migrator = Migrator::with_config(&config).direction(direction);
+            assert_eq!(migrator.apply().unwrap().tags(), ["cleanup"]);
+        }
+    }
+}
+
+/// TXN-10: `change` moves where the session looks up tables. That ends with the
+/// migration, whether it succeeds or fails, with and without a transaction.
+fn assert_session_scope_is_restored(settings: &Settings, change: &str) {
+    let migration = |tag: &str, sql: String| {
+        EmbeddedMigration::with_tag(tag)
+            .up(sql.clone())
+            .down(sql)
+            .boxed()
+    };
+    let config = Config::with_settings(settings.clone())
+        .use_migrations([
+            migration("changes", change.to_string()),
+            migration("opted-out", format!("-- migrant:no-transaction\n{change}")),
+            migration("fails", format!("{change} select * from nope;")),
+            migration(
+                "fails-opted-out",
+                format!("-- migrant:no-transaction\n{change} select * from nope;"),
+            ),
+            EmbeddedMigration::with_tag("unqualified")
+                .up("create table scope_check (n integer);")
+                .down("drop table scope_check;")
+                .boxed(),
+        ])
+        .unwrap();
+    for direction in [Direction::Up, Direction::Down] {
+        let report = Migrator::with_config(&config)
+            .direction(direction)
+            .all()
+            .force(ForceMode::AcceptFailures)
+            .apply()
+            .unwrap();
+        assert_eq!(report.tags().len(), 5);
+        let failed = report.entries().iter().filter(|e| e.error().is_some());
+        let failed: Vec<&str> = failed.map(|e| e.tag()).collect();
+        assert_eq!(failed.len(), 2, "{report:?}");
+        assert!(failed.iter().all(|tag| tag.starts_with("fails")));
+    }
 }
 
 /// MIGTYPE-11, TXN-8: inside a driver closure another `ConnConfig` call is an
@@ -1106,6 +1190,11 @@ fn mysql_end_to_end() {
     drop_mysql_migration_table(&conn_str);
     // transaction-safety phase, also against the same database
     assert_nested_use_and_handled_errors(&settings);
+    drop_mysql_migration_table(&conn_str);
+    // several statements in one migration, and one that changes the database
+    assert_every_statement_is_checked(&settings);
+    drop_mysql_migration_table(&conn_str);
+    assert_session_scope_is_restored(&settings, "use information_schema;");
     drop_mysql_migration_table(&conn_str);
     // the same database through `Settings::from_url`
     apply_and_unapply(&Settings::from_url(&conn_str).unwrap());

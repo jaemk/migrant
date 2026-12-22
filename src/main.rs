@@ -95,10 +95,18 @@ fn hint(err: &migrant_lib::Error) -> Option<String> {
 
 /// What to do about an error from the database, by its message
 fn database_hint(message: &str) -> Option<&'static str> {
-    if message.contains("inside a transaction") || message.contains("within a transaction") {
+    if message.contains("cannot start a transaction within a transaction") {
+        Some("each migration already runs in a transaction. Remove the `begin` and `commit`")
+    } else if message.contains("inside a transaction") || message.contains("within a transaction") {
         Some(
-            "each migration runs in a transaction. Put the comment line \
-             `-- migrant:no-transaction` in the file to run it without one",
+            "each migration runs in a transaction, unless the file has the comment line \
+             `-- migrant:no-transaction`. Postgres also runs several statements in one file as a \
+             transaction, so give this one a migration of its own",
+        )
+    } else if message.contains("syntax error at or near \"\\\"") {
+        Some(
+            "a line that starts with `\\` is a command for `psql`, e.g. the `\\restrict` in the \
+             output of `pg_dump`. Remove it",
         )
     } else if message.contains("Unknown database")
         || (message.contains("FATAL: database ") && message.contains("does not exist"))
@@ -575,6 +583,15 @@ mod tests {
                 transaction,
             ),
             ("cannot VACUUM from within a transaction", transaction),
+            (
+                "cannot start a transaction within a transaction",
+                Some("Remove the `begin`"),
+            ),
+            (
+                "ERROR: syntax error at or near \"\\\" (line 5)",
+                Some("`\\restrict`"),
+            ),
+            ("ERROR: syntax error at or near \"\\\\x\"", None),
             ("FATAL: database \"app\" does not exist", create),
             (
                 "MySqlError { ERROR 1049 (42000): Unknown database 'app' }",

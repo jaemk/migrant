@@ -18,7 +18,8 @@ server don't wait for each other unless they share a table. Processes that share
 a custom `migrations_table` must spell it the same way: `history` and
 `public.history` are different locks.
 
-A second migrator blocks until the first finishes, then proceeds. The lock is
+A second migrator logs that it is waiting, blocks until the first finishes, and then
+proceeds. The lock is
 released when the run ends, and automatically by the database if the connection
 (session) drops, so a crashed migrator cannot leave a stuck lock.
 

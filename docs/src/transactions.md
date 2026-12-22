@@ -63,6 +63,9 @@ Rules:
 - Matched case-insensitively as the first token of a `--` comment, so a trailing
   note is allowed: `-- migrant:no-transaction (enum add)`.
 - A directive in the SQL takes precedence over the builder flag below.
+- PostgreSQL runs several statements that are sent together as one transaction. Put
+  a statement that refuses to run in one, such as `create index concurrently`, in a
+  migration of its own.
 
 ### From Rust (library)
 
@@ -91,6 +94,13 @@ Note that `--force` changes the recording rule: bare `--force`
 (`accept-failures`) records a failed migration as applied anyway, while
 `--force=skip-failures` keeps the not-recorded/retry behavior described above.
 See [the apply flags](cli.md).
+
+## Session settings
+
+The migrations of a run share a connection, so what one sets for the session, e.g.
+`set statement_timeout`, applies to the ones after it. The exceptions are
+PostgreSQL's `search_path` and MySQL's default database (`use`), which are restored
+after each migration.
 
 ## Interaction with locking
 

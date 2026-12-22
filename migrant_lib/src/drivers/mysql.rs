@@ -161,7 +161,30 @@ impl MySqlConn {
         if stmt.trim().is_empty() {
             return Ok(());
         }
-        self.conn.query_drop(stmt).driver()
+        // Every result is read: the driver drops an error of a later statement
+        // along with its unread result, as `query_drop` does.
+        let mut results = self.conn.query_iter(stmt).driver()?;
+        while let Some(rows) = results.iter() {
+            for row in rows {
+                row.driver()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The default database, which a migration can change with `use`
+    pub(crate) fn schema_scope(&mut self) -> Result<Option<String>> {
+        let database: Option<Option<String>> =
+            self.conn.query_first("select database()").driver()?;
+        Ok(database.flatten())
+    }
+
+    pub(crate) fn restore_schema_scope(&mut self, scope: &str) -> Result<()> {
+        if self.schema_scope()?.as_deref() == Some(scope) {
+            return Ok(());
+        }
+        let database = scope.replace('`', "``");
+        self.conn.query_drop(format!("use `{database}`")).driver()
     }
 
     pub(crate) fn begin(&mut self) -> Result<()> {

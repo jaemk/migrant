@@ -14,7 +14,8 @@ instead of racing.
 For server databases the lock is session-level and held on the run's live
 connection: Postgres `pg_advisory_lock`, MySQL and MariaDB `GET_LOCK` (blocking
 until the lock is available, in bounded waits repeated until one takes it, since
-MariaDB returns at once from a negative timeout). It is released when the run finishes, and automatically by
+MariaDB returns at once from a negative timeout). A run that finds it taken logs at `info` that it is
+waiting. It is released when the run finishes, and automatically by
 the database if the connection (session) drops mid-run, so a crashed migrator
 cannot leave a stuck lock.
 
