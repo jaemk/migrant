@@ -3,10 +3,13 @@ The live connection shared by a `Config` and its clones
 */
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
 use std::thread::{self, ThreadId};
+use std::time::Duration;
 
-use crate::drivers::DbConnection;
+use log::info;
+
+use crate::drivers::{self, DbConnection};
 use crate::errors::*;
 
 /// A lazily established connection, used by one thread at a time
@@ -23,6 +26,11 @@ pub(super) struct SharedConn {
     generation: AtomicU64,
     /// Whether the migrator has a transaction open, which it rolls back itself
     in_transaction: AtomicBool,
+    /// Held for the length of a run. A database lock belongs to the session, so
+    /// it doesn't keep apart runs that share one.
+    run: Mutex<()>,
+    /// The thread holding `run`, as with `holder`
+    runner: Mutex<Option<ThreadId>>,
 }
 
 impl SharedConn {
@@ -45,6 +53,43 @@ impl SharedConn {
             conn,
             holder: &self.holder,
         })
+    }
+
+    /// Wait for a run on another thread to finish, up to `timeout`, and hold off
+    /// others until the guard drops
+    pub(super) fn start_run(&self, timeout: Option<Duration>) -> Result<Running<'_>> {
+        if *lock(&self.runner) == Some(thread::current().id()) {
+            return Err(Error::Config(
+                "a run with this `Config` is in progress on this thread. A migration or a \
+                 progress callback can't start another one, or call `setup`"
+                    .into(),
+            ));
+        }
+        if let Some(running) = self.try_start_run() {
+            return Ok(running);
+        }
+        info!("Waiting for another migration run to finish");
+        match timeout {
+            Some(_) => drivers::poll(timeout, || Ok(self.try_start_run())),
+            None => Ok(self.running(lock(&self.run))),
+        }
+    }
+
+    /// [`start_run`](Self::start_run) unless there is a run
+    pub(super) fn try_start_run(&self) -> Option<Running<'_>> {
+        match self.run.try_lock() {
+            Ok(run) => Some(self.running(run)),
+            Err(TryLockError::Poisoned(e)) => Some(self.running(e.into_inner())),
+            Err(TryLockError::WouldBlock) => None,
+        }
+    }
+
+    fn running<'a>(&'a self, run: MutexGuard<'a, ()>) -> Running<'a> {
+        *lock(&self.runner) = Some(thread::current().id());
+        Running {
+            _run: run,
+            runner: &self.runner,
+        }
     }
 
     pub(super) fn generation(&self) -> u64 {
@@ -88,6 +133,19 @@ impl Drop for Held<'_> {
     fn drop(&mut self) {
         // Runs before `conn` unlocks, so it can't clear the next holder's id.
         *lock(self.holder) = None;
+    }
+}
+
+/// Holds off other runs on a [`SharedConn`]
+pub(crate) struct Running<'a> {
+    _run: MutexGuard<'a, ()>,
+    runner: &'a Mutex<Option<ThreadId>>,
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        // Runs before `_run` unlocks, as with `Held`.
+        *lock(self.runner) = None;
     }
 }
 

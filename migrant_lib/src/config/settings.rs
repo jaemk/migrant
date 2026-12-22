@@ -12,7 +12,7 @@ use serde::Deserialize;
 
 use crate::errors::*;
 use crate::macros::{bail, err};
-use crate::util::{encode, read_from_path};
+use crate::util::{encode, read_from_path, set_params};
 use crate::{DbKind, SQLITE_MEMORY_PATH};
 
 use super::builders::{MySqlSettingsBuilder, PostgresSettingsBuilder, SqliteSettingsBuilder};
@@ -236,16 +236,7 @@ impl ServerSettings {
         );
         let mut url = url::Url::parse(&s)
             .map_err(|e| err!(Config, "Invalid database connection settings: {}", e))?;
-        if let Some(ref params) = self.database_params {
-            if !params.is_empty() {
-                let mut pairs = url.query_pairs_mut();
-                for (k, v) in params {
-                    // `append_pair` percent-encodes for us; pre-encoding here
-                    // would double-encode the keys and values.
-                    pairs.append_pair(k, v);
-                }
-            }
-        }
+        set_params(&mut url, self.database_params.iter().flatten());
         Ok(url.to_string())
     }
 }
@@ -697,7 +688,7 @@ mod tests {
         assert_eq!(
             url,
             "postgres://user:pass@localhost:5432/mydb\
-             ?options=-c+search_path%3Dmyschema&sslmode=require"
+             ?options=-c%20search_path%3Dmyschema&sslmode=require"
         );
     }
 

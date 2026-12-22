@@ -862,6 +862,7 @@ impl Migrator {
         if repairs.is_empty() {
             return Ok(());
         }
+        let _running = self.config.start_run(self.lock_timeout)?;
         let mut config = self.config.clone();
         let _lock = self.lock(&config)?;
         config.wait_while_locked(self.lock_timeout, || config.begin_transaction())?;
@@ -992,6 +993,11 @@ impl Migrator {
         if limit == Some(0) {
             return Ok(Report::new(self.direction));
         }
+        let _running = if plan {
+            None
+        } else {
+            Some(self.config.start_run(self.lock_timeout)?)
+        };
         let mut config = self.config.clone();
 
         // For server databases, take the migration advisory lock so concurrent
@@ -1019,7 +1025,7 @@ impl Migrator {
                     TableState::Current => false,
                 };
             if needs_setup {
-                config.wait_while_locked(self.lock_timeout, || config.setup())?;
+                config.wait_while_locked(self.lock_timeout, || config.setup_table())?;
             }
         }
 

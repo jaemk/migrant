@@ -30,6 +30,11 @@
 - A migration that changes the `search_path` on postgres, as the output of `pg_dump` does, or the
   database on mysql is recorded. It failed, unless the migrations table could still be found. The
   setting is restored after each migration
+- Runs on several threads with clones of one `Config` take turns. They share a connection, so on a
+  server they all held the lock, and their transactions got mixed up. An async method could also close
+  the connection while another run used it
+- A postgres connection parameter with a space in it, e.g. `options=-c search_path=app`, reached the
+  server with a `+` instead
 - `Config::setup` calls at the same time on a mysql database without the migrations table could fail
   with a deadlock
 - A run logs that it is waiting for another one's lock on postgres and mysql, as on sqlite

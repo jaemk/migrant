@@ -417,7 +417,7 @@ mod tests {
             )
             .unwrap(),
             (
-                "postgres://u:p@h:5432/db?options=-c+search_path%3Ds&connect_timeout=5"
+                "postgres://u:p@h:5432/db?options=-c%20search_path%3Ds&connect_timeout=5"
                     .to_string(),
                 Some("require".into())
             )

@@ -101,6 +101,27 @@ async fn postgres_applies_from_a_runtime_thread() {
         .unwrap();
     config.setup_async().await.unwrap();
 
+    // At the same time on one connection, which none of them closes on another.
+    let status = |config: Config| async move { config.migration_statuses_async().await };
+    let run = |direction| {
+        Migrator::with_config(&config)
+            .direction(direction)
+            .only(["async-create-widgets"])
+            .allow_unknown_tags(true)
+            .apply_async()
+    };
+    for _ in 0..10 {
+        let (a, b, c, d) = tokio::join!(
+            run(Direction::Up),
+            status(config.clone()),
+            run(Direction::Up),
+            status(config.clone()),
+        );
+        assert_eq!(a.unwrap().len() + c.unwrap().len(), 1);
+        b.and(d).unwrap();
+        assert_eq!(run(Direction::Down).await.unwrap().len(), 1);
+    }
+
     // Other test binaries share the database and its migrations table.
     let applied = Migrator::with_config(&config)
         .allow_unknown_tags(true)

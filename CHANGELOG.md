@@ -37,6 +37,8 @@
 - `redo --format json` prints its document when it can't connect, or when it reverts nothing because
   it could not finish. It printed nothing to stdout
 - `shell` connects the classic `mysql` client to an IPv6 host
+- A postgres connection parameter with a space in it, e.g. `options=-c search_path=app`, reached the
+  server, and `psql` in `shell`, with a `+` instead
 - Connect to IPv6 hosts, and accept a `database_url` with an uppercase scheme
 
 ## [1.0.0-rc.8]

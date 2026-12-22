@@ -423,6 +423,20 @@ fn postgres_end_to_end() {
     // the same database through `Settings::from_url`
     apply_and_unapply(&Settings::from_url(&conn_str).unwrap());
     drop_pg_migration_table(&conn_str);
+    // a parameter with a space in it
+    for query in [
+        "options=-c%20statement_timeout%3D54321",
+        "options=-c+statement_timeout%3D54321",
+    ] {
+        let url = format!("{conn_str}?{query}&application_name=a%2Bb%20c");
+        let config = Config::with_settings(Settings::from_url(&url).unwrap());
+        let sql =
+            "select current_setting('statement_timeout'), current_setting('application_name')";
+        let row = config
+            .with_postgres_client(|client| Ok(client.query_one(sql, &[])?))
+            .unwrap();
+        assert_eq!((row.get(0), row.get(1)), ("54321ms", "a+b c"));
+    }
     // a schema-qualified `migrations_table`, also against the same database
     assert_pg_custom_migrations_table(&conn_str, &parts);
 }

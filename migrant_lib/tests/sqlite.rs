@@ -942,6 +942,48 @@ fn a_migration_that_leaves_a_transaction_open_fails() {
     assert!(!table_exists(&config, "left_open"));
 }
 
+// LOCK-10
+#[test]
+fn a_run_inside_a_run_is_an_error() {
+    fn nested(conn: ConnConfig) -> Result<(), BoxError> {
+        Migrator::with_config(conn.config()).apply()?;
+        Ok(())
+    }
+    let settings = Settings::configure_sqlite().memory().build().unwrap();
+    let config = Config::with_settings(settings)
+        .use_migrations([FnMigration::with_tag("nested").up(nested).boxed()])
+        .unwrap();
+    let err = Migrator::with_config(&config).apply().unwrap_err();
+    assert!(err.to_string().contains("in progress"), "{err}");
+    // It is over, so another one can start.
+    config.setup().unwrap();
+}
+
+// LOCK-10
+#[test]
+fn runs_on_clones_of_a_config_take_turns() {
+    let settings = Settings::configure_sqlite().memory().build().unwrap();
+    let migrations = (0..20).map(|i| {
+        EmbeddedMigration::with_tag(&format!("m{i}"))
+            .up(format!("create table shared{i} (x integer);"))
+            .boxed()
+    });
+    let config = Config::with_settings(settings)
+        .use_migrations(migrations.collect::<Vec<_>>())
+        .unwrap();
+    let barrier = std::sync::Barrier::new(4);
+    let applied: Vec<usize> = std::thread::scope(|scope| {
+        let run = || {
+            let config = config.clone();
+            barrier.wait();
+            Migrator::with_config(&config).apply().unwrap().len()
+        };
+        let threads: Vec<_> = (0..4).map(|_| scope.spawn(run)).collect();
+        threads.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    assert_eq!(applied.iter().sum::<usize>(), 20, "{applied:?}");
+}
+
 // MIGRATOR-16
 #[test]
 fn repairs_accept_changed_migrations_and_forget_missing_ones() {
