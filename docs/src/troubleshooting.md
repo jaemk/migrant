@@ -58,7 +58,8 @@ mysql -u root -p -e 'create database app'
 ## The database rejects the user
 
 "password authentication failed" and "Access denied for user" are also what a
-database says about a user that doesn't exist. `migrant connect-string` prints what
+database says about a user that doesn't exist. For some names, MySQL 8 instead
+causes "Unknown authentication protocol". `migrant connect-string` prints what
 migrant connects with, including the password. To create a user:
 
 ```sh

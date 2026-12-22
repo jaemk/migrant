@@ -92,12 +92,13 @@ fn connection_errors_have_hints(kind: &str, url: &str) {
         .stderr(contains("no_such_db"))
         .stderr(contains("hint: create the database").or(contains("hint: the database doesn't")));
 
-    let mut unknown = url::Url::parse(url).expect("parse url");
-    unknown.set_username("no_such_user").expect("set user");
-    Project::new(kind, unknown.as_str())
+    // For an unknown user, the error from mysql depends on the name.
+    let mut rejected = url::Url::parse(url).expect("parse url");
+    rejected.set_password(Some("wrong")).expect("set password");
+    Project::new(kind, rejected.as_str())
         .run(&["setup"])
         .code(1)
-        .stderr(contains("no_such_user"))
+        .stderr(contains(rejected.username()))
         .stderr(contains("hint: check the user and password"));
 }
 

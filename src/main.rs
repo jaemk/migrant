@@ -113,6 +113,13 @@ fn database_hint(message: &str) -> Option<&'static str> {
             "the database doesn't exist, or the user has no rights to it. As an administrator, \
              run `create database <name>`, and `grant all on <name>.* to '<user>'@'%'`",
         )
+    } else if message.contains("Unknown authentication protocol") {
+        // Mysql 8 doesn't say that a user is missing, but goes on with a method
+        // that depends on the name.
+        Some(
+            "the user doesn't exist, or has an authentication plugin that migrant doesn't \
+             support. `caching_sha2_password` and `mysql_native_password` work",
+        )
     } else if message.contains("password authentication failed for user")
         || (message.contains("FATAL: role ") && message.contains("does not exist"))
         || message.contains("Access denied for user")
@@ -587,6 +594,10 @@ mod tests {
                 "MySqlError { ERROR 1044 (42000): Access denied for user 'me'@'%' to database \
                  'app' }",
                 Some("grant all on"),
+            ),
+            (
+                "DriverError { Unknown authentication protocol: `sha256_password` }",
+                Some("the user doesn't exist"),
             ),
             ("ERROR: relation \"users\" does not exist", None),
             ("ERROR: role \"me\" does not exist", None),
