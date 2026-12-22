@@ -685,11 +685,17 @@ fn assert_every_statement_is_checked(settings: &Settings) {
     let create = "create table statements (n integer primary key);";
     let insert = "insert into statements values (1);";
     let fail = "insert into statements_missing values (1);";
-    for sql in [
-        format!("{create} {fail}"),
-        format!("{create} {insert} select * from statements; {fail} {insert}"),
-        format!("{create} {insert} {insert}"),
-        format!("{create} {insert} select n from statements; select nope from statements;"),
+    for (sql, statement) in [
+        (format!("{create} {fail}"), 2),
+        (
+            format!("{create} {insert} select * from statements; {fail} {insert}"),
+            4,
+        ),
+        (format!("{create} {insert} {insert}"), 3),
+        (
+            format!("{create} {insert} select n from statements; select nope from statements;"),
+            4,
+        ),
     ] {
         let config = Config::with_settings(settings.clone())
             .use_migrations([EmbeddedMigration::with_tag("statements")
@@ -698,6 +704,10 @@ fn assert_every_statement_is_checked(settings: &Settings) {
             .unwrap();
         let err = Migrator::with_config(&config).apply().unwrap_err();
         assert!(err.driver_error().is_some(), "{sql}: {err:?}");
+        if config.database_type() == migrant_lib::DbKind::MySql {
+            let statement = format!("(statement {statement})");
+            assert!(err.to_string().ends_with(&statement), "{sql}: {err}");
+        }
         assert!(!config.migration_statuses().unwrap()[0].applied(), "{sql}");
         // Mysql has committed the table.
         let cleanup = EmbeddedMigration::with_tag("cleanup")

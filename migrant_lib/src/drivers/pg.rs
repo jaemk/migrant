@@ -228,6 +228,7 @@ impl PgConn {
             .batch_execute(stmt)
             .map_err(|error| Error::Driver {
                 line: error_line(&error, stmt),
+                statement: None,
                 error: Box::new(error),
             })
     }

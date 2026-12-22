@@ -168,7 +168,7 @@ pub enum Error {
     /// }
     /// # }
     /// ```
-    #[error("{}", driver_message(.error.as_ref(), *.line))]
+    #[error("{}{}", driver_message(.error.as_ref(), *.line), at_statement(*.statement))]
     #[non_exhaustive]
     Driver {
         /// The driver's error
@@ -177,6 +177,10 @@ pub enum Error {
         /// postgres reports it separately; mysql and sqlite have the position in
         /// the message.
         line: Option<usize>,
+        /// Which of the executed statements failed, counting from 1, on mysql if
+        /// it isn't the first. It counts results, of which a `call` can have
+        /// several.
+        statement: Option<usize>,
     },
 }
 
@@ -184,6 +188,10 @@ pub enum Error {
 /// function migration returned
 pub(crate) fn message(error: &(dyn std::error::Error + 'static)) -> String {
     driver_message(error, None)
+}
+
+fn at_statement(statement: Option<usize>) -> String {
+    statement.map_or_else(String::new, |n| format!(" (statement {n})"))
 }
 
 /// The message of a driver's error. `postgres::Error` displays as e.g. "db
@@ -217,6 +225,7 @@ where
         self.map_err(|e| Error::Driver {
             error: Box::new(e),
             line: None,
+            statement: None,
         })
     }
 }
