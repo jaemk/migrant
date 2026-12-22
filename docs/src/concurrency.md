@@ -39,6 +39,12 @@ A migration that opts out of its transaction (`-- migrant:no-transaction`, or a
 function migration without `in_transaction()`) does not hold the write lock. Two
 runs that reach it at the same moment can both run it.
 
+## Several threads
+
+A `Config` and its clones share one connection. Runs on several threads with them take
+turns within the process, on every database. A migration or a progress callback can't
+start another run with the same `Config`: that is an `Error::Config`.
+
 ## Interaction with `--force`
 
 `migrant apply --force` continues past a failed migration. On a server database a

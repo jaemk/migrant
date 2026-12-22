@@ -82,6 +82,16 @@ identifies the table: the default table keeps the fixed key 30796665483397364, a
 different locks). `GET_LOCK` names cover the whole server, so the name hashes the connected
 database and the table: `__migrant_migrations:` and 32 hex digits.
 
+## LOCK-10
+
+A database lock belongs to the session, so it doesn't keep apart runs that share one. Runs,
+`Migrator::repair`, and `Config::setup` on one `Config` and its clones take turns within the process
+instead, on every database. `lock_timeout` bounds that wait too. Starting one inside another on the
+same thread, from a migration or a progress callback, is `Error::Config`. An async method doesn't close
+the connection at its end (MIGRATOR-9) while a run on another clone uses it. Coverage:
+`runs_on_clones_of_a_config_take_turns` and `a_run_inside_a_run_is_an_error` in
+`migrant_lib/tests/sqlite.rs`, and `postgres_applies_from_a_runtime_thread` in `async_apply.rs`.
+
 Coverage: LOCK-4: `concurrent_runs_on_one_file_apply_each_migration_once`,
 `a_down_run_stops_at_its_target_when_another_run_reverts_past_it`, and
 `a_migration_holds_the_write_lock_from_its_start` in `migrant_lib/tests/sqlite.rs`. LOCK-9: `lock_key_identifies_the_table` and `lock_is_per_table` in `pg.rs`,

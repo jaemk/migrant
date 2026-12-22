@@ -25,6 +25,7 @@ mod init;
 mod settings;
 mod shared;
 
+pub(crate) use shared::Running;
 use shared::SharedConn;
 
 pub use builders::{MySqlSettingsBuilder, PostgresSettingsBuilder, SqliteSettingsBuilder};
@@ -38,6 +39,8 @@ pub use settings::Settings;
 /// kept alive for the life of this `Config` and all of its clones -- this is
 /// what makes in-memory sqlite databases (`:memory:`) usable: every operation
 /// sees the same live database.
+///
+/// Runs on several threads with one `Config` or its clones take turns.
 #[derive(Debug, Clone)]
 pub struct Config {
     pub(crate) settings: Settings,
@@ -181,6 +184,11 @@ impl Config {
         if self.database_type() == DbKind::Sqlite {
             return;
         }
+        // A run on another clone needs the connection. If it is an async one, it
+        // closes it.
+        let Some(_running) = self.conn.try_start_run() else {
+            return;
+        };
         let Ok(mut held) = self.conn.hold() else {
             return;
         };
@@ -230,6 +238,12 @@ impl Config {
     pub(crate) fn execute_sql(&self, sql: &str) -> Result<()> {
         let sql = crate::migration::strip_bom(sql);
         self.with_conn(|conn| conn.execute_batch(sql))
+    }
+
+    /// Hold off other runs with this `Config` and its clones, which share a
+    /// session, until the guard drops. Waits up to `timeout` for one in progress.
+    pub(crate) fn start_run(&self, timeout: Option<Duration>) -> Result<Running<'_>> {
+        self.conn.start_run(timeout)
     }
 
     /// Where the session looks up an unqualified table name, which a migration
@@ -830,6 +844,12 @@ impl Config {
     /// Like every `Config` method that touches the database, this blocks; see
     /// `setup_async` (`tokio` feature) for async code.
     pub fn setup(&self) -> Result<bool> {
+        let _running = self.start_run(None)?;
+        self.setup_table()
+    }
+
+    /// [`setup`](Self::setup) for the run that is in progress
+    pub(crate) fn setup_table(&self) -> Result<bool> {
         debug!("Connecting to the {} database", self.database_type());
         // Connecting creates a missing sqlite file and its directory, and
         // surfaces any server connection failure as `Error::Driver`.

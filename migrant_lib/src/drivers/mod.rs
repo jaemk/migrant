@@ -129,10 +129,7 @@ fn split_param(conn_str: &str, is_key: impl Fn(&str) -> bool) -> Result<(String,
             }
         })
         .collect::<Vec<_>>();
-    url.set_query(None);
-    if !rest.is_empty() {
-        url.query_pairs_mut().extend_pairs(rest);
-    }
+    crate::util::set_params(&mut url, rest);
     Ok((url.into(), found))
 }
 

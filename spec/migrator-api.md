@@ -193,6 +193,13 @@ none are made. Coverage: `migrant_lib/tests/sqlite.rs`
 `repairs_accept_changed_migrations_and_forget_missing_ones`,
 `a_repair_that_no_longer_applies_changes_nothing`; `server_dbs.rs` `assert_checksum_drift_detected`.
 
+## MIGRATOR-17
+
+For any set of migrations and options, `plan` selects the migrations that `apply` then runs, or fails
+with the same error, `migration_statuses` matches what was applied, `check` fails when an `Up` plan
+with the default checks does, and `pending_migrations` is that plan otherwise. Coverage:
+`migrant_lib/tests/model.rs`, with random sequences of runs.
+
 Coverage: `migrant_lib/tests/sqlite.rs`, `server_dbs.rs`, `reload_memory.rs`,
 `tests/migrant.rs`; unit tests in `migrant_lib/src/migrator.rs`. MIGRATOR-1 entries:
 `migrant_lib/tests/sqlite.rs` `force_accept_failures_records_failed_migration`,
