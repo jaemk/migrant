@@ -18,14 +18,15 @@ printf '%s\n' \
     "grant create on schema public to plain_only;" > "$DIR/init.sql"
 
 docker run -d --rm --name "$NAME" \
-    --tmpfs /var/lib/postgresql/data \
+    --tmpfs /pgdata \
+    -e PGDATA=/pgdata \
     -e POSTGRES_USER=migrant \
     -e POSTGRES_PASSWORD=pass \
     -e POSTGRES_DB=migrant_test \
     -p "$PORT:5432" \
     -v "$DIR:/certs:ro" \
     --entrypoint sh \
-    postgres:16-alpine \
+    postgres:18-alpine \
     -c 'cp /certs/server.crt /certs/server.key /certs/pg_hba.conf /tmp/ \
         && chown postgres /tmp/server.crt /tmp/server.key /tmp/pg_hba.conf \
         && chmod 600 /tmp/server.key \

@@ -72,7 +72,10 @@ fn sqlite(raw: &str) -> Result<SqliteSettings> {
     if rest.contains('?') {
         bail!(Config, "A sqlite `database_url` does not take parameters")
     }
-    let database_path = decode(rest)?;
+    let mut database_path = decode(rest)?;
+    if cfg!(windows) && has_slash_before_drive(&database_path) {
+        database_path.remove(0);
+    }
     if database_path.is_empty() {
         bail!(Config, "The `database_url` is missing a database path")
     }
@@ -81,6 +84,11 @@ fn sqlite(raw: &str) -> Result<SqliteSettings> {
         migration_location: None,
         migrations_table: None,
     })
+}
+
+/// Whether `path` is an absolute Windows path as a URL has it, e.g. `/C:/app.db`
+fn has_slash_before_drive(path: &str) -> bool {
+    matches!(path.as_bytes(), [b'/', drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic())
 }
 
 /// `<scheme>://user[:password]@host[:port]/database[?params]`
@@ -144,6 +152,27 @@ mod tests {
         assert_eq!(sqlite_path("sqlite:my%20app.db"), "my app.db");
         assert!(parse("sqlite:").unwrap_err().is_config());
         assert!(parse("sqlite:app.db?mode=rwc").unwrap_err().is_config());
+    }
+
+    // SETTIN-8
+    #[test]
+    fn sqlite_windows_drive_paths() {
+        for (path, slash) in [
+            ("/C:/db/app.db", true),
+            (r"/c:\db\app.db", true),
+            ("C:/db/app.db", false),
+            ("/C:app.db", false),
+            ("/abs/app.db", false),
+        ] {
+            assert_eq!(has_slash_before_drive(path), slash, "{path}");
+        }
+        let expected = if cfg!(windows) {
+            "C:/db/app.db"
+        } else {
+            "/C:/db/app.db"
+        };
+        assert_eq!(sqlite_path("sqlite:///C:/db/app.db"), expected);
+        assert_eq!(sqlite_path(r"sqlite:C:\app.db"), r"C:\app.db");
     }
 
     #[test]

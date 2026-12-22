@@ -6,13 +6,9 @@ use std::path::Path;
 
 use mysql::{prelude::Queryable, Conn};
 
-use super::{lock_digest, render, sql, AppliedRecord, TableSetup, TableState, DEFAULT_TABLE};
+use super::{lock_digest, poll, render, sql, AppliedRecord, TableSetup, TableState, DEFAULT_TABLE};
 use crate::errors::*;
 use crate::macros::bail;
-
-/// Seconds one `GET_LOCK` call waits before it is issued again. MySQL waits
-/// forever on a negative timeout, but MariaDB gives up at once.
-const LOCK_WAIT_SECS: u32 = 10;
 
 /// Name of the advisory lock that serializes runs recording into `table` of
 /// `database`.
@@ -79,7 +75,7 @@ impl MySqlConn {
         match self.table_state()? {
             TableState::Missing => {
                 let name = setup_lock_name(&self.database, &self.table);
-                while !self.get_lock(&name, LOCK_WAIT_SECS)? {}
+                self.wait_for_lock(&name)?;
                 let res = self.create_table();
                 let _ = self.release(&name);
                 return res;
@@ -90,7 +86,7 @@ impl MySqlConn {
         // MySQL DDL commits implicitly, so a transaction can't guard the
         // upgrade. The migration advisory lock serializes concurrent setups
         // instead; the columns are re-read once it is held.
-        self.acquire_lock()?;
+        self.wait_for_lock(&lock_name(&self.database, &self.table))?;
         let res = self.upgrade_table();
         let _ = self.release_lock();
         res
@@ -233,8 +229,9 @@ impl MySqlConn {
         self.conn.query_drop("set autocommit = 1").driver()
     }
 
+    /// `begin` starts a block instead in MariaDB's `ORACLE` mode
     pub(crate) fn begin(&mut self) -> Result<()> {
-        self.conn.query_drop("begin").driver()?;
+        self.conn.query_drop("start transaction").driver()?;
         self.in_transaction = true;
         Ok(())
     }
@@ -265,31 +262,27 @@ impl MySqlConn {
         self.end_transaction("rollback")
     }
 
-    /// Take the named advisory lock, blocking until it is available. The server
-    /// releases it automatically if this connection (session) drops.
-    pub(crate) fn acquire_lock(&mut self) -> Result<()> {
-        let name = lock_name(&self.database, &self.table);
-        while !self.get_lock(&name, LOCK_WAIT_SECS)? {}
-        Ok(())
-    }
-
-    /// Take the named advisory lock if it is free, returning whether it was taken
+    /// Take the advisory lock if it is free, returning whether it was taken. The
+    /// server releases it automatically if this connection (session) drops.
     pub(crate) fn try_lock(&mut self) -> Result<bool> {
-        let name = lock_name(&self.database, &self.table);
-        self.get_lock(&name, 0)
+        self.get_lock(&lock_name(&self.database, &self.table))
     }
 
-    /// Wait up to `wait_secs` for the advisory lock `name`, returning whether it
-    /// was taken
-    fn get_lock(&mut self, name: &str, wait_secs: u32) -> Result<bool> {
+    fn wait_for_lock(&mut self, name: &str) -> Result<()> {
+        poll(None, || Ok(self.get_lock(name)?.then_some(())))
+    }
+
+    /// Take the advisory lock `name` if it is free. It doesn't wait on the
+    /// server, where `max_execution_time` would cancel it.
+    fn get_lock(&mut self, name: &str) -> Result<bool> {
         let got: Option<Option<i64>> = self
             .conn
-            .exec_first("select get_lock(?, ?)", (name, wait_secs))
+            .exec_first("select get_lock(?, 0)", (name,))
             .driver()?;
         match got.flatten() {
             Some(1) => Ok(true),
             Some(0) => Ok(false),
-            // NULL: the server could not take the lock, e.g. the wait was killed
+            // NULL: the server could not take the lock
             _ => bail!(
                 Migration,
                 "could not acquire mysql advisory lock `{}`",
@@ -483,7 +476,6 @@ mod tests {
         };
         lock_is_exclusive(&conn_str);
         lock_is_per_database_and_table(&conn_str);
-        acquire_waits_for_a_held_lock(&conn_str);
         lock_survives_in_transaction_error(&conn_str);
     }
 
@@ -499,7 +491,7 @@ mod tests {
     /// in the same one, free to migrate.
     fn lock_is_per_database_and_table(conn_str: &str) {
         let mut holder = lock_conn(conn_str);
-        holder.acquire_lock().unwrap();
+        assert!(holder.try_lock().unwrap());
 
         let mut other_database = lock_conn(conn_str);
         other_database.database = "another_database".into();
@@ -511,36 +503,13 @@ mod tests {
         assert!(other_table.try_lock().unwrap());
     }
 
-    /// `acquire_lock` blocks while the lock is held and returns once it is free.
-    /// MariaDB returns from a negative `GET_LOCK` timeout without waiting.
-    fn acquire_waits_for_a_held_lock(conn_str: &str) {
-        let mut holder = lock_conn(conn_str);
-        holder.acquire_lock().unwrap();
-        let (tx, rx) = std::sync::mpsc::channel();
-        let waiter_conn_str = conn_str.to_owned();
-        let waiter = std::thread::spawn(move || {
-            let mut conn = lock_conn(&waiter_conn_str);
-            tx.send(conn.acquire_lock()).unwrap();
-        });
-        assert!(
-            rx.recv_timeout(std::time::Duration::from_millis(500))
-                .is_err(),
-            "must still be waiting while the lock is held"
-        );
-        holder.release_lock().unwrap();
-        rx.recv_timeout(std::time::Duration::from_secs(30))
-            .expect("must take the released lock")
-            .unwrap();
-        waiter.join().unwrap();
-    }
-
     /// While one session holds the lock, another cannot, and it becomes
     /// available again once released.
     fn lock_is_exclusive(conn_str: &str) {
         let mut holder = lock_conn(conn_str);
         let mut other = lock_conn(conn_str);
 
-        holder.acquire_lock().unwrap();
+        assert!(holder.try_lock().unwrap());
         assert!(
             !other.try_lock().unwrap(),
             "second session must not acquire a held lock"
@@ -560,7 +529,7 @@ mod tests {
         let mut holder = lock_conn(conn_str);
         let mut other = lock_conn(conn_str);
 
-        holder.acquire_lock().unwrap();
+        assert!(holder.try_lock().unwrap());
         // Provoke an error inside an explicit transaction.
         holder.begin().unwrap();
         assert!(holder

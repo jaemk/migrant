@@ -66,7 +66,8 @@ migration_location = "migrations"
   `postgresql://`). A `sslrootcert` parameter sets `ssl_cert_file`.
 - `mysql://user:password@host:port/database?ssl-mode=REQUIRED`. An `ssl-ca`
   parameter sets `ssl_cert_file`.
-- `sqlite:db/app.db`, `sqlite:///absolute/app.db`, or `sqlite::memory:`
+- `sqlite:db/app.db`, `sqlite:///absolute/app.db` (`sqlite:///C:/app.db` on
+  Windows), or `sqlite::memory:`
 
 The user, password, and database name are percent-decoded; other query
 parameters become `database_params`. Only `migration_location`,

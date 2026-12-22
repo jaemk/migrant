@@ -12,12 +12,13 @@ instead of racing.
 ## LOCK-2
 
 For server databases the lock is session-level and held on the run's live
-connection: Postgres `pg_advisory_lock`, MySQL and MariaDB `GET_LOCK` (blocking
-until the lock is available, in bounded waits repeated until one takes it, since
-MariaDB returns at once from a negative timeout). A run that finds it taken logs at `info` that it is
-waiting. It is released when the run finishes, and automatically by
-the database if the connection (session) drops mid-run, so a crashed migrator
-cannot leave a stuck lock.
+connection: Postgres `pg_try_advisory_lock`, MySQL and MariaDB `GET_LOCK` with a zero
+timeout. A run that finds it taken logs at `info` that it is waiting, and tries again, at
+least once a second, until it takes the lock. No statement waits on the server, where a
+limit such as Postgres' `statement_timeout` and `lock_timeout`, MySQL's
+`max_execution_time`, or MariaDB's `max_statement_time` would cancel it. The lock is
+released when the run finishes, and automatically by the database if the connection
+(session) drops mid-run, so a crashed migrator cannot leave a stuck lock.
 
 ## LOCK-3
 
@@ -65,9 +66,8 @@ and `up` runs.
 
 ## LOCK-8
 
-`Migrator::lock_timeout(Duration)` bounds the wait for the advisory lock. The run polls for
-it (Postgres `pg_try_advisory_lock`, MySQL `GET_LOCK` with a zero timeout) and, once the
-timeout passes without taking it, fails with `Error::LockTimeout { timeout }` before reading
+`Migrator::lock_timeout(Duration)` bounds the wait for the advisory lock. Once the
+timeout passes without taking it, the run fails with `Error::LockTimeout { timeout }` before reading
 applied state or applying anything. Without it the run waits as LOCK-2 describes. On a server
 database it has no effect with `synchronized(false)`. On sqlite it bounds each wait for a
 locked database (LOCK-4), so the run can time out after applying some migrations. The CLI's `--lock-timeout SECS` on `apply`
@@ -96,7 +96,8 @@ Coverage: LOCK-4: `concurrent_runs_on_one_file_apply_each_migration_once`,
 `a_down_run_stops_at_its_target_when_another_run_reverts_past_it`, and
 `a_migration_holds_the_write_lock_from_its_start` in `migrant_lib/tests/sqlite.rs`. LOCK-9: `lock_key_identifies_the_table` and `lock_is_per_table` in `pg.rs`,
 `lock_name_identifies_the_database_and_table` and `lock_is_per_database_and_table` in
-`mysql.rs`. The mysql tests run against MySQL and MariaDB. LOCK-8: the lock-timeout phases of `migrant_lib/tests/server_dbs.rs` (a lock held
+`mysql.rs`. The mysql tests run against MySQL and MariaDB. LOCK-2:
+`assert_wait_outlasts_a_statement_limit` in `migrant_lib/tests/server_dbs.rs`. LOCK-8: the lock-timeout phases of `migrant_lib/tests/server_dbs.rs` (a lock held
 by another session times out, a free one is taken), `lock_timeout_bounds_the_wait_for_a_locked_database`
 in `tests/sqlite.rs`, and `apply_lock_timeout_parses_and_conflicts_with_no_sync` in
 `tests/migrant.rs`. Others: `migrant_lib/src/drivers/pg.rs`, `mysql.rs` (`advisory_lock`, gated on

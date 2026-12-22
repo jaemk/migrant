@@ -10,7 +10,7 @@ write lock on [SQLite](#sqlite).
 For a run against PostgreSQL, MySQL, or MariaDB, migrant takes a session-level
 advisory lock that it holds for the whole run:
 
-- PostgreSQL: `pg_advisory_lock`.
+- PostgreSQL: `pg_try_advisory_lock`.
 - MySQL and MariaDB: `GET_LOCK`.
 
 The lock covers one migrations table in one database, so projects on the same
@@ -18,10 +18,11 @@ server don't wait for each other unless they share a table. Processes that share
 a custom `migrations_table` must spell it the same way: `history` and
 `public.history` are different locks.
 
-A second migrator logs that it is waiting, blocks until the first finishes, and then
-proceeds. The lock is
-released when the run ends, and automatically by the database if the connection
-(session) drops, so a crashed migrator cannot leave a stuck lock.
+A second migrator logs that it is waiting, tries again at least once a second until the
+first finishes, and then proceeds. A limit such as `statement_timeout` applies to the
+migrations, not to this wait. The lock is released when the run ends, and automatically
+by the database if the connection (session) drops, so a crashed migrator cannot leave a
+stuck lock.
 
 After taking the lock, migrant re-reads the applied migrations. A run that waited
 for a peer therefore observes the migrations that peer committed and does not

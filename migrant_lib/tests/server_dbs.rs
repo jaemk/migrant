@@ -1030,6 +1030,34 @@ fn assert_free_lock_applies_within_timeout(settings: &Settings) {
     assert_eq!(report.tags(), ["lock-probe"]);
 }
 
+/// LOCK-2: a run waits for the lock for longer than its session lets a statement
+/// take, which `limit_statements` sets to a fraction of a second. `release` frees
+/// the lock that the caller holds.
+fn assert_wait_outlasts_a_statement_limit(
+    settings: &Settings,
+    limit_statements: impl FnOnce(&Config),
+    release: impl FnOnce(),
+) {
+    let config = lock_probe_config(settings);
+    config.setup().unwrap();
+    limit_statements(&config);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let runner = config.clone();
+    std::thread::spawn(move || tx.send(Migrator::with_config(&runner).apply()));
+    let early = rx.recv_timeout(std::time::Duration::from_millis(1500));
+    assert!(early.is_err(), "must still be waiting: {early:?}");
+    release();
+    let report = rx
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("must take the released lock")
+        .unwrap();
+    assert_eq!(report.tags(), ["lock-probe"]);
+    Migrator::with_config(&config)
+        .direction(Direction::Down)
+        .apply()
+        .unwrap();
+}
+
 #[cfg(feature = "postgres")]
 fn assert_pg_lock_timeout(conn_str: &str, settings: &Settings) {
     // Must match `ADVISORY_LOCK_KEY` in `src/drivers/pg.rs`.
@@ -1041,9 +1069,22 @@ fn assert_pg_lock_timeout(conn_str: &str, settings: &Settings) {
         .get(0);
     assert!(got, "test precondition: advisory lock must be acquirable");
     assert_held_lock_times_out(settings);
-    client
-        .execute("select pg_advisory_unlock_all()", &[])
-        .unwrap();
+    assert_wait_outlasts_a_statement_limit(
+        settings,
+        |config| {
+            config
+                .with_postgres_client(|client| {
+                    Ok(client
+                        .batch_execute("set statement_timeout = 500; set lock_timeout = 300")?)
+                })
+                .unwrap()
+        },
+        || {
+            client
+                .execute("select pg_advisory_unlock_all()", &[])
+                .unwrap();
+        },
+    );
     assert_free_lock_applies_within_timeout(settings);
 }
 
@@ -1067,7 +1108,20 @@ fn assert_mysql_lock_timeout(conn_str: &str, settings: &Settings) {
         .unwrap();
     assert_eq!(got, Some(1), "test precondition: lock must be acquirable");
     assert_held_lock_times_out(settings);
-    client.query_drop("select release_all_locks()").unwrap();
+    assert_wait_outlasts_a_statement_limit(
+        settings,
+        |config| {
+            config
+                .with_mysql_conn(|conn| {
+                    // mysql's name for it, and mariadb's
+                    conn.query_drop("set max_execution_time = 500")
+                        .or_else(|_| conn.query_drop("set max_statement_time = 0.5"))?;
+                    Ok(())
+                })
+                .unwrap()
+        },
+        || client.query_drop("select release_all_locks()").unwrap(),
+    );
     assert_free_lock_applies_within_timeout(settings);
 }
 

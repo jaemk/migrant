@@ -13,7 +13,7 @@ use crate::errors::*;
 /// Session-level advisory lock key for the default migrations table.
 ///
 /// The value is arbitrary but must be identical across every process using
-/// this library so they contend for the same lock. `pg_advisory_lock` takes a
+/// this library so they contend for the same lock. `pg_try_advisory_lock` takes a
 /// single `bigint`; this constant is stable and namespaced to migrant.
 const ADVISORY_LOCK_KEY: i64 = 30_796_665_483_397_364;
 
@@ -281,17 +281,9 @@ impl PgConn {
         self.client.batch_execute("rollback").driver()
     }
 
-    /// Take the session-level advisory lock, blocking until it is available.
-    /// Postgres releases it automatically if this connection (session) drops.
-    pub(crate) fn acquire_lock(&mut self) -> Result<()> {
-        let key = lock_key(&self.table);
-        self.client
-            .execute("select pg_advisory_lock($1)", &[&key])
-            .driver()?;
-        Ok(())
-    }
-
-    /// Take the advisory lock if it is free, returning whether it was taken
+    /// Take the session-level advisory lock if it is free, returning whether it
+    /// was taken. Postgres releases it automatically if this connection
+    /// (session) drops.
     pub(crate) fn try_lock(&mut self) -> Result<bool> {
         let key = lock_key(&self.table);
         self.client
@@ -498,7 +490,7 @@ mod tests {
     /// to migrate.
     fn lock_is_per_table(conn_str: &str) {
         let mut holder = PgConn::connect(conn_str, None).unwrap();
-        holder.acquire_lock().unwrap();
+        assert!(holder.try_lock().unwrap());
         let mut other_table = PgConn::connect(conn_str, None)
             .unwrap()
             .with_table("schema_history".into());
@@ -539,7 +531,7 @@ mod tests {
                 .get(0)
         };
 
-        holder.acquire_lock().unwrap();
+        assert!(holder.try_lock().unwrap());
         assert!(
             !try_lock(&mut other),
             "second session must not acquire a held lock"
@@ -562,7 +554,7 @@ mod tests {
         let mut holder = PgConn::connect(conn_str, None).unwrap();
         let mut other = PgConn::connect(conn_str, None).unwrap();
 
-        holder.acquire_lock().unwrap();
+        assert!(holder.try_lock().unwrap());
         // Provoke an error inside an explicit transaction: postgres leaves the
         // connection in an aborted-transaction state.
         holder.begin().unwrap();

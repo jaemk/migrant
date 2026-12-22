@@ -36,14 +36,15 @@ trap cleanup EXIT
 # The data directories are in memory, which starts and syncs faster.
 start_postgres() { # <container> <port> <image>
     docker run -d --rm --name "$1" \
-        --tmpfs /var/lib/postgresql/data \
+        --tmpfs /pgdata \
+        -e PGDATA=/pgdata \
         -e POSTGRES_USER=migrant \
         -e POSTGRES_PASSWORD=pass \
         -e POSTGRES_DB=migrant_test \
         -p "$2:5432" \
         "$3" >/dev/null
 }
-start_postgres "$PG_CONTAINER" "$PG_PORT" postgres:16-alpine
+start_postgres "$PG_CONTAINER" "$PG_PORT" postgres:18-alpine
 start_postgres "$PG_OLD_CONTAINER" "$PG_OLD_PORT" postgres:13-alpine
 
 docker run -d --rm --name "$MYSQL_CONTAINER" \
@@ -62,7 +63,7 @@ docker run -d --rm --name "$MARIADB_CONTAINER" \
     -e MARIADB_USER=migrant \
     -e MARIADB_PASSWORD=pass \
     -p "$MARIADB_PORT:3306" \
-    mariadb:11 >/dev/null
+    mariadb:12 >/dev/null
 
 bash tls-certs.sh "$TLS_DIR"
 bash tls-postgres.sh "$PG_TLS_CONTAINER" "$PG_TLS_PORT" "$TLS_DIR" &
