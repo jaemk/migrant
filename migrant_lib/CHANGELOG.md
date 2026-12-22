@@ -1,6 +1,12 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+- `Config::repairs_async` and `Migrator::repair_async`, with the `tokio` feature
+- `Repair` implements `serde::Serialize`
+- `Settings::ssl_cert_file()` and `database_params()`
+- `EmbeddedMigration::tag()`, `up_sql()`, and `down_sql()`, and `FnMigration::tag()`
+
 ### Changed
 - `Config::setup` returns `Error::Driver` when it can't connect to postgres or mysql. It was
   `Error::Config`, so `is_driver()` and `driver_error()` missed it. It no longer logs how to create

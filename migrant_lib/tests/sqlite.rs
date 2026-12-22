@@ -939,6 +939,15 @@ fn repairs_accept_changed_migrations_and_forget_missing_ones() {
             if Some(recorded.as_str()) == before[1].checksum() && recorded != current
     ));
     assert!(matches!(&repairs[1], Repair::Forget { .. }));
+    let statuses = config.migration_statuses().unwrap();
+    assert_eq!(
+        serde_json::to_value(&repairs).unwrap(),
+        serde_json::json!([
+            { "action": "accept_change", "tag": "b", "recorded": before[1].checksum(),
+              "current": statuses[1].checksum() },
+            { "action": "forget", "tag": "c" },
+        ])
+    );
     assert!(config.check().is_err(), "finding them changes nothing");
 
     let migrator = Migrator::with_config(&config);

@@ -57,7 +57,36 @@ fn a_config_exposes_its_settings() {
     assert_eq!(settings.database_type(), DbKind::Postgres);
     assert_eq!(settings.database_host(), Some("db"));
     assert_eq!(settings.database_port(), Some(5432));
+    assert_eq!(settings.ssl_cert_file(), None);
+    assert_eq!(settings.database_params().count(), 0);
     assert!(!format!("{config:?}").contains("hunter2"));
+
+    let url = "postgres://me@db/app?sslrootcert=certs/ca.pem&sslmode=require&application_name=app";
+    let settings = Settings::from_url(url).unwrap();
+    let cert = std::path::Path::new("certs/ca.pem");
+    assert_eq!(settings.ssl_cert_file(), Some(cert), "as it was set");
+    assert_eq!(
+        settings.database_params().collect::<Vec<_>>(),
+        [("application_name", "app"), ("sslmode", "require")]
+    );
+
+    let settings = memory_settings().unwrap();
+    assert_eq!(settings.ssl_cert_file(), None);
+    assert_eq!(settings.database_params().count(), 0);
+}
+
+#[test]
+fn migrations_have_accessors() {
+    // Not through `Migratable`, whose methods the glob import brings in.
+    let embedded = EmbeddedMigration::with_tag("a").up("select 1;");
+    assert_eq!(EmbeddedMigration::tag(&embedded), "a");
+    assert_eq!(embedded.up_sql(), Some("select 1;"));
+    assert_eq!(embedded.down_sql(), None);
+    let embedded = embedded.down(String::from("select 2;"));
+    assert_eq!(embedded.down_sql(), Some("select 2;"));
+
+    let function = FnMigration::with_tag("b").up(noop);
+    assert_eq!(FnMigration::tag(&function), "b");
 }
 
 #[test]

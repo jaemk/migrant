@@ -356,8 +356,11 @@ impl AppliedMigration {
 
 /// A change to the migrations table that resolves a difference between it and
 /// the migrations being managed, from [`Config::repairs`] for
-/// [`Migrator::repair`]
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// [`Migrator::repair`].
+///
+/// Serializes as a map tagged by `"action"` (`"accept_change"` or `"forget"`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Repair {
     /// Record the current checksum of an applied migration that has changed.
@@ -482,6 +485,14 @@ impl Config {
     #[cfg(feature = "tokio")]
     pub async fn check_async(&self) -> Result<()> {
         self.run_blocking(Config::check).await
+    }
+
+    /// [`repairs`](Config::repairs) on tokio's blocking thread pool, for async
+    /// code. A server database connection is closed before returning, as with
+    /// [`setup_async`](Config::setup_async).
+    #[cfg(feature = "tokio")]
+    pub async fn repairs_async(&self) -> Result<Vec<Repair>> {
+        self.run_blocking(Config::repairs).await
     }
 
     /// Create a new migration with the given tag under `migration_location`,

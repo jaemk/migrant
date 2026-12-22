@@ -419,6 +419,21 @@ impl EmbeddedMigration {
     pub fn boxed(self) -> Box<dyn Migratable> {
         Box::new(self)
     }
+
+    /// The migration's tag, without importing [`Migratable`]
+    pub fn tag(&self) -> &str {
+        &self.tag
+    }
+
+    /// The up SQL, if set
+    pub fn up_sql(&self) -> Option<&str> {
+        self.up.as_deref()
+    }
+
+    /// The down SQL, if set
+    pub fn down_sql(&self) -> Option<&str> {
+        self.down.as_deref()
+    }
 }
 
 impl Migratable for EmbeddedMigration {
@@ -642,6 +657,11 @@ impl FnMigration {
     /// Box this migration up so it can be stored with other migrations
     pub fn boxed(self) -> Box<dyn Migratable> {
         Box::new(self)
+    }
+
+    /// The migration's tag, without importing [`Migratable`]
+    pub fn tag(&self) -> &str {
+        &self.tag
     }
 }
 

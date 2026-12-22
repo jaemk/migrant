@@ -102,8 +102,10 @@ value whose key contains `pass`.
 
 `Settings` has accessors for what it connects to: `database_type()`, `database_path()` (sqlite,
 as set), `database_name()`, `database_user()`, `database_host()` and `database_port()` (servers;
-the default when unset), `migration_location()` (as set), and `migrations_table()`. One that
-does not apply to the database is `None`. `Config::settings()` returns the settings.
+the default when unset), `ssl_cert_file()` (servers, as set), `migration_location()` (as set), and
+`migrations_table()`. One that does not apply to the database is `None`. `database_params()`
+iterates over the extra parameters as `(&str, &str)`, sorted by name, and is empty for sqlite. There
+is no accessor for the password. `Config::settings()` returns the settings.
 
 ## SETTIN-12
 

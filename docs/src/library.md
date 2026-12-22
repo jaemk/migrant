@@ -78,7 +78,7 @@ name is an `Error::Config` from `build()`.
 Or load from a file: `Config::from_settings_file("Migrant.toml")`.
 
 `Config::settings()` returns the settings, which have accessors for the host,
-port, database name, and so on. Their `Debug` output leaves out the password;
+port, database name, parameters, and so on. Their `Debug` output leaves out the password;
 `Config::connect_string()` includes it.
 
 Relative paths (`migration_location`, a sqlite `database_path`) resolve against
@@ -168,8 +168,8 @@ config.check_async().await?;
 let report = Migrator::with_config(&config).apply_async().await?;
 ```
 
-- `Migrator`: `apply_async`, `plan_async`
-- `Config`: `setup_async`, `reload_async`, `check_async`,
+- `Migrator`: `apply_async`, `plan_async`, `repair_async`
+- `Config`: `setup_async`, `reload_async`, `check_async`, `repairs_async`,
   `migration_statuses_async`, `applied_migrations_async`,
   `pending_migrations_async`
 
