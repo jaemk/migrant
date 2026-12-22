@@ -21,10 +21,12 @@
 ### Fixed
 - A mysql migration with several statements fails when any of them does. Only an error in the first
   one was noticed. After another one the migration was recorded as applied, and the statements that
-  followed it had not run
+  followed it had not run. The release candidates and 0.34 are affected
 - With mysql's `autocommit` off, in the server's configuration or by an earlier migration of the run, a
   migration without a transaction and its record were lost, as was the record of a `fake` one, while
   the run succeeded. It is turned on for every connection and after each migration
+- A migration without the migrator's transaction that leaves one of its own open fails on sqlite and
+  postgres, and is committed on mysql. It was reported as applied, and then lost with its record
 - A migration that changes the `search_path` on postgres, as the output of `pg_dump` does, or the
   database on mysql is recorded. It failed, unless the migrations table could still be found. The
   setting is restored after each migration

@@ -266,6 +266,12 @@ impl PgConn {
             .driver()
     }
 
+    /// Whether a migration that ran without a transaction left one of its own open
+    pub(crate) fn left_transaction_open(&mut self) -> Result<bool> {
+        let id = self.transaction_id()?;
+        Ok(self.transaction_id()? == id)
+    }
+
     pub(crate) fn commit(&mut self) -> Result<()> {
         self.client.batch_execute("commit").driver()
     }

@@ -925,6 +925,23 @@ fn drifted_abc_config() -> Config {
         .unwrap()
 }
 
+// TXN-11
+#[test]
+fn a_migration_that_leaves_a_transaction_open_fails() {
+    let settings = Settings::configure_sqlite().memory().build().unwrap();
+    let config = Config::with_settings(settings)
+        .use_migrations([EmbeddedMigration::with_tag("open")
+            .up("begin; create table left_open (x integer);")
+            .no_transaction()
+            .boxed()])
+        .unwrap();
+    let err = Migrator::with_config(&config).apply().unwrap_err();
+    assert!(err.is_migration_failed(), "{err:?}");
+    assert!(err.to_string().contains("transaction open"), "{err}");
+    assert!(!config.migration_statuses().unwrap()[0].applied());
+    assert!(!table_exists(&config, "left_open"));
+}
+
 // MIGRATOR-16
 #[test]
 fn repairs_accept_changed_migrations_and_forget_missing_ones() {

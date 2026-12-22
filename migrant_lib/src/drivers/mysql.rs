@@ -244,6 +244,13 @@ impl MySqlConn {
         Ok(None)
     }
 
+    /// Commits a transaction that a migration which ran without one left open,
+    /// since the session can't tell whether there is one
+    pub(crate) fn left_transaction_open(&mut self) -> Result<bool> {
+        self.end_transaction("commit")?;
+        Ok(false)
+    }
+
     pub(crate) fn commit(&mut self) -> Result<()> {
         self.end_transaction("commit")
     }

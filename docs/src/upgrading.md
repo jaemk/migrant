@@ -24,6 +24,14 @@ they are not drift-checked.
 A new database needs no setup: an `apply` (or a library `Up` run) creates the
 missing table.
 
+## MySQL migrations with several statements
+
+Versions before 1.0.0-rc.9, including `migrant_lib` 0.34, only noticed an error in the
+first statement of a MySQL migration. When a later one failed, the migration was
+recorded as applied, and the statements after the failed one had not run. Compare the
+schema of each database with the migrations that it has applied. What is missing can be
+added with a new migration.
+
 ## CLI
 
 - `apply` applies every pending migration. `--step N` limits a run, and
@@ -230,6 +238,9 @@ migration's transaction. `with_sqlite_connection`, `with_postgres_client`, and
 - `migrant apply` and an `Up` run fail at a migration with blank up SQL since rc.8,
   instead of recording it. Write a comment in the `up.sql`, or pass
   `--allow-empty-up` (`Migrator::allow_empty_up(true)`).
+- MySQL migrations with several statements can have been recorded as applied though
+  one failed, see
+  [above](#mysql-migrations-with-several-statements).
 - `Config::setup()` returns `Error::Driver` when it can't connect to PostgreSQL or
   MySQL since rc.9, not `Error::Config`.
 - `embed_migrations!` rejects an impossible timestamp, such as `20241399000000`, at

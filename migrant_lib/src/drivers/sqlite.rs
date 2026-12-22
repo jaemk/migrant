@@ -217,6 +217,11 @@ impl SqliteConn {
         Ok((!self.lock().is_autocommit()).then_some(0))
     }
 
+    /// Whether a migration that ran without a transaction left one of its own open
+    pub(crate) fn left_transaction_open(&self) -> Result<bool> {
+        Ok(!self.lock().is_autocommit())
+    }
+
     pub(crate) fn commit(&self) -> Result<()> {
         self.lock().execute_batch("commit").driver()
     }

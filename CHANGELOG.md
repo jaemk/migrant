@@ -17,15 +17,17 @@
   repaired all of them
 
 ### Fixed
-- A closed stdout, as in `migrant apply | head`, no longer ends the command with a panic. It stopped
-  `apply` before the remaining migrations
 - A mysql migration with several statements fails when any of them does. Only an error in the first
   one was noticed. After another one `apply` recorded the migration, and the statements that followed
-  it had not run. If you applied such migrations with a 1.0.0 release candidate, compare the schema with
-  them
+  it had not run. The release candidates and 0.x with `migrant_lib` 0.34 are affected, so compare the
+  schema with the migrations that were applied
 - With mysql's `autocommit` off, in the server's configuration or by an earlier migration of the run, a
   `-- migrant:no-transaction` migration and its record were lost, as was the record of `apply --fake`,
   while `apply` succeeded
+- A `-- migrant:no-transaction` migration that leaves a transaction of its own open fails on sqlite and
+  postgres, and is committed on mysql. `apply` succeeded, and the migration and its record were lost
+- A closed stdout, as in `migrant apply | head`, no longer ends the command with a panic. It stopped
+  `apply` before the remaining migrations
 - A migration that changes the `search_path` on postgres, as the output of `pg_dump` does, or the
   database on mysql is recorded instead of failing
 - `apply` and `redo` say that they are waiting for another run's lock
