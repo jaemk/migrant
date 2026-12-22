@@ -99,8 +99,8 @@ See [the apply flags](cli.md).
 
 The migrations of a run share a connection, so what one sets for the session, e.g.
 `set statement_timeout`, applies to the ones after it. The exceptions are
-PostgreSQL's `search_path` and MySQL's default database (`use`), which are restored
-after each migration.
+PostgreSQL's `search_path`, and MySQL's default database (`use`) and `autocommit`,
+which are restored after each migration.
 
 ## Interaction with locking
 

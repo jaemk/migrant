@@ -20,7 +20,8 @@ sqlite3 app.db '.schema --nosys'
 `sqlite3` can't leave a table out, so delete the `CREATE TABLE __migrant_migrations`
 if it is there. The `grep` removes the `\restrict` lines of newer `pg_dump` versions, which only
 `psql` understands. For the same reason, triggers and procedures from `mysqldump`
-need their `DELIMITER` lines removed.
+need their `DELIMITER` lines removed. Data in a `pg_dump` has to be dumped with
+`--inserts`.
 
 On each database that already has the schema, record the migration without running it:
 

@@ -133,7 +133,12 @@ Against PostgreSQL/MySQL, migrant takes an advisory lock for the run. A second
 process blocks until the first releases it. This is expected: it prevents
 concurrent runs from racing. See [Concurrency and locking](concurrency.md). If a
 process truly died holding the lock, the database releases it when that session
-ends.
+ends. PostgreSQL only notices that once the statement that was running finishes. To
+find the session, and end it with `select pg_terminate_backend(<pid>)`:
+
+```sql
+select pid, state, query from pg_stat_activity where application_name = 'migrant';
+```
 
 Against SQLite, a run waits while any other connection has the database locked,
 e.g. an open write transaction in your application. Use `--lock-timeout SECS` (or

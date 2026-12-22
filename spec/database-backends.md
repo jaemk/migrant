@@ -134,3 +134,10 @@ one. Coverage: `server_dbs.rs` `assert_pg_client_runs_in_the_migrators_transacti
 An error in any statement of a migration's SQL fails the migration. The MySQL driver returns a result
 per statement and discards the error of one that isn't read, so all of them are. Coverage:
 `migrant_lib/tests/server_dbs.rs` `assert_every_statement_is_checked`.
+
+## BACKEND-13
+
+A MySQL session has `autocommit` on, whatever the server's default. It is turned on again after a
+migration, once its transaction ends or, without one, before its bookkeeping row is written. With it
+off, whatever runs outside a transaction is lost when the session ends. Coverage:
+`migrant_lib/tests/server_dbs.rs` `assert_mysql_autocommit_is_restored`.

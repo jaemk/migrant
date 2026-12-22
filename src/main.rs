@@ -141,6 +141,11 @@ fn database_hint(message: &str) -> Option<&'static str> {
             "the database doesn't exist, or the user has no rights to it. As an administrator, \
              run `create database <name>`, and `grant all on <name>.* to '<user>'@'%'`",
         )
+    } else if message.contains("permission denied for schema") {
+        Some(
+            "the user can't create tables in it. Since version 15, postgres doesn't let every user \
+             do that in `public`. As its owner, run `grant create on schema <schema> to <user>`",
+        )
     } else if message.contains("Unknown authentication protocol") {
         // Mysql 8 doesn't say that a user is missing, but goes on with a method
         // that depends on the name.
@@ -634,6 +639,10 @@ mod tests {
             (
                 "DriverError { Unknown authentication protocol: `sha256_password` }",
                 Some("the user doesn't exist"),
+            ),
+            (
+                "ERROR: permission denied for schema public",
+                Some("grant create on schema"),
             ),
             ("ERROR: relation \"users\" does not exist", None),
             ("ERROR: role \"me\" does not exist", None),
