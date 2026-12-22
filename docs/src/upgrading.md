@@ -230,6 +230,11 @@ migration's transaction. `with_sqlite_connection`, `with_postgres_client`, and
 - `migrant apply` and an `Up` run fail at a migration with blank up SQL since rc.8,
   instead of recording it. Write a comment in the `up.sql`, or pass
   `--allow-empty-up` (`Migrator::allow_empty_up(true)`).
+- `Config::setup()` returns `Error::Driver` when it can't connect to PostgreSQL or
+  MySQL since rc.9, not `Error::Config`.
+- `embed_migrations!` rejects an impossible timestamp, such as `20241399000000`, at
+  compile time since rc.9. If the migration has been applied, renaming its directory
+  makes it a new one: change its tag in the migrations table too.
 - A custom `Migratable` takes a `ConnConfig` instead of a `&Config` since rc.6.
 
 Renamed since rc.5:

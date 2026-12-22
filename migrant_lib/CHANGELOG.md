@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+### Changed
+- `Config::setup` returns `Error::Driver` when it can't connect to postgres or mysql. It was
+  `Error::Config`, so `is_driver()` and `driver_error()` missed it. It no longer logs how to create
+  the database and user
+- `embed_migrations!` fails to compile for a timestamp that is not a date and time, as
+  `discover_migrations` does, and for a repeatable migration with a `down.sql`, which
+  `use_migrations` rejected
+
+### Fixed
+- Connect to IPv6 hosts. Mysql accepted none, and postgres only one without brackets
+- `Settings::from_url` and `database_url` accept a scheme in any case, e.g. `POSTGRES://`
+
 ## [1.0.0-rc.8]
 ### Added
 - `Migrator::only(tags)` limits a run to the named migrations

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::env;
 use std::fmt;
 use std::fs;
+use std::net::Ipv6Addr;
 use std::path::{Path, PathBuf};
 
 use serde::de::IgnoredAny;
@@ -218,10 +219,19 @@ impl ServerSettings {
             "" => String::new(),
             password => format!(":{}", encode(password)),
         };
+        // An IPv6 address is in brackets in a url, which it can have already.
+        let host = self.host_or_default();
+        let address = host
+            .strip_prefix('[')
+            .and_then(|host| host.strip_suffix(']'))
+            .unwrap_or(host);
+        let host = match address.parse::<Ipv6Addr>() {
+            Ok(address) => format!("[{address}]"),
+            Err(_) => encode(host),
+        };
         let s = format!(
             "{scheme}://{user}{password}@{host}:{port}/{db_name}",
             user = encode(&self.database_user),
-            host = encode(self.host_or_default()),
             port = self.database_port.unwrap_or(default_port),
             db_name = encode(&self.database_name),
         );
@@ -683,6 +693,27 @@ mod tests {
             url,
             "postgres://user%20name:p%40ss%3Aword@my%20host:5432/mydb"
         );
+    }
+
+    #[test]
+    fn connect_string_preserves_ipv6_hosts() {
+        for (host, expected) in [
+            ("::1", "[::1]"),
+            ("[::1]", "[::1]"),
+            ("2001:db8::1", "[2001:db8::1]"),
+            ("[2001:db8::1]", "[2001:db8::1]"),
+            // Only an address belongs in brackets.
+            ("[a@b]", "%5Ba%40b%5D"),
+        ] {
+            let mut settings = server_settings();
+            settings.database_host = Some(host.into());
+            let url = settings.connect_string("postgres", 5432).unwrap();
+            assert_eq!(
+                url,
+                format!("postgres://user:pass@{expected}:5432/mydb"),
+                "host={host}"
+            );
+        }
     }
 
     #[test]

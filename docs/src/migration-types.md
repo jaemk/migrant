@@ -47,7 +47,8 @@ let config = config
     .use_migrations(&migrant_lib::embed_migrations!("migrations"))?;
 ```
 
-A misnamed directory or a missing `up.sql` is a compile error. Editing an
+A misnamed directory, an impossible timestamp, a missing `up.sql`, or a
+repeatable migration with a `down.sql` is a compile error. Editing an
 embedded file rebuilds your crate, but adding a migration directory does not,
 so add a build script:
 

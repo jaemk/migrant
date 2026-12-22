@@ -31,8 +31,6 @@ pub use builders::{MySqlSettingsBuilder, PostgresSettingsBuilder, SqliteSettings
 pub use init::SettingsFileInitializer;
 pub use settings::Settings;
 
-pub(crate) use settings::DbSettings;
-
 /// Full project configuration
 ///
 /// Holds connection settings, the set of migrations to manage, and a lazily
@@ -813,54 +811,9 @@ impl Config {
     /// `setup_async` (`tokio` feature) for async code.
     pub fn setup(&self) -> Result<bool> {
         debug!("Connecting to the {} database", self.database_type());
-        match self.settings.inner {
-            // Connecting creates a missing file and its directory.
-            DbSettings::Sqlite(_) => self.with_conn(|_| Ok(()))?,
-            DbSettings::Postgres(ref s) => {
-                if let Err(e) = self.with_conn(|_| Ok(())) {
-                    // Settings and feature errors are not a missing database.
-                    if !e.is_driver() {
-                        return Err(e);
-                    }
-                    info!(
-                        "If the database or user doesn't exist, create it, e.g:\
-                         \n  sudo -u postgres createdb {}\
-                         \n  sudo -u postgres createuser {}\
-                         \n  sudo -u postgres psql -c \"alter user {} with password '****'\"",
-                        s.database_name, s.database_user, s.database_user
-                    );
-                    bail!(
-                        Config,
-                        "Cannot connect to postgres database. \
-                         Do the database & user exist? -> {}",
-                        e
-                    );
-                }
-            }
-            DbSettings::MySql(ref s) => {
-                if let Err(e) = self.with_conn(|_| Ok(())) {
-                    if !e.is_driver() {
-                        return Err(e);
-                    }
-                    let localhost = String::from("localhost");
-                    let host = s.database_host.as_ref().unwrap_or(&localhost);
-                    info!(
-                        "If the database or user doesn't exist, create it, e.g:\
-                         \n  mysql -u root -p -e \"create database {db};\"\
-                         \n  mysql -u root -p -e \"create user '{user}'@'{host}' identified by '****';\"\
-                         \n  mysql -u root -p -e \"grant all privileges on {db}.* to '{user}'@'{host}';\"",
-                        db = s.database_name,
-                        user = s.database_user,
-                    );
-                    bail!(
-                        Config,
-                        "Cannot connect to mysql database. \
-                         Do the database & user exist? -> {}",
-                        e
-                    );
-                }
-            }
-        }
+        // Connecting creates a missing sqlite file and its directory, and
+        // surfaces any server connection failure as `Error::Driver`.
+        self.with_conn(|_| Ok(()))?;
 
         let outcome = self.with_conn(|conn| conn.setup_migration_table())?;
         let table = self.migrations_table();
