@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.0-rc.9]
 ### Added
 - Hints for a user that the database rejects, and for one that can't create tables on postgres 15
   and later
@@ -10,6 +10,7 @@
 - `-y` for `init --no-confirm`
 
 ### Changed
+- Update `migrant_lib` to 1.0.0-rc.9. See the migrant_lib changelog
 - `shell` exits with the status of the client. It was 0 also when the client failed
 - `init --location` creates the directory
 - A `.env` file with a line that can't be read is a warning. The line and those after it were ignored

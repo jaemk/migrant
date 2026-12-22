@@ -57,13 +57,13 @@ Without a `--version` this installs 0.x until 1.0 is released.
 
 ```shell
 # install with `postgres`
-cargo install migrant --version 1.0.0-rc.8 --features postgres
+cargo install migrant --version 1.0.0-rc.9 --features postgres
 
 # install with bundled sqlite
-cargo install migrant --version 1.0.0-rc.8 --features sqlite
+cargo install migrant --version 1.0.0-rc.9 --features sqlite
 
 # all
-cargo install migrant --version 1.0.0-rc.8 --features 'postgres sqlite mysql update'
+cargo install migrant --version 1.0.0-rc.9 --features 'postgres sqlite mysql update'
 ```
 
 ### Simple Usage
@@ -125,5 +125,5 @@ See [CONTRIBUTING](https://github.com/jaemk/migrant/blob/main/CONTRIBUTING.md)
 
 ### Docker
 
-`docker run --rm -v "$PWD:/project" jaemk/migrant:1.0.0-rc.8 status` runs the CLI on the project in the current
+`docker run --rm -v "$PWD:/project" jaemk/migrant:1.0.0-rc.9 status` runs the CLI on the project in the current
 directory. See [Install](./docs/src/install.md#docker).

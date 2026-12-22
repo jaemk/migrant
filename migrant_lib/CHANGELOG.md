@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.0-rc.9]
 ### Added
 - `Config::repairs_async` and `Migrator::repair_async`, with the `tokio` feature
 - `Repair` implements `serde::Serialize`
