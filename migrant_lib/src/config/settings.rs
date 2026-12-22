@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::env;
 use std::fmt;
 use std::fs;
+use std::net::Ipv6Addr;
 use std::path::{Path, PathBuf};
 
 use serde::de::IgnoredAny;
@@ -218,13 +219,15 @@ impl ServerSettings {
             "" => String::new(),
             password => format!(":{}", encode(password)),
         };
-        let raw_host = self.host_or_default();
-        let host = if raw_host.starts_with('[') && raw_host.ends_with(']') {
-            raw_host.to_string()
-        } else if raw_host.parse::<std::net::Ipv6Addr>().is_ok() {
-            format!("[{raw_host}]")
-        } else {
-            encode(raw_host)
+        // An IPv6 address is in brackets in a url, which it can have already.
+        let host = self.host_or_default();
+        let address = host
+            .strip_prefix('[')
+            .and_then(|host| host.strip_suffix(']'))
+            .unwrap_or(host);
+        let host = match address.parse::<Ipv6Addr>() {
+            Ok(address) => format!("[{address}]"),
+            Err(_) => encode(host),
         };
         let s = format!(
             "{scheme}://{user}{password}@{host}:{port}/{db_name}",
@@ -694,18 +697,20 @@ mod tests {
 
     #[test]
     fn connect_string_preserves_ipv6_hosts() {
-        for host in ["::1", "[::1]", "2001:db8::1", "[2001:db8::1]"] {
+        for (host, expected) in [
+            ("::1", "[::1]"),
+            ("[::1]", "[::1]"),
+            ("2001:db8::1", "[2001:db8::1]"),
+            ("[2001:db8::1]", "[2001:db8::1]"),
+            // Only an address belongs in brackets.
+            ("[a@b]", "%5Ba%40b%5D"),
+        ] {
             let mut settings = server_settings();
             settings.database_host = Some(host.into());
-            let expected_host = if host.starts_with('[') {
-                host.to_string()
-            } else {
-                format!("[{host}]")
-            };
             let url = settings.connect_string("postgres", 5432).unwrap();
             assert_eq!(
                 url,
-                format!("postgres://user:pass@{expected_host}:5432/mydb"),
+                format!("postgres://user:pass@{expected}:5432/mydb"),
                 "host={host}"
             );
         }

@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+### Added
+- A hint for a user that the database rejects
+
+### Changed
+- `setup` prints the database's own error when it can't connect, followed by a hint
+
+### Fixed
+- Connect to IPv6 hosts, and accept a `database_url` with an uppercase scheme
+
 ## [1.0.0-rc.8]
 ### Added
 - `repair` accepts applied migrations that have changed and forgets ones that were deleted, by

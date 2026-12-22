@@ -107,6 +107,20 @@ fn database_hint(message: &str) -> Option<&'static str> {
             "create the database, e.g. with `createdb <name>` or `mysql -e 'create database \
              <name>'`. migrant only creates its migrations table",
         )
+    } else if message.contains("Access denied for user") && message.contains("to database") {
+        // Mysql says this about a missing one too, unless the user has rights to it.
+        Some(
+            "the database doesn't exist, or the user has no rights to it. As an administrator, \
+             run `create database <name>`, and `grant all on <name>.* to '<user>'@'%'`",
+        )
+    } else if message.contains("password authentication failed for user")
+        || (message.contains("FATAL: role ") && message.contains("does not exist"))
+        || message.contains("Access denied for user")
+    {
+        Some(
+            "check the user and password, and that the user exists. Create one with \
+             `createuser --pwprompt <name>` for postgres, or a `create user` statement for mysql",
+        )
     } else {
         None
     }
@@ -547,6 +561,7 @@ mod tests {
     fn database_errors_have_hints() {
         let transaction = Some("no-transaction");
         let create = Some("createdb");
+        let user = Some("createuser");
         for (message, hint) in [
             (
                 "ERROR: VACUUM cannot run inside a transaction block",
@@ -558,7 +573,23 @@ mod tests {
                 "MySqlError { ERROR 1049 (42000): Unknown database 'app' }",
                 create,
             ),
+            (
+                "FATAL: password authentication failed for user \"me\"",
+                user,
+            ),
+            ("FATAL: role \"me\" does not exist", user),
+            (
+                "MySqlError { ERROR 1045 (28000): Access denied for user 'me'@'localhost' (using \
+                 password: YES) }",
+                user,
+            ),
+            (
+                "MySqlError { ERROR 1044 (42000): Access denied for user 'me'@'%' to database \
+                 'app' }",
+                Some("grant all on"),
+            ),
             ("ERROR: relation \"users\" does not exist", None),
+            ("ERROR: role \"me\" does not exist", None),
             ("ERROR: schema \"database \" does not exist", None),
         ] {
             let found = database_hint(message);

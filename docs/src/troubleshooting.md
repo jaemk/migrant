@@ -47,11 +47,23 @@ changes in place. Write it, or a comment if there is nothing to undo.
 ## The database does not exist
 
 migrant creates its own table and, for SQLite, the database file. Create a
-PostgreSQL or MySQL database first:
+PostgreSQL or MySQL database first. MySQL reports a missing database as "Access
+denied for user ... to database" when the user has no rights to it.
 
 ```sh
 createdb app
 mysql -u root -p -e 'create database app'
+```
+
+## The database rejects the user
+
+"password authentication failed" and "Access denied for user" are also what a
+database says about a user that doesn't exist. `migrant connect-string` prints what
+migrant connects with, including the password. To create a user:
+
+```sh
+createuser --pwprompt app
+mysql -u root -p -e "create user 'app'@'%' identified by '<password>'; grant all on app.* to 'app'@'%'"
 ```
 
 ## The `__migrant_migrations` table was created by an older version

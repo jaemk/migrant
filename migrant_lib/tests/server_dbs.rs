@@ -600,8 +600,8 @@ fn assert_pg_errors_have_detail(conn_str: &str, settings: &Settings) {
         .use_migrations(&[migration])
         .unwrap();
     let err = config.setup().unwrap_err();
-    assert!(err.is_config(), "{err:?}");
-    // the CLI looks for this in the error of a run, to say how to create it
+    assert!(err.is_driver(), "{err:?}");
+    // the CLI looks for this, to say how to create it
     let reason = "database \"no_such_db\" does not exist";
     assert!(err.to_string().contains(reason), "{err}");
     let err = Migrator::with_config(&config).apply().unwrap_err();

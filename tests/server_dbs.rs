@@ -20,6 +20,7 @@
 
 use assert_cmd::assert::Assert;
 use assert_cmd::Command;
+use predicates::prelude::*;
 use predicates::str::contains;
 
 struct Project {
@@ -81,9 +82,29 @@ impl Project {
     }
 }
 
+/// `setup` reports what the database said, and what to do about it
+fn connection_errors_have_hints(kind: &str, url: &str) {
+    let mut missing = url::Url::parse(url).expect("parse url");
+    missing.set_path("/no_such_db");
+    Project::new(kind, missing.as_str())
+        .run(&["setup"])
+        .code(1)
+        .stderr(contains("no_such_db"))
+        .stderr(contains("hint: create the database").or(contains("hint: the database doesn't")));
+
+    let mut unknown = url::Url::parse(url).expect("parse url");
+    unknown.set_username("no_such_user").expect("set user");
+    Project::new(kind, unknown.as_str())
+        .run(&["setup"])
+        .code(1)
+        .stderr(contains("no_such_user"))
+        .stderr(contains("hint: check the user and password"));
+}
+
 /// `failure` is what the database says about inserting into a missing column.
 fn end_to_end(kind: &str, url: &str, failure: &[&str]) {
     let project = Project::new(kind, url);
+    connection_errors_have_hints(kind, url);
 
     // Reset what a failed run left behind.
     project.run(&["apply", "--down", "--all"]).success();

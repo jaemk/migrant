@@ -20,8 +20,10 @@ use syn::{parse_macro_input, LitStr};
 /// and an optional `down.sql`), ordered by tag like `discover_migrations`. The SQL
 /// is embedded with `include_str!`, and `-- migrant:no-transaction` and
 /// `-- migrant:repeatable` directives in it apply as they do for files read at
-/// runtime. A missing directory, a misnamed migration directory, a missing
-/// `up.sql`, or a `.sql` file outside a migration directory is a compile error.
+/// runtime. A missing directory, a misnamed migration directory or one whose
+/// timestamp is not a date and time, a missing `up.sql`, a repeatable migration
+/// with SQL in its `down.sql`, or a `.sql` file outside a migration directory is
+/// a compile error.
 ///
 /// ```rust,ignore
 /// let config = migrant_lib::Config::with_settings(settings)
@@ -238,7 +240,8 @@ fn is_valid_full_tag(tag: &str) -> bool {
     }
 }
 
-/// Calendar and clock validation matching `migrant_lib::stamp::is_valid`
+/// Whether `s` is a 14-digit `YYYYMMDDhhmmss` stamp naming a valid UTC date and
+/// time, as `migrant_lib` validates one
 fn is_valid_stamp(s: &str) -> bool {
     if s.len() != 14 || !s.bytes().all(|b| b.is_ascii_digit()) {
         return false;
@@ -260,6 +263,8 @@ fn is_valid_stamp(s: &str) -> bool {
         && second <= 60
 }
 
+/// Whether `sql` has the `-- migrant:repeatable` directive, as `migrant_lib`
+/// reads it
 fn sql_declares_repeatable(sql: &str) -> bool {
     sql.strip_prefix('\u{feff}')
         .unwrap_or(sql)
