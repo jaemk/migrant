@@ -36,7 +36,8 @@ cargo install migrant --version 1.0.0-rc.10 --features 'postgres sqlite mysql up
 
 Note that a `cargo install` without the `update` feature cannot self-update. On
 Linux the `postgres` and `mysql` features need the OpenSSL headers (`libssl-dev`)
-unless `vendored-openssl` is enabled too. The `sqlite` feature bundles SQLite.
+unless `vendored-openssl` is enabled too. `postgres-rustls` and `mysql-rustls`, in
+place of them, use rustls instead of OpenSSL. The `sqlite` feature bundles SQLite.
 
 ## Docker
 

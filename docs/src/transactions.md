@@ -61,7 +61,8 @@ Rules:
   migration, the embedded string for an embedded migration. Put it only in the
   direction that needs it.
 - Matched case-insensitively as the first token of a `--` comment, so a trailing
-  note is allowed: `-- migrant:no-transaction (enum add)`.
+  note is allowed: `-- migrant:no-transaction (enum add)`. An unknown directive,
+  such as `-- migrant:no-transactions`, fails the migration before its SQL runs.
 - A directive in the SQL takes precedence over the builder flag below.
 - PostgreSQL runs several statements that are sent together as one transaction. Put
   a statement that refuses to run in one, such as `create index concurrently`, in a

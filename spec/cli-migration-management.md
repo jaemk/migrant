@@ -71,7 +71,8 @@ applies every migration. Down-migrations run in reverse application order.
 It fails before reverting anything when the plan of the down half fails, or for what would fail the
 up half: another applied migration that is missing or has changed, or a migration to apply whose
 `up.sql` is blank, unless `--allow-unknown-tags`, `--allow-checksum-mismatch`, or `--allow-empty-up`
-is given. With `--all` the last includes pending migrations. With nothing applied it prints
+is given, or one that `FileMigration::validate()` rejects (MIGTYPE-18). With `--all` the last two include
+pending migrations. With nothing applied it prints
 `Nothing to redo`. Coverage:
 `redo_applies_what_it_reverted`, `redo_reverts_nothing_when_it_could_not_apply_it_again`.
 
@@ -148,9 +149,9 @@ Coverage: `runs_print_json`.
 `migrant check [DIR]` validates the migrations in DIR, or in the configured migration location,
 without connecting to a database. With DIR it reads no settings file. It fails with status 1 for a
 missing directory, for the first error of discovery (MIGTYPE-12), and after listing every migration
-that has a blank `up.sql`, a file that can't be read as UTF-8, or a repeatable declaration that is
-rejected (REPEAT-7). A blank `down.sql` is a warning. Coverage:
-`check_validates_migration_files_without_a_database`.
+that has a blank `up.sql` or that `FileMigration::validate()` rejects (MIGTYPE-18): a file that can't be
+read as UTF-8, an unknown directive, or a repeatable declaration that is rejected (REPEAT-7).
+A blank `down.sql` is a warning. Coverage: `check_validates_migration_files_without_a_database`.
 
 ## CLIMIG-17
 

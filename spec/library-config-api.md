@@ -6,7 +6,9 @@ CLI-compatible tag mode.
 ## LIBRAR-1
 
 `Config::from_settings_file(path)` loads configuration from a `Migrant.toml` file.
-`search_for_settings_file(dir)` locates one by walking parent directories.
+`search_for_settings_file(dir)` locates one by walking parent directories. A relative `path` is
+resolved when it is loaded, so the paths that the `Config` returns are absolute and don't change
+with the current directory. Coverage: `a_relative_settings_path_gives_absolute_paths`.
 
 ## LIBRAR-2
 
@@ -56,7 +58,7 @@ running `setup` belong to the `migrant init` command.
 0.x free function `migrant_lib::new`) generate a new migration file pair (or a single up file for
 a repeatable migration) and return a `NewMigration`, with `dir()`, `up_path()`, and `down_path()`
 accessors, instead of `()`. A migration directory that already exists (the same tag twice in one
-second) is `Error::Migration`, and its files are left alone. Status queries are also `Config` methods:
+second) is `Error::Migration`, and its files are left alone. An io error names the path. Status queries are also `Config` methods:
 `Config::migration_statuses()` and `Config::pending_migrations()`. None of these are free
 functions.
 

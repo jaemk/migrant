@@ -19,7 +19,7 @@ FileMigration::with_tag("create-users")
 ```
 
 The files must exist at runtime; relative paths resolve from the working
-directory.
+directory. `validate()` checks them without a database, e.g. in a test.
 
 ## EmbeddedMigration
 

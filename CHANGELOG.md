@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+### Changed
+- `apply` fails at a migration with an unknown `-- migrant:` directive, e.g. the misspelled
+  `-- migrant:no-transactions`, before running its SQL. It was ignored. `check` reports it, and `redo`
+  reverts nothing for one in an `up.sql` or `down.sql` that it would run
+- An error from creating or reading a file or directory of the migrations names it
+
+### Fixed
+- `shell` works with `mysqlsh` when the `database_url` or `database_params` have a parameter that it
+  doesn't know, e.g. `tcp_connect_timeout_ms`
+- `shell` connects both mysql clients through the `socket` parameter
+- Find `up.sql` and `down.sql` with the extension in uppercase, which were ignored
+
 ## [1.0.0-rc.10]
 ### Changed
 - Update `migrant_lib` to 1.0.0-rc.10. See the migrant_lib changelog

@@ -1031,8 +1031,9 @@ fn assert_free_lock_applies_within_timeout(settings: &Settings) {
 }
 
 /// LOCK-2: a run waits for the lock for longer than its session lets a statement
-/// take, which `limit_statements` sets to a fraction of a second. `release` frees
-/// the lock that the caller holds.
+/// take, which `limit_statements` sets to 2 seconds: less than the wait, and enough
+/// for the run's own statements on a busy machine. `release` frees the lock that
+/// the caller holds.
 fn assert_wait_outlasts_a_statement_limit(
     settings: &Settings,
     limit_statements: impl FnOnce(&Config),
@@ -1044,7 +1045,7 @@ fn assert_wait_outlasts_a_statement_limit(
     let (tx, rx) = std::sync::mpsc::channel();
     let runner = config.clone();
     std::thread::spawn(move || tx.send(Migrator::with_config(&runner).apply()));
-    let early = rx.recv_timeout(std::time::Duration::from_millis(1500));
+    let early = rx.recv_timeout(std::time::Duration::from_secs(3));
     assert!(early.is_err(), "must still be waiting: {early:?}");
     release();
     let report = rx
@@ -1075,7 +1076,7 @@ fn assert_pg_lock_timeout(conn_str: &str, settings: &Settings) {
             config
                 .with_postgres_client(|client| {
                     Ok(client
-                        .batch_execute("set statement_timeout = 500; set lock_timeout = 300")?)
+                        .batch_execute("set statement_timeout = 2000; set lock_timeout = 2000")?)
                 })
                 .unwrap()
         },
@@ -1114,8 +1115,8 @@ fn assert_mysql_lock_timeout(conn_str: &str, settings: &Settings) {
             config
                 .with_mysql_conn(|conn| {
                     // mysql's name for it, and mariadb's
-                    conn.query_drop("set max_execution_time = 500")
-                        .or_else(|_| conn.query_drop("set max_statement_time = 0.5"))?;
+                    conn.query_drop("set max_execution_time = 2000")
+                        .or_else(|_| conn.query_drop("set max_statement_time = 2"))?;
                     Ok(())
                 })
                 .unwrap()

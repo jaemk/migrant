@@ -82,8 +82,8 @@ command.
 : Check the migration files without connecting to a database, e.g. in CI for a
   pull request. It fails for anything that would make a run fail before its SQL
   does (a misnamed directory, a missing `up.sql`, a `.sql` file in the wrong
-  place, a file that isn't UTF-8, a repeatable migration with a `down.sql`) and
-  for a blank `up.sql`. A blank `down.sql` is a warning. `DIR` is the migrations
+  place, a file that isn't UTF-8, an unknown `-- migrant:` directive, a repeatable
+  migration with a `down.sql`) and for a blank `up.sql`. A blank `down.sql` is a warning. `DIR` is the migrations
   directory to check, and then no `Migrant.toml` or `env:VAR` it refers to is
   needed. To compare with a database use `status --check`.
 
@@ -122,8 +122,8 @@ See [Troubleshooting](troubleshooting.md) for what to do about each one.
 : Revert the latest migration and apply it again, while you are still writing it.
   Other pending migrations stay pending. `--all` reverts every applied migration
   and then applies every migration. It reverts nothing when another applied
-  migration has changed or is missing, or an `up.sql` it would apply is blank,
-  since it could not finish. Takes the
+  migration has changed or is missing, or a migration it would apply has a blank
+  `up.sql` or an unknown directive, since it could not finish. Takes the
   `--format`, `--force`, `--rerun-repeatable`, `--lock-timeout`, `--no-sync`, and
   `--allow-*` options of `apply`. Repeatable migrations are not reverted, which it
   prints a note about, and one is only run again when its SQL changed or with

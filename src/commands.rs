@@ -211,22 +211,25 @@ impl RedoCheck {
             )
             .into());
         }
-        if self.allow_empty_up {
-            return Ok(());
-        }
         let migrations = migrant_lib::discover_migrations(config.migration_location()?)?;
-        let blank = migrations.iter().find(|m| {
-            !m.defines_up() && (self.all || self.reverting.iter().any(|tag| tag == m.tag()))
-        });
-        match blank {
-            Some(migration) => Err(format!(
-                "Nothing was reverted, because the up.sql of `{}` is blank. Write it (a comment \
-                 is enough if there is nothing to run), or pass `--allow-empty-up` to redo anyway",
-                migration.tag()
-            )
-            .into()),
-            None => Ok(()),
+        let applying = migrations
+            .iter()
+            .filter(|m| self.all || self.reverting.iter().any(|tag| tag == m.tag()));
+        for migration in applying {
+            if !self.allow_empty_up && !migration.defines_up() {
+                return Err(format!(
+                    "Nothing was reverted, because the up.sql of `{}` is blank. Write it (a \
+                     comment is enough if there is nothing to run), or pass `--allow-empty-up` to \
+                     redo anyway",
+                    migration.tag()
+                )
+                .into());
+            }
+            migration
+                .validate()
+                .map_err(|e| format!("Nothing was reverted. {}", e))?;
         }
+        Ok(())
     }
 }
 
@@ -405,7 +408,7 @@ pub fn check(dir: &Path, quiet: bool) -> Result<()> {
     let migrations = migrant_lib::discover_migrations(dir)?;
     let mut invalid = 0;
     for migration in &migrations {
-        let problems = check_migration(migration)?;
+        let problems = check_migration(migration);
         for problem in &problems {
             log::error!("{}", problem);
         }
@@ -430,46 +433,28 @@ pub fn check(dir: &Path, quiet: bool) -> Result<()> {
     Ok(())
 }
 
-/// Whether the file at `path` holds only whitespace
-fn is_blank_file(path: &Path) -> std::result::Result<bool, String> {
-    let sql = fs::read_to_string(path).map_err(|e| format!("{}: {}", path.display(), e))?;
-    let sql = sql.strip_prefix('\u{feff}').unwrap_or(&sql);
-    Ok(sql.trim().is_empty())
-}
-
-fn check_migration(migration: &FileMigration) -> Result<Vec<String>> {
+fn check_migration(migration: &FileMigration) -> Vec<String> {
     let mut problems = vec![];
-    if let Some(up) = migration.up_path() {
-        match is_blank_file(up) {
-            Ok(true) => problems.push(format!(
-                "{} is blank. A comment is enough if there is nothing to run",
-                up.display()
-            )),
-            Ok(false) => {}
-            Err(e) => problems.push(e),
-        }
+    // A file that can't be read is not blank, and `validate` reports it.
+    if let Some(up) = migration.up_path().filter(|_| !migration.defines_up()) {
+        problems.push(format!(
+            "{} is blank. A comment is enough if there is nothing to run",
+            up.display()
+        ));
     }
     if let Some(down) = migration.down_path() {
-        match is_blank_file(down) {
-            Ok(true) if !migration.is_repeatable() => log::warn!(
+        if !migration.defines_down() && !migration.is_repeatable() {
+            log::warn!(
                 "{} is blank, so reverting the migration needs `--allow-empty-down`. A comment \
                  is enough if there is nothing to undo",
                 down.display()
-            ),
-            Ok(_) => {}
-            Err(e) => problems.push(e),
+            );
         }
     }
-    // Registering it checks the rules for repeatable migrations. The settings
-    // are not used.
-    let settings = Settings::configure_sqlite().memory().build()?;
-    if let Err(e) = Config::with_settings(settings)
-        .use_cli_compatible_tags(true)
-        .use_migrations([migration.clone().boxed()])
-    {
+    if let Err(e) = migration.validate() {
         problems.push(e.to_string());
     }
-    Ok(problems)
+    problems
 }
 
 /// Write a `Migrant.toml` to `dir`, which must not have one.
@@ -801,6 +786,20 @@ fn build_shell_command(config: &Config, mysqlsh_available: bool) -> Result<Shell
     if let Some(ref path) = ssl_cert_file {
         mysql_tls_args.push(format!("--ssl-ca={}", path));
     }
+    let mut mysql_args = mysql_tls_args;
+    if config.database_type() == DbKind::MySql {
+        // The parameters are the driver's. `mysqlsh` fails on one it doesn't
+        // know, and the ssl mode is an argument already.
+        url.set_query(None);
+        let mut params = config.settings().database_params();
+        if let Some((_, socket)) = params.find(|(key, _)| *key == "socket") {
+            // The clients only use a socket for this host.
+            url.set_host(Some("localhost"))?;
+            url.set_port(None)
+                .map_err(|_| "Unable to strip port from database connection string")?;
+            mysql_args.push(format!("--socket={}", socket));
+        }
+    }
     match config.database_type() {
         // psql reads the password from `PGPASSWORD`.
         DbKind::Postgres => {
@@ -822,7 +821,7 @@ fn build_shell_command(config: &Config, mysqlsh_available: bool) -> Result<Shell
             program: "mysqlsh".to_string(),
             args: ["--sql".to_string(), "--uri".to_string(), url.to_string()]
                 .into_iter()
-                .chain(mysql_tls_args)
+                .chain(mysql_args)
                 .collect(),
             envs: password_env("MYSQL_PWD"),
         }),
@@ -845,7 +844,7 @@ fn build_shell_command(config: &Config, mysqlsh_available: bool) -> Result<Shell
                 decode(url.path().trim_start_matches('/'))?,
             ]
             .into_iter()
-            .chain(mysql_tls_args)
+            .chain(mysql_args)
             .collect(),
             envs: password_env("MYSQL_PWD"),
         }),
@@ -1079,6 +1078,34 @@ mod tests {
         assert_eq!(spec.args[..2], ["-h", "::1"]);
         let spec = build_shell_command(&config, true).unwrap();
         assert_eq!(spec.args[2], "mysql://me@[::1]:3306/app");
+    }
+
+    // SHELL-3
+    #[test]
+    fn mysql_shells_get_the_socket_and_no_driver_parameters() {
+        let args = |params: &str, mysqlsh: bool| {
+            let url = format!("mysql://me@db:3307/app?{params}");
+            let config = Config::with_settings(Settings::from_url(&url).unwrap());
+            build_shell_command(&config, mysqlsh).unwrap().args
+        };
+        let params = "sslmode=required&tcp_connect_timeout_ms=1000";
+        assert_eq!(
+            args(params, true),
+            [
+                "--sql",
+                "--uri",
+                "mysql://me@db:3307/app",
+                "--ssl-mode=REQUIRED"
+            ]
+        );
+        let params = "socket=%2Ftmp%2Fmy%20sql.sock";
+        assert_eq!(
+            args(params, true)[2..],
+            ["mysql://me@localhost/app", "--socket=/tmp/my sql.sock"]
+        );
+        let classic = args(params, false);
+        assert_eq!(classic[..2], ["-h", "localhost"]);
+        assert_eq!(classic.last().unwrap(), "--socket=/tmp/my sql.sock");
     }
 
     #[test]

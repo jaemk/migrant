@@ -474,6 +474,29 @@ fn file_migration_reads_no_transaction_directive() {
     assert!(applied_tags(&config).is_empty());
 }
 
+// MIGTYPE-18
+#[test]
+fn an_unknown_directive_fails_before_the_sql_runs() {
+    let typo = "-- migrant:no-transactions\ncreate table made (x integer);";
+    let dir = tempfile::tempdir().unwrap();
+    let up = dir.path().join("up.sql");
+    std::fs::write(&up, typo).unwrap();
+    for migration in [
+        EmbeddedMigration::with_tag("typo").up(typo).boxed(),
+        FileMigration::with_tag("typo").up(&up).boxed(),
+    ] {
+        let settings = Settings::configure_sqlite().memory().build().unwrap();
+        let config = Config::with_settings(settings)
+            .use_migrations([migration])
+            .unwrap();
+        let err = Migrator::with_config(&config).apply().unwrap_err();
+        assert_eq!(err.tag(), Some("typo"));
+        assert!(err.to_string().contains("unknown directive"), "{err}");
+        assert!(!table_exists(&config, "made"));
+        assert!(applied_tags(&config.reload().unwrap()).is_empty());
+    }
+}
+
 #[test]
 fn file_database_end_to_end() {
     let dir = tempfile::tempdir().unwrap();
