@@ -3074,6 +3074,112 @@ fn a_custom_migratable_executes_sql_in_the_migrators_transaction() {
     assert!(table_exists(&config, "made"));
     assert!(!table_exists(&config, "unmade"));
     assert_eq!(applied_tags(&config), ["made"]);
+
+    let custom = Templated {
+        table: "made".to_string(),
+        fail: false,
+    };
+    for direction in [Direction::Up, Direction::Down] {
+        assert_eq!(custom.description(direction), "made");
+        assert!(custom.use_transaction(direction));
+    }
+}
+
+/// Each direction of a `FileMigration` runs its own file, in a transaction by
+/// default, and is described by the file's path.
+#[test]
+fn file_migration_applies_and_reverts() {
+    use std::sync::{Arc, Mutex};
+
+    let dir = tempfile::tempdir().unwrap();
+    let up = dir.path().join("up.sql");
+    let down = dir.path().join("down.sql");
+    std::fs::write(&up, "create table filed (x integer);").unwrap();
+    std::fs::write(&down, "drop table filed;").unwrap();
+    let migration = FileMigration::with_tag("filed").up(&up).down(&down);
+    let opted_out = migration.clone().no_transaction();
+    for direction in [Direction::Up, Direction::Down] {
+        assert!(migration.use_transaction(direction));
+        assert!(!opted_out.use_transaction(direction));
+    }
+
+    let config = memory_config(&[migration.boxed()]);
+    for (direction, path) in [(Direction::Up, &up), (Direction::Down, &down)] {
+        let described = Arc::new(Mutex::new(String::new()));
+        let seen = described.clone();
+        let report = Migrator::with_config(&config)
+            .direction(direction)
+            .on_progress(move |progress| {
+                if let migrant_lib::Progress::Started { description, .. } = progress {
+                    *seen.lock().unwrap() = description.to_string();
+                }
+            })
+            .apply()
+            .unwrap();
+        assert_eq!(report.tags(), ["filed"]);
+        assert_eq!(*described.lock().unwrap(), format!("{path:?}"));
+        assert_eq!(table_exists(&config, "filed"), direction == Direction::Up);
+    }
+}
+
+/// A function migration can open its own connection from what `ConnConfig` says
+/// about the database.
+#[test]
+fn conn_config_has_the_database_path() {
+    fn check(conn: ConnConfig) -> Result<(), BoxError> {
+        let path = conn.database_path()?;
+        if path.is_absolute() && path == conn.config().database_path()? {
+            return Ok(());
+        }
+        Err(format!("unexpected path: {path:?}").into())
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let migrations = [FnMigration::with_tag("path").up(check).boxed()];
+    let config = file_config(&dir.path().join("app.db"), &migrations);
+    let report = Migrator::with_config(&config).apply().unwrap();
+    assert_eq!(report.tags(), ["path"]);
+}
+
+/// What a run and the database say about each migration it applied
+#[test]
+fn entries_and_applied_migrations_describe_each_migration() {
+    fn slow(_: ConnConfig) -> Result<(), BoxError> {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        Ok(())
+    }
+    let config = memory_config(&[
+        FnMigration::with_tag("slow").up(slow).boxed(),
+        EmbeddedMigration::with_tag("seed")
+            .up("select 1;")
+            .repeatable()
+            .boxed(),
+    ]);
+    let run = || {
+        let reruns = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+        let seen = reruns.clone();
+        let report = Migrator::with_config(&config)
+            .rerun_repeatable(true)
+            .on_progress(move |progress| {
+                if let migrant_lib::Progress::Started { tag, rerun, .. } = progress {
+                    seen.lock().unwrap().push((tag.to_string(), *rerun));
+                }
+            })
+            .apply()
+            .unwrap();
+        let reruns = reruns.lock().unwrap().clone();
+        (report, reruns)
+    };
+    let (report, reruns) = run();
+    assert_eq!(reruns, [("slow".into(), false), ("seed".into(), false)]);
+    let entries = report.entries();
+    assert!(entries[0].duration() >= std::time::Duration::from_millis(20));
+    assert_eq!([false, true], [0, 1].map(|i| entries[i].repeatable()));
+    assert!(entries.iter().all(|e| !e.outcome().is_failure()));
+    assert_eq!(run().1, [("seed".into(), true)]);
+
+    let applied = config.applied_migrations().unwrap();
+    assert_eq!([false, true], [0, 1].map(|i| applied[i].repeatable()));
+    assert!(applied.iter().all(|m| m.applied_at().is_some()));
 }
 
 /// A run reads each migration's tag and checksum a bounded number of times,

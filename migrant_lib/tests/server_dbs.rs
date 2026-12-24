@@ -385,6 +385,14 @@ fn postgres_end_to_end() {
     // lock-timeout phase, also against the same database
     assert_pg_lock_timeout(&conn_str, &settings);
     drop_pg_migration_table(&conn_str);
+    // lock-release and lost-connection phases, also against the same database
+    assert_lock_ends_with_the_run(&settings);
+    drop_pg_migration_table(&conn_str);
+    assert_lost_connection_ends_the_run(
+        &settings,
+        "select pg_terminate_backend(pg_backend_pid());",
+    );
+    drop_pg_migration_table(&conn_str);
     // checksum-drift phase, also against the same database
     assert_checksum_drift_detected(&settings);
     assert_sql_without_statements_runs(&settings);
@@ -1030,6 +1038,60 @@ fn assert_free_lock_applies_within_timeout(settings: &Settings) {
     assert_eq!(report.tags(), ["lock-probe"]);
 }
 
+/// LOCK-2: the lock is free for another session once a run ends, whether it
+/// succeeded or failed, while the `Config` that ran keeps its connection.
+fn assert_lock_ends_with_the_run(settings: &Settings) {
+    let other = lock_probe_config(settings);
+    let run_other = |direction| {
+        Migrator::with_config(&other)
+            .direction(direction)
+            .lock_timeout(std::time::Duration::from_secs(5))
+            .apply()
+            .unwrap()
+    };
+    let config = lock_probe_config(settings);
+    Migrator::with_config(&config).apply().unwrap();
+    assert_eq!(run_other(Direction::Down).tags(), ["lock-probe"]);
+
+    let failing = config
+        .clone()
+        .use_migrations(&[EmbeddedMigration::with_tag("lock-probe")
+            .up("select * from does_not_exist;")
+            .boxed()])
+        .unwrap();
+    let err = Migrator::with_config(&failing).apply().unwrap_err();
+    assert!(err.is_migration_failed(), "{err:?}");
+    assert_eq!(run_other(Direction::Up).tags(), ["lock-probe"]);
+    run_other(Direction::Down);
+}
+
+/// LOCK-6: a run whose connection dies has lost the lock, so it ends there even
+/// if a `force` mode would continue past the failure. `kill` is SQL that ends its
+/// own session.
+fn assert_lost_connection_ends_the_run(settings: &Settings, kill: &'static str) {
+    let config = Config::with_settings(settings.clone())
+        .use_migrations(&[
+            EmbeddedMigration::with_tag("kill").up(kill).boxed(),
+            EmbeddedMigration::with_tag("after").up("select 1;").boxed(),
+        ])
+        .unwrap();
+    for force in [ForceMode::AcceptFailures, ForceMode::SkipFailures] {
+        let err = Migrator::with_config(&config)
+            .force(force)
+            .allow_out_of_order(true)
+            .apply()
+            .unwrap_err();
+        assert!(err.is_migration(), "{force}: {err:?}");
+        assert!(
+            err.to_string().contains("connection was lost mid-run"),
+            "{force}: {err}"
+        );
+        // The next use connects again.
+        let applied = config.applied_migrations().unwrap();
+        assert!(applied.is_empty(), "{force}: {applied:?}");
+    }
+}
+
 /// LOCK-2: a run waits for the lock for longer than its session lets a statement
 /// take, which `limit_statements` sets to 2 seconds: less than the wait, and enough
 /// for the run's own statements on a busy machine. `release` frees the lock that
@@ -1345,6 +1407,11 @@ fn mysql_end_to_end() {
     drop_mysql_migration_table(&conn_str);
     // lock-timeout phase, also against the same database
     assert_mysql_lock_timeout(&conn_str, &settings);
+    drop_mysql_migration_table(&conn_str);
+    // lock-release and lost-connection phases, also against the same database
+    assert_lock_ends_with_the_run(&settings);
+    drop_mysql_migration_table(&conn_str);
+    assert_lost_connection_ends_the_run(&settings, "kill connection_id();");
     drop_mysql_migration_table(&conn_str);
     // checksum-drift phase, also against the same database
     assert_checksum_drift_detected(&settings);

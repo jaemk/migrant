@@ -1848,6 +1848,14 @@ mod tests {
 
     #[test]
     fn force_mode_parses_and_rejects_unknown_modes_as_config_errors() {
+        for (name, mode) in [
+            ("off", ForceMode::Off),
+            ("accept-failures", ForceMode::AcceptFailures),
+            ("skip-failures", ForceMode::SkipFailures),
+        ] {
+            assert_eq!(name.parse::<ForceMode>().unwrap(), mode);
+            assert_eq!(mode.to_string(), name);
+        }
         assert_eq!(
             "Skip-Failures".parse::<ForceMode>().unwrap(),
             ForceMode::SkipFailures

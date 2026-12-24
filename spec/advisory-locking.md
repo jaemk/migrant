@@ -97,7 +97,8 @@ Coverage: LOCK-4: `concurrent_runs_on_one_file_apply_each_migration_once`,
 `a_migration_holds_the_write_lock_from_its_start` in `migrant_lib/tests/sqlite.rs`. LOCK-9: `lock_key_identifies_the_table` and `lock_is_per_table` in `pg.rs`,
 `lock_name_identifies_the_database_and_table` and `lock_is_per_database_and_table` in
 `mysql.rs`. The mysql tests run against MySQL and MariaDB. LOCK-2:
-`assert_wait_outlasts_a_statement_limit` in `migrant_lib/tests/server_dbs.rs`. LOCK-8: the lock-timeout phases of `migrant_lib/tests/server_dbs.rs` (a lock held
+`assert_wait_outlasts_a_statement_limit` and `assert_lock_ends_with_the_run` in
+`migrant_lib/tests/server_dbs.rs`. LOCK-6: `assert_lost_connection_ends_the_run` there. LOCK-8: the lock-timeout phases of `migrant_lib/tests/server_dbs.rs` (a lock held
 by another session times out, a free one is taken), `lock_timeout_bounds_the_wait_for_a_locked_database`
 in `tests/sqlite.rs`, and `apply_lock_timeout_parses_and_conflicts_with_no_sync` in
 `tests/migrant.rs`. Others: `migrant_lib/src/drivers/pg.rs`, `mysql.rs` (`advisory_lock`, gated on
