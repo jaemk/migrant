@@ -1,12 +1,13 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.0-rc.12]
 ### Added
 - `redo --step N` reverts the latest N migrations and applies them again
 - `redo --dry-run` prints what it would revert and apply
 - `--format json` for `check` and `repair`
 
 ### Changed
+- Update `migrant_lib` to 1.0.0-rc.12. See the migrant_lib changelog
 - Update the dependencies that the release binaries and the Docker image are built with. Earlier ones
   were built with versions of `ctutils`, `h2`, `libz-sys`, `serde_json`, `url`, and
   `webpki-root-certs` that have RustSec advisories
