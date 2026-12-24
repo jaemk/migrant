@@ -19,12 +19,16 @@ async fn sqlite_applies_and_reverts_from_a_runtime_thread() {
     assert!(config.setup_async().await.unwrap());
     let plan = Migrator::with_config(&config).plan_async().await.unwrap();
     assert_eq!(plan.tags(), ["async-create-widgets"]);
+    let pending = config.pending_migrations_async().await.unwrap();
+    assert_eq!(pending, ["async-create-widgets"]);
 
     let report = Migrator::with_config(&config).apply_async().await.unwrap();
     assert_eq!(report.tags(), ["async-create-widgets"]);
     // Reloading keeps the in-memory database.
     let config = config.reload_async().await.unwrap();
     assert!(config.migration_statuses_async().await.unwrap()[0].applied());
+    let applied = config.applied_migrations_async().await.unwrap();
+    assert_eq!(applied[0].tag(), "async-create-widgets");
 
     // The applied migration is gone.
     let empty = config.clone().use_migrations([]).unwrap();

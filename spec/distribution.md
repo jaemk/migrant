@@ -18,5 +18,11 @@ aarch64), and Windows (x86_64) via CI workflows. The GitHub release has their sh
 
 The `vendored-openssl` cargo feature statically links OpenSSL for portable builds.
 
+## DISTRI-4
+
+The release binaries and the image are built with the versions in `Cargo.lock`. The `audit` workflow
+checks them against the RustSec advisories every week, and when they change.
+
 Coverage: exercised by CI build workflows, not by repo tests. A pull request that changes the
-release workflow or `docker/` builds and runs the binaries and the image without publishing them.
+release workflow, `docker/`, or `Cargo.lock` builds and runs the binaries and the image without
+publishing them.

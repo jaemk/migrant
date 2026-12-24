@@ -49,6 +49,8 @@ Remember to update the changelog!
 
 ## Releasing
 
+- Run `cargo update` and `cargo audit` first: the release binaries and the Docker image are built with
+  the versions in `Cargo.lock`. The `audit` workflow checks them every week
 - `lib-v<version>` tags publish `migrant_macros` and then `migrant_lib` to crates.io. The two
   share a version: bump `migrant_macros/Cargo.toml` and the exact `migrant_macros` pin in
   `migrant_lib/Cargo.toml` with `migrant_lib`'s version

@@ -264,3 +264,13 @@ and a function migration with `ConnConfig::with_sqlite_connection`.
 
 See the [examples](https://github.com/jaemk/migrant/tree/main/migrant_lib/examples)
 for complete programs.
+
+## Compatibility
+
+`migrant_lib` follows semantic versioning:
+
+- An incompatible version of `rusqlite`, `postgres`, or `mysql` is a major release, since the API has
+  their types.
+- A higher minimum Rust version (now 1.89) is a minor release.
+- The text of error messages and logs can change in any release. Match on `Error`, or use its `is_*`
+  predicates.

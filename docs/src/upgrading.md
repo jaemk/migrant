@@ -34,6 +34,8 @@ added with a new migration.
 
 ## CLI
 
+- `self update` in a 0.x binary can't update to 1.0, and fails on the version `cli-v1.0.0`.
+  [Download](install.md#binary-releases) the new binary once.
 - `apply` applies every pending migration. `--step N` limits a run, and
   `--all` runs every remaining one in either direction. `apply --down` still
   reverts one migration by default; `apply --down --all` reverts everything.

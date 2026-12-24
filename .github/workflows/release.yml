@@ -16,8 +16,8 @@ name: release
 #
 # crates.io publishes come last in each run because they cannot be undone.
 #
-# A pull request that changes the release files only builds the binaries and the
-# Docker image, and runs them.
+# A pull request that changes the release files or the locked dependencies only
+# builds the binaries and the Docker image, and runs them.
 on:
   push:
     tags:
@@ -27,6 +27,7 @@ on:
     paths:
       - ".github/workflows/release.yml"
       - "docker/**"
+      - "Cargo.lock"
 
 env:
   CARGO_TERM_COLOR: always
