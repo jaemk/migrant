@@ -140,6 +140,8 @@ only the most recently applied one, the same as `migrant apply`.
 run when it is the latest applied one. `.only(["add-email"])` runs just the named
 migrations, also out of order. `.plan()` in place of `.apply()` returns
 the `Report` the run would produce without running or recording anything.
+`.plan_after(&report)` does so as if the run of an earlier plan had been made, e.g.
+to show what a `Down` run and the `Up` run after it would do.
 
 A run fails with `Error::EmptyUp` or `Error::EmptyDown` at a migration that has
 nothing to run in its direction (no SQL or function, or blank SQL).
@@ -187,7 +189,7 @@ let report = Migrator::with_config(&config).apply_async().await?;
 # }
 ```
 
-- `Migrator`: `apply_async`, `plan_async`, `repair_async`
+- `Migrator`: `apply_async`, `plan_async`, `plan_after_async`, `repair_async`
 - `Config`: `setup_async`, `reload_async`, `check_async`, `repairs_async`,
   `migration_statuses_async`, `applied_migrations_async`,
   `pending_migrations_async`
@@ -217,6 +219,55 @@ let users: i64 = config.with_postgres_client(|client| {
 They return `Result<T, BoxError>`, and `Error::Config` for a different database.
 The `Config` can't be used to reach the database inside the closure. When the
 closure fails, a transaction it left open on postgres or mysql is rolled back.
+
+## Connecting yourself
+
+`Config::connect_sqlite_with`, `connect_postgres_with`, and `connect_mysql_with`
+take a function that makes the connection, for what the settings can't describe,
+e.g. another TLS setup, a role, or a schema for each test:
+
+```rust,no_run
+# fn run(settings: migrant_lib::Settings, url: String) -> migrant_lib::Result<()> {
+use migrant_lib::postgres::{Client, NoTls};
+
+let config = migrant_lib::Config::with_settings(settings).connect_postgres_with(move || {
+    let mut client = Client::connect(&url, NoTls)?;
+    client.batch_execute("create schema if not exists test_1; set search_path to test_1")?;
+    Ok(client)
+})?;
+# let _ = config;
+# Ok(())
+# }
+```
+
+It is called whenever the `Config` has to connect: on first use, after the
+connection was lost, and after an async method closed it. The settings still say
+which kind of database it is, where the migrations are, and which table records
+them. A function migration that connects with its `ConnConfig`'s connect string uses
+the settings too, not the function.
+
+To run on a connection that you have, return it once, and take it back after:
+
+```rust,no_run
+# fn run(
+#     settings: migrant_lib::Settings,
+#     client: migrant_lib::postgres::Client,
+# ) -> migrant_lib::Result<()> {
+let mut client = Some(client);
+let config = migrant_lib::Config::with_settings(settings)
+    .connect_postgres_with(move || client.take().ok_or("the connection was lost".into()))?;
+migrant_lib::Migrator::with_config(&config).apply()?;
+let client = config.take_postgres_client()?;
+# let _ = client;
+# Ok(())
+# }
+```
+
+`take_mysql_conn` does the same for MySQL. On SQLite, `Config::sqlite_connection`
+shares the connection. One with a transaction open is `Error::Config`, as is a
+MySQL one without a default database. On MySQL `autocommit` is turned on, and
+stays on. An async method closes the connection, so there is none to take back
+after one.
 
 ## Serialization
 

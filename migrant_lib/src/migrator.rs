@@ -284,6 +284,16 @@ impl Report {
     }
 }
 
+/// Whether a run is made or only planned
+#[derive(Debug, Clone, Copy)]
+enum Mode<'a> {
+    Apply,
+    /// Plan it, as if the run `after` reports had been made
+    Plan {
+        after: Option<&'a Report>,
+    },
+}
+
 /// Outcome of attempting the next migration in a run.
 enum Step {
     /// A migration was attempted
@@ -813,7 +823,7 @@ impl Migrator {
     /// panics with "Cannot start a runtime from within a runtime"; use
     /// `apply_async` (`tokio` feature) or `tokio::task::spawn_blocking` there.
     pub fn apply(&self) -> Result<Report> {
-        self.run(false)
+        self.run(Mode::Apply)
     }
 
     /// Preview what [`apply`](Self::apply) would do, without running or
@@ -835,7 +845,31 @@ impl Migrator {
     /// # }
     /// ```
     pub fn plan(&self) -> Result<Report> {
-        self.run(true)
+        self.run(Mode::Plan { after: None })
+    }
+
+    /// [`plan`](Self::plan) as if the run that `earlier` reports, usually a plan
+    /// itself, had been made.
+    ///
+    /// ```rust,no_run
+    /// # fn run(config: &migrant_lib::Config) -> migrant_lib::Result<()> {
+    /// use migrant_lib::{Direction, Migrator};
+    ///
+    /// // what reverting the latest migration and applying it again would run
+    /// let down = Migrator::with_config(config)
+    ///     .direction(Direction::Down)
+    ///     .plan()?;
+    /// let up = Migrator::with_config(config)
+    ///     .only(down.tags())
+    ///     .plan_after(&down)?;
+    /// # let _ = up;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn plan_after(&self, earlier: &Report) -> Result<Report> {
+        self.run(Mode::Plan {
+            after: Some(earlier),
+        })
     }
 
     /// Change the migrations table as `repairs` say, without running any
@@ -950,6 +984,20 @@ impl Migrator {
         .await
     }
 
+    /// [`plan_after`](Self::plan_after) on tokio's blocking thread pool, for
+    /// async code. A server database connection is closed before returning, as
+    /// with [`apply_async`](Self::apply_async).
+    #[cfg(feature = "tokio")]
+    pub async fn plan_after_async(self, earlier: &Report) -> Result<Report> {
+        let earlier = earlier.clone();
+        crate::blocking::run(move || {
+            let result = self.plan_after(&earlier);
+            self.config.close_server_connection();
+            result
+        })
+        .await
+    }
+
     /// [`repair`](Self::repair) on tokio's blocking thread pool, for async
     /// code. A server database connection is closed before returning, as with
     /// [`apply_async`](Self::apply_async).
@@ -980,7 +1028,8 @@ impl Migrator {
     /// Apply migrations until none remain or the step limit is reached. A
     /// `plan` run selects them the same way but only updates the in-memory
     /// applied state.
-    fn run(&self, plan: bool) -> Result<Report> {
+    fn run(&self, mode: Mode<'_>) -> Result<Report> {
+        let plan = matches!(mode, Mode::Plan { .. });
         let started = Instant::now();
         if self.force == ForceMode::SkipFailures && !self.allow_out_of_order {
             bail!(
@@ -1048,6 +1097,9 @@ impl Migrator {
         // a step reports the state as `Stale`.
         let migrations = ops::available_migrations(&config)?;
         let available = Available::new(&migrations);
+        if let Mode::Plan { after: Some(after) } = mode {
+            Self::note_run(&mut config, &available, after);
+        }
         if let Some(target) = &self.target {
             Self::check_target(self.direction, &available, &config.applied, target)?;
         }
@@ -1634,6 +1686,22 @@ impl Migrator {
         match self.direction {
             Direction::Up => config.note_applied(record.tag, record.checksum, record.repeatable),
             Direction::Down => config.note_reverted(record.tag),
+        }
+    }
+
+    /// Reflect every record that `report`'s run changed in `config`'s applied
+    /// state
+    fn note_run(config: &mut Config, available: &Available<'_>, report: &Report) {
+        for entry in report.entries.iter().filter(|e| e.outcome.is_recorded()) {
+            match report.direction {
+                Direction::Up => {
+                    let checksum = available
+                        .position(&entry.tag)
+                        .and_then(|i| available.checksums[i].as_deref());
+                    config.note_applied(&entry.tag, checksum, entry.repeatable);
+                }
+                Direction::Down => config.note_reverted(&entry.tag),
+            }
         }
     }
 

@@ -2330,6 +2330,28 @@ fn plan_lists_what_apply_would_run_without_running_it() {
     assert!(applied_tags(&config).contains(&"create-roles".to_string()));
 }
 
+// MIGRATOR-18
+#[test]
+fn plan_after_assumes_the_earlier_run() {
+    let config = abc_config();
+    let up = Migrator::with_config(&config);
+    let down = up.clone().direction(Direction::Down);
+
+    let applied = up.clone().step(2).plan().unwrap();
+    assert_eq!(down.plan_after(&applied).unwrap().tags(), ["b"]);
+    assert_eq!(up.plan_after(&applied).unwrap().tags(), ["c"]);
+    assert!(applied_tags(&config).is_empty());
+
+    // Also a run that was made, whose records are in the table already.
+    let applied = up.apply().unwrap();
+    assert!(up.plan_after(&applied).unwrap().is_empty());
+    let reverted = down.clone().step(2).plan().unwrap();
+    assert_eq!(up.plan_after(&reverted).unwrap().tags(), ["b", "c"]);
+    let only = up.clone().only(["c"]).plan_after(&reverted).unwrap();
+    assert_eq!(only.tags(), ["c"]);
+    assert_eq!(applied_tags(&config), ["a", "b", "c"]);
+}
+
 // LIBRAR-15, LIBRAR-16
 #[test]
 fn statuses_report_missing_and_out_of_order_migrations() {
@@ -2675,6 +2697,100 @@ fn a_config_lends_its_connection() {
         .with_sqlite_connection(|conn| Ok(conn.execute_batch("select nope")?))
         .unwrap_err();
     assert_eq!(1, user_count(&config));
+}
+
+// LIBRAR-20
+#[test]
+fn a_config_connects_with_the_applications_function() {
+    use migrant_lib::rusqlite::Connection;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let settings = Settings::configure_sqlite()
+        .database_path("/does/not/exist/unused.db")
+        .build()
+        .unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let connect = {
+        let calls = calls.clone();
+        move || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            let conn = Connection::open_in_memory()?;
+            conn.execute_batch("create table seeded (x integer);")?;
+            Ok(conn)
+        }
+    };
+    let original = migrations_config(&settings);
+    let config = original.clone().connect_sqlite_with(connect).unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "connects on first use");
+    assert_eq!(config.pending_migrations().unwrap().len(), 2);
+    Migrator::with_config(&config).apply().unwrap();
+    assert_eq!(1, user_count(&config));
+    assert!(table_exists(&config.reload().unwrap(), "seeded"));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    // The config it came from still uses its settings.
+    assert!(original.applied_migrations().unwrap().is_empty());
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    // A connection that is there already, which has to be out of a transaction.
+    let existing = |sql: &str| {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(sql).unwrap();
+        let mut conn = Some(conn);
+        migrations_config(&settings)
+            .connect_sqlite_with(move || conn.take().ok_or("used up".into()))
+            .unwrap()
+    };
+    let config = existing("create table before (x integer);");
+    Migrator::with_config(&config).apply().unwrap();
+    assert!(table_exists(&config, "before") && table_exists(&config, "users"));
+    let config = existing("begin; create table before (x integer);");
+    let err = Migrator::with_config(&config).apply().unwrap_err();
+    assert!(err.is_config(), "{err:?}");
+    assert!(err.to_string().contains("transaction open"), "{err}");
+    let err = Migrator::with_config(&config).apply().unwrap_err();
+    assert!(err.is_driver(), "{err:?}");
+    assert_eq!(err.to_string(), "used up");
+
+    let postgres = Settings::configure_postgres()
+        .database_name("app")
+        .database_user("app")
+        .build()
+        .unwrap();
+    let err = Config::with_settings(postgres)
+        .connect_sqlite_with(|| Ok(Connection::open_in_memory()?))
+        .unwrap_err();
+    assert!(err.is_config(), "{err:?}");
+}
+
+// LIBRAR-20
+#[test]
+fn reloading_changed_settings_connects_with_the_same_function() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Migrant.toml");
+    let write = |table: &str| {
+        let settings =
+            format!("database_url = \"sqlite:unused.db\"\nmigrations_table = \"{table}\"");
+        std::fs::write(&path, settings).unwrap();
+    };
+    write("first");
+    let db = dir.path().join("app.db");
+    let config = Config::from_settings_file(&path)
+        .unwrap()
+        .use_migrations([EmbeddedMigration::with_tag("a").up("select 1;").boxed()])
+        .unwrap()
+        .connect_sqlite_with(move || Ok(migrant_lib::rusqlite::Connection::open(&db)?))
+        .unwrap();
+    Migrator::with_config(&config).apply().unwrap();
+    write("second");
+    let reloaded = config.reload().unwrap();
+    Migrator::with_config(&reloaded).apply().unwrap();
+    assert!(table_exists(&reloaded, "first") && table_exists(&reloaded, "second"));
+    assert!(!dir.path().join("unused.db").exists());
+
+    std::fs::write(&path, "database_url = \"postgres://app@localhost/app\"").unwrap();
+    let err = config.reload().unwrap_err();
+    assert!(err.is_config(), "{err:?}");
 }
 
 // MIGTYPE-13, MIGTYPE-14: closures need no annotations, and one function can

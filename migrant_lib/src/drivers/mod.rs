@@ -389,6 +389,10 @@ impl DbConnection {
     /// Open a new connection for the given config
     pub(crate) fn connect(config: &Config) -> Result<Self> {
         let table = config.migrations_table().to_owned();
+        #[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
+        if let Some(connector) = &config.connector {
+            return connector.connect(table);
+        }
         match config.database_type() {
             DbKind::Sqlite => {
                 #[cfg(feature = "sqlite")]

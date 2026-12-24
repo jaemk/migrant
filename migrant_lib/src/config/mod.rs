@@ -18,6 +18,8 @@ use crate::migratable::{validate_migrations, Migratable};
 use crate::{tags, DbKind, SQLITE_MEMORY_PATH};
 
 mod builders;
+#[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
+mod connect;
 mod database_url;
 #[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
 mod driver_access;
@@ -65,6 +67,9 @@ pub struct Config {
     pub(crate) migrations: Option<Vec<Box<dyn Migratable>>>,
     pub(crate) cli_compatible: bool,
     conn: Arc<SharedConn>,
+    /// How to connect, if not by the settings
+    #[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
+    pub(crate) connector: Option<connect::Connector>,
 }
 
 // A migration's panic leaves the `Config` usable: the migrator rolls back the
@@ -86,6 +91,8 @@ impl Config {
             migrations: None,
             cli_compatible: false,
             conn: Arc::default(),
+            #[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
+            connector: None,
         }
     }
 
@@ -511,8 +518,9 @@ impl Config {
     }
 
     /// Read the settings file again, if the `Config` was initialized from one,
-    /// and return a new `Config` with the same migrations. It keeps the
-    /// connection unless the settings changed.
+    /// and return a new `Config` with the same migrations, and the same function to
+    /// connect with, if it has one. It keeps the connection unless the settings
+    /// changed.
     ///
     /// Only a changed settings file needs this. Runs, and methods such as
     /// [`migration_statuses`](Config::migration_statuses), read the applied
@@ -524,7 +532,15 @@ impl Config {
     pub fn reload(&self) -> Result<Config> {
         let mut config = match self.settings_path.as_ref() {
             Some(path) => {
+                #[cfg_attr(
+                    not(any(feature = "sqlite", feature = "postgres", feature = "mysql")),
+                    allow(unused_mut)
+                )]
                 let mut reloaded = Config::from_settings_file(path)?;
+                #[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
+                if let Some(connector) = &self.connector {
+                    reloaded = reloaded.with_connector(connector.clone())?;
+                }
                 // `from_settings_file` builds a fresh, unconnected config. If the
                 // settings on disk are unchanged, carry over our live connection
                 // so that in-memory (`:memory:`) databases -- whose entire state
@@ -697,6 +713,11 @@ impl Config {
     /// Whether this is a sqlite database whose file doesn't exist yet.
     /// Connecting creates it.
     fn sqlite_file_missing(&self) -> Result<bool> {
+        // The application's own function decides that.
+        #[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
+        if self.connector.is_some() {
+            return Ok(false);
+        }
         if !cfg!(feature = "sqlite")
             || self.database_type() != DbKind::Sqlite
             || self.settings.inner.is_memory_sqlite()

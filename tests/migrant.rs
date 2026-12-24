@@ -2372,6 +2372,8 @@ fn runs_print_json() {
     assert!(changed["up"].is_null());
     let error = changed["down"]["error"].as_str().expect("an error");
     assert!(error.contains(a), "{error}");
+    let dry_run = run(&["redo", "--dry-run", "--format", "json"]).code(1);
+    assert_eq!(stdout_json(dry_run), changed);
     raw_migration(
         dir.path(),
         "20200101000000",
@@ -2394,6 +2396,105 @@ fn runs_print_json() {
     assert_eq!(outcomes(&forced), [entry(bad, "failed_recorded")]);
     assert!(forced["error"].is_null());
     assert!(forced["entries"][0]["error"].is_string());
+}
+
+// CLIMIG-5
+#[test]
+fn redo_covers_the_latest_migrations_and_has_a_dry_run() {
+    let dir = sqlite_project();
+    let migration = |stamp: &str, name: &str| {
+        let up = format!("create table {name} (x integer);");
+        raw_migration(dir.path(), stamp, name, &up, &format!("drop table {name};"));
+    };
+    let run = |args: &[&str]| migrant().current_dir(dir.path()).args(args).assert();
+    let dry_run = |args: &[&str]| run(&[&["redo", "--dry-run"], args].concat());
+    let (a, b, c) = ("20200101000000_a", "20200102000000_b", "20200103000000_c");
+    for tag in [a, b, c] {
+        let (stamp, name) = tag.split_once('_').expect("a stamped tag");
+        migration(stamp, name);
+    }
+    dry_run(&[]).success().stdout("Nothing to redo\n");
+    run(&["apply"]).success();
+    execute_sql(
+        dir.path(),
+        "insert into a values (1); insert into b values (1);",
+    );
+    migration("20200104000000", "d");
+    let d = "20200104000000_d";
+    let seed = "-- migrant:repeatable\ninsert into a values (2);";
+    raw_migration(dir.path(), "20200105000000", "seed", seed, "");
+    let repeatable = "Would apply: 20200105000000_seed (repeatable)\n";
+
+    let lines = |verb: &str, tags: &[&str]| -> String {
+        tags.iter()
+            .map(|tag| format!("Would {verb}: {tag}\n"))
+            .collect()
+    };
+    let expected = |down: &[&str], up: &[&str]| {
+        format!(
+            "{}{}{repeatable}",
+            lines("revert", down),
+            lines("apply", up)
+        )
+    };
+    dry_run(&[]).success().stdout(expected(&[c], &[c]));
+    dry_run(&["--step", "2"])
+        .success()
+        .stdout(expected(&[c, b], &[b, c]));
+    dry_run(&["--step", "9"])
+        .success()
+        .stdout(expected(&[c, b, a], &[a, b, c]));
+    dry_run(&["--all"])
+        .success()
+        .stdout(expected(&[c, b, a], &[a, b, c, d]));
+    let planned = stdout_json(dry_run(&["--step", "2", "--format", "json"]).success());
+    let tags = |run: &serde_json::Value| -> Vec<String> {
+        let entries = run["entries"].as_array().expect("entries");
+        entries
+            .iter()
+            .map(|e| {
+                assert_eq!(e["outcome"], "planned");
+                e["tag"].as_str().expect("a tag").to_owned()
+            })
+            .collect()
+    };
+    assert_eq!(tags(&planned["down"]), [c, b]);
+    assert_eq!(tags(&planned["up"]), [b, c, "20200105000000_seed"]);
+    let conn = rusqlite::Connection::open(dir.path().join("db.db")).expect("open db.db");
+    let count = |table: &str| -> i64 {
+        conn.query_row(&format!("select count(*) from {table}"), [], |row| {
+            row.get(0)
+        })
+        .expect("count")
+    };
+    assert_eq!((count("a"), count("b")), (1, 1), "nothing ran");
+
+    run(&["redo", "--step", "2"]).success().stdout(
+        contains(format!("Reverting: {c}  ✓\nReverting: {b}  ✓\n"))
+            .and(contains(format!("Applying: {b}  ✓\nApplying: {c}  ✓\n")))
+            .and(contains(format!("[ ] {d}"))),
+    );
+    assert_eq!((count("a"), count("b")), (2, 0));
+
+    // It fails for what would fail the redo.
+    raw_migration(dir.path(), "20200101000000", "a", "select 1;", "--");
+    for args in [&["--step", "2"][..], &["--step", "2", "--dry-run"]] {
+        run(&[&["redo"], args].concat())
+            .code(1)
+            .stdout("")
+            .stderr(contains(format!(
+                "Nothing was reverted, because the applied migration `{a}`"
+            )));
+    }
+    // Among those that it reverts, a changed one is applied as it is now.
+    dry_run(&["--step", "3"]).success();
+    for args in [
+        &["--step", "0"][..],
+        &["--step", "1", "--all"],
+        &["--dry-run", "--force"],
+    ] {
+        run(&[&["redo"], args].concat()).code(2);
+    }
 }
 
 // CLIMIG-16
@@ -2470,6 +2571,45 @@ fn check_validates_migration_files_without_a_database() {
     std::fs::create_dir(root.join("no-stamp")).expect("create dir");
     std::fs::write(root.join("no-stamp/up.sql"), "select 1;").expect("write up.sql");
     check(&["migrations"]).code(1).stderr(contains("no-stamp"));
+}
+
+// CLIMIG-21
+#[test]
+fn check_prints_json() {
+    let dir = sqlite_project();
+    let check = || {
+        migrant()
+            .current_dir(dir.path())
+            .args(["check", "migrations", "--format", "json"])
+            .assert()
+    };
+    // Without a directory to check there is no document.
+    check().code(1).stdout("");
+
+    raw_migration(dir.path(), "20200101000000", "a", "select 1;", "--");
+    raw_migration(dir.path(), "20200102000000", "b", "select 1;", "");
+    let checked = check().success().stderr("");
+    let checked = stdout_json(checked);
+    assert_eq!(checked["schema_version"], 1);
+    assert_eq!(checked["valid"], true);
+    let a = serde_json::json!({ "tag": "20200101000000_a", "problems": [], "warnings": [] });
+    assert_eq!(checked["migrations"][0], a);
+    assert_eq!(checked["migrations"][1]["problems"], serde_json::json!([]));
+    let warning = checked["migrations"][1]["warnings"][0].as_str();
+    assert!(warning.expect("a warning").contains("--allow-empty-down"));
+
+    let up = "-- migrant:repeatables\n";
+    raw_migration(dir.path(), "20200103000000", "c", up, "--");
+    // Only the summary: the problems are in the document.
+    let invalid = check().code(1).stderr(
+        contains("Error: 1 of 3 migrations in ")
+            .and(contains("can't be applied as they are"))
+            .and(contains("\n").count(1)),
+    );
+    let invalid = stdout_json(invalid);
+    assert_eq!(invalid["valid"], false);
+    let problem = invalid["migrations"][2]["problems"][0].as_str();
+    assert!(problem.expect("a problem").contains("unknown directive"));
 }
 
 // CLIMIG-17
@@ -2938,6 +3078,62 @@ fn repair_accepts_changes_and_forgets_deleted_migrations() {
     run(&["repair", "20200102000000_same", "-y"])
         .success()
         .stdout("Accept: 20200102000000_same  (changed since applied)\nRepaired\n");
+}
+
+// CLIMIG-21
+#[test]
+fn repair_prints_json() {
+    let dir = sqlite_project();
+    let run = |args: &[&str]| {
+        migrant()
+            .current_dir(dir.path())
+            .args(["repair", "--format", "json"])
+            .args(args)
+            .assert()
+    };
+    // It can't ask.
+    run(&[]).code(2).stdout("").stderr(contains("--no-confirm"));
+    let none = serde_json::json!({
+        "schema_version": 1, "repairs": [], "repaired": false, "error": null,
+    });
+    assert_eq!(stdout_json(run(&["-y"]).success()), none);
+
+    raw_migration(dir.path(), "20200101000000", "a", "select 1;", "--");
+    raw_migration(dir.path(), "20200102000000", "b", "select 1;", "--");
+    let apply = || migrant().current_dir(dir.path()).arg("apply").assert();
+    apply().success();
+    raw_migration(dir.path(), "20200101000000", "a", "select 2;", "--");
+    remove_migration(dir.path(), "b");
+
+    let mut planned = stdout_json(run(&["--dry-run"]).success().stderr(""));
+    let accept = &planned["repairs"][0];
+    assert_eq!(accept["action"], "accept_change");
+    assert_eq!(accept["tag"], "20200101000000_a");
+    assert!(accept["recorded"].is_string() && accept["current"].is_string());
+    let forget = serde_json::json!({ "action": "forget", "tag": "20200102000000_b" });
+    assert_eq!(planned["repairs"][1], forget);
+    assert_eq!(planned["repaired"], false);
+    run(&["-y", "missing"])
+        .code(1)
+        .stdout("")
+        .stderr(contains("`missing`"));
+
+    // One that can't be made has the error.
+    execute_sql(
+        dir.path(),
+        "create trigger keep before update on __migrant_migrations
+         begin select raise(abort, 'kept'); end;",
+    );
+    let failed = run(&["-y"]).code(1).stderr(contains("kept"));
+    let failed = stdout_json(failed);
+    assert_eq!(failed["repairs"], planned["repairs"]);
+    assert_eq!(failed["repaired"], false);
+    assert_eq!(failed["error"], "kept");
+    execute_sql(dir.path(), "drop trigger keep;");
+
+    planned["repaired"] = true.into();
+    assert_eq!(stdout_json(run(&["-y"]).success()), planned);
+    assert_eq!(stdout_json(run(&["-y"]).success()), none);
 }
 
 // CLIMIG-5

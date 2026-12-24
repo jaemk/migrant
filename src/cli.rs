@@ -1,4 +1,4 @@
-use clap::{Arg, ArgAction, Command};
+use clap::{Arg, ArgAction, ArgGroup, Command};
 
 /// `--force[=<mode>]`: continue past failed migrations.
 /// Bare `--force` means `accept-failures` (record the failed migration as
@@ -278,7 +278,8 @@ pub fn build_cli() -> Command {
                             "Migrations directory to check, without reading a settings file. \
                              Defaults to the `migration_location` of the settings file",
                         ),
-                ),
+                )
+                .arg(format_arg("Output format")),
         )
         .subcommand(
             Command::new("apply")
@@ -366,13 +367,34 @@ pub fn build_cli() -> Command {
         )
         .subcommand(
             Command::new("redo")
-                .about("Shortcut for running the latest `down` and `up` migration. Can be augmented with `all` and `force`")
+                .about(
+                    "Revert the latest migration and apply it again. `--step N` does the latest N, \
+                     and `--all` every one",
+                )
+                .arg(
+                    Arg::new("step")
+                        .long("step")
+                        .value_parser(clap::value_parser!(u64).range(1..))
+                        .value_name("N")
+                        .help("Revert the latest N migrations and apply them again"),
+                )
                 .arg(
                     Arg::new("all")
                         .long("all")
                         .short('a')
                         .action(ArgAction::SetTrue)
-                        .help("Re-applies (down, then up) all applied migrations instead of only the latest"),
+                        .conflicts_with("step")
+                        .help("Revert every applied migration, then apply every migration"),
+                )
+                .arg(
+                    Arg::new("dry-run")
+                        .long("dry-run")
+                        .action(ArgAction::SetTrue)
+                        .conflicts_with("force")
+                        .help(
+                            "Print the migrations that would be reverted and applied, without \
+                             running or recording them",
+                        ),
                 )
                 .arg(format_arg(RUN_FORMAT_HELP))
                 .arg(force_arg())
@@ -406,6 +428,18 @@ pub fn build_cli() -> Command {
                         .long("dry-run")
                         .action(ArgAction::SetTrue)
                         .help("Print what would change, without changing it"),
+                )
+                .arg(
+                    format_arg(
+                        "Output format. `json` doesn't ask for confirmation, so it needs \
+                         `--no-confirm` or `--dry-run`",
+                    )
+                    .requires_if("json", "unasked"),
+                )
+                .group(
+                    ArgGroup::new("unasked")
+                        .args(["no-confirm", "dry-run"])
+                        .multiple(true),
                 )
                 .arg(
                     Arg::new("no-confirm")

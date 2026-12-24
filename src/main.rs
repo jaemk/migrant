@@ -5,7 +5,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use migrant_lib::{DbKind, Direction, ForceMode, Migrator};
+use migrant_lib::{Config, DbKind, Direction, ForceMode, Migrator};
 
 #[macro_use]
 mod output;
@@ -228,11 +228,10 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
     }
 
     let quiet = matches.get_flag("quiet");
-    if let Some(migrations) = matches
-        .subcommand_matches("check")
-        .and_then(|matches| matches.get_one::<PathBuf>("dir"))
-    {
-        return commands::check(&dir.join(migrations), quiet);
+    if let Some(matches) = matches.subcommand_matches("check") {
+        if let Some(migrations) = matches.get_one::<PathBuf>("dir") {
+            return commands::check(&dir.join(migrations), quiet, wants_json(matches));
+        }
     }
 
     // Path of the settings file: `--config`, then `MIGRANT_CONFIG`, then a
@@ -332,8 +331,8 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
                 commands::open_in_editor(new_migration.up_path())?;
             }
         }
-        Some(("check", _)) => {
-            commands::check(&config.migration_location()?, quiet)?;
+        Some(("check", matches)) => {
+            commands::check(&config.migration_location()?, quiet, wants_json(matches))?;
         }
         Some(("apply", matches)) => {
             let json = wants_json(matches);
@@ -376,7 +375,7 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             }
             let dry_run = matches.get_flag("dry-run");
             let run = if dry_run {
-                output::plan(&migrator, direction)
+                output::planned(direction, migrator.plan())
             } else {
                 output::apply(migrator, direction, quiet || json)
             };
@@ -395,108 +394,19 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
                 return Err(Exit::FORCED_FAILURES.into());
             }
         }
-        Some(("redo", matches)) => {
-            let json = wants_json(matches);
-            let quiet = quiet || json;
-            let force = force_mode(matches)?;
-            let all = matches.get_flag("all");
-            let no_sync = matches.get_flag("no-sync");
-            let allow_unknown_tags = matches.get_flag("allow-unknown-tags");
-            let allow_out_of_order = matches.get_flag("allow-out-of-order");
-            let allow_checksum_mismatch = matches.get_flag("allow-checksum-mismatch");
-            let allow_empty_up = matches.get_flag("allow-empty-up");
-            let rerun_repeatable = matches.get_flag("rerun-repeatable");
-
-            let down = lock_timeout(Migrator::with_config(&config), matches)
-                .direction(Direction::Down)
-                .force(force)
-                .synchronized(!no_sync)
-                .allow_unknown_tags(allow_unknown_tags)
-                .allow_out_of_order(allow_out_of_order)
-                .allow_checksum_mismatch(allow_checksum_mismatch)
-                .allow_empty_down(matches.get_flag("allow-empty-down"));
-            // Without `--all`, redo reverts and re-applies one migration.
-            let down = if all { down.all() } else { down.step(1) };
-            // Find out what would stop either half before reverting anything.
-            let plan = output::plan(&down, Direction::Down);
-            let mut repeatable = vec![];
-            let down = if plan.failed() {
-                plan
-            } else {
-                let check = commands::RedoCheck {
-                    reverting: plan.recorded_tags(),
-                    all,
-                    allow_unknown_tags,
-                    allow_checksum_mismatch,
-                    allow_empty_up,
-                };
-                let ready = config
-                    .migration_statuses()
-                    .map_err(Into::into)
-                    .and_then(|statuses| {
-                        if !rerun_repeatable {
-                            note_redo_skips_repeatable(&statuses);
-                        }
-                        repeatable = commands::repeatable_tags(&statuses);
-                        check.run(&config, &statuses)
-                    });
-                match ready {
-                    Ok(()) => output::apply(down, Direction::Down, quiet),
-                    Err(e) => output::Run::not_started(Direction::Down, e),
-                }
-            };
-            if json && down.failed() {
-                output::print_redo_json(&down, None)?;
-            }
-            let down = down.finished()?;
-            if !quiet {
-                commands::list(&config)?;
-            }
-
-            let up = lock_timeout(Migrator::with_config(&config), matches)
-                .force(force)
-                .synchronized(!no_sync)
-                .rerun_repeatable(rerun_repeatable)
-                .allow_unknown_tags(allow_unknown_tags)
-                .allow_out_of_order(allow_out_of_order)
-                .allow_checksum_mismatch(allow_checksum_mismatch)
-                .allow_empty_up(allow_empty_up);
-            let up = if all {
-                up.all()
-            } else {
-                // What was reverted, which needn't be the first pending
-                // migration, and then the repeatable ones that are due.
-                let mut tags = down.recorded_tags();
-                tags.extend(repeatable);
-                up.only(tags)
-            };
-            let up = output::apply(up, Direction::Up, quiet);
-            if json {
-                output::print_redo_json(&down, Some(&up))?;
-            }
-            let up = up.finished()?;
-            if !quiet {
-                if down.entries.is_empty() && up.entries.is_empty() {
-                    outln!("Nothing to redo");
-                }
-                commands::list(&config)?;
-            }
-            if down.has_failures() || up.has_failures() {
-                return Err(Exit::FORCED_FAILURES.into());
-            }
-        }
+        Some(("redo", matches)) => redo(&config, matches, quiet)?,
         Some(("repair", matches)) => {
             let migrator = lock_timeout(Migrator::with_config(&config), matches)
                 .synchronized(!matches.get_flag("no-sync"));
             let tags: Vec<&String> = matches.get_many("tag").unwrap_or_default().collect();
-            commands::repair(
-                &config,
-                &migrator,
-                &tags,
-                matches.get_flag("dry-run"),
-                !matches.get_flag("no-confirm"),
-                quiet,
-            )?;
+            let mode = if matches.get_flag("dry-run") {
+                commands::RepairMode::DryRun
+            } else if matches.get_flag("no-confirm") {
+                commands::RepairMode::Unasked
+            } else {
+                commands::RepairMode::Ask
+            };
+            commands::repair(&config, &migrator, &tags, mode, quiet, wants_json(matches))?;
         }
         Some(("shell", _)) => {
             commands::shell(&config)?;
@@ -515,6 +425,115 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
         }
         _ => unreachable!("clap requires a subcommand"),
     };
+    Ok(())
+}
+
+/// Revert the latest migrations and apply them again
+fn redo(config: &Config, matches: &clap::ArgMatches, quiet: bool) -> Result<()> {
+    let json = wants_json(matches);
+    let dry_run = matches.get_flag("dry-run");
+    let quiet = quiet || json;
+    let force = force_mode(matches)?;
+    let all = matches.get_flag("all");
+    let allow_unknown_tags = matches.get_flag("allow-unknown-tags");
+    let allow_checksum_mismatch = matches.get_flag("allow-checksum-mismatch");
+    let allow_empty_up = matches.get_flag("allow-empty-up");
+    let rerun_repeatable = matches.get_flag("rerun-repeatable");
+    let migrator = lock_timeout(Migrator::with_config(config), matches)
+        .force(force)
+        .synchronized(!matches.get_flag("no-sync"))
+        .rerun_repeatable(rerun_repeatable)
+        .allow_unknown_tags(allow_unknown_tags)
+        .allow_out_of_order(matches.get_flag("allow-out-of-order"))
+        .allow_checksum_mismatch(allow_checksum_mismatch)
+        .allow_empty_up(allow_empty_up)
+        .allow_empty_down(matches.get_flag("allow-empty-down"));
+
+    let down = migrator.clone().direction(Direction::Down);
+    let down = if all {
+        down.all()
+    } else {
+        let step = matches.get_one::<u64>("step").copied().unwrap_or(1);
+        down.step(usize::try_from(step).unwrap_or(usize::MAX))
+    };
+    // Find out what would stop either half before reverting anything.
+    let mut repeatable = vec![];
+    let ready = down.plan().map_err(Into::into).and_then(|plan| {
+        let statuses = config.migration_statuses()?;
+        if !rerun_repeatable {
+            note_redo_skips_repeatable(&statuses);
+        }
+        repeatable = commands::repeatable_tags(&statuses);
+        let check = commands::RedoCheck {
+            reverting: plan.tags(),
+            all,
+            allow_unknown_tags,
+            allow_checksum_mismatch,
+            allow_empty_up,
+        };
+        check.run(config, &statuses)?;
+        Ok(plan)
+    });
+    // The up half applies what was reverted, which needn't be the first pending
+    // migration, and then the repeatable ones that are due.
+    let up = |reverted: &[String]| {
+        if all {
+            migrator.clone().all()
+        } else {
+            migrator.clone().only(reverted.iter().chain(&repeatable))
+        }
+    };
+
+    if dry_run {
+        let (down, up) = match ready {
+            Ok(plan) => {
+                let up = up(plan.tags()).plan_after(&plan);
+                let down = output::planned(Direction::Down, Ok(plan));
+                (down, Some(output::planned(Direction::Up, up)))
+            }
+            Err(e) => (output::Run::not_started(Direction::Down, e), None),
+        };
+        if json {
+            output::print_redo_json(&down, up.as_ref())?;
+        }
+        let down = down.finished()?;
+        let up = up.map(output::Run::finished).transpose()?;
+        let runs: Vec<_> = [Some(down), up].into_iter().flatten().collect();
+        if !json && runs.iter().all(|run| run.entries.is_empty()) {
+            outln!("Nothing to redo");
+        } else if !json {
+            for run in runs.iter().filter(|run| !run.entries.is_empty()) {
+                commands::print_plan(run);
+            }
+        }
+        return Ok(());
+    }
+
+    let down = match ready {
+        Ok(_) => output::apply(down, Direction::Down, quiet),
+        Err(e) => output::Run::not_started(Direction::Down, e),
+    };
+    if json && down.failed() {
+        output::print_redo_json(&down, None)?;
+    }
+    let down = down.finished()?;
+    if !quiet {
+        commands::list(config)?;
+    }
+    let up = output::apply(up(&down.recorded_tags()), Direction::Up, quiet);
+    if json {
+        output::print_redo_json(&down, Some(&up))?;
+    }
+    let up = up.finished()?;
+    if !quiet {
+        if down.entries.is_empty() && up.entries.is_empty() {
+            outln!("Nothing to redo");
+        }
+        commands::list(config)?;
+    }
+    if down.has_failures() || up.has_failures() {
+        return Err(Exit::FORCED_FAILURES.into());
+    }
     Ok(())
 }
 

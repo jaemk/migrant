@@ -408,6 +408,9 @@ fn postgres_end_to_end() {
     // driver-handle phase, also against the same database
     assert_pg_client_runs_in_the_migrators_transaction(&conn_str, &settings);
     drop_pg_migration_table(&conn_str);
+    // the application's own connections, also against the same database
+    assert_pg_connects_with_a_function(&conn_str, &settings);
+    drop_pg_migration_table(&conn_str);
     // error-message phase, also against the same database
     assert_pg_errors_have_detail(&conn_str, &settings);
     drop_pg_migration_table(&conn_str);
@@ -563,6 +566,149 @@ fn assert_pg_client_runs_in_the_migrators_transaction(conn_str: &str, settings: 
         })
         .unwrap();
     assert_eq!(name, "app");
+}
+
+/// LIBRAR-20, LIBRAR-21: a run on clients that the application connects, and on
+/// one that it had and takes back.
+#[cfg(feature = "postgres")]
+fn assert_pg_connects_with_a_function(conn_str: &str, settings: &Settings) {
+    use postgres::{Client, NoTls};
+
+    // The settings only have to be for postgres.
+    let unused = Settings::from_url("postgres://nobody@localhost:1/nowhere").unwrap();
+    let probe = || {
+        lock_probe_config(&unused)
+            .use_migrations([EmbeddedMigration::with_tag("lock-probe")
+                .up("create table connected_with (n integer);")
+                .down("drop table connected_with;")
+                .boxed()])
+            .unwrap()
+    };
+    let existing = |client: Client| {
+        let mut client = Some(client);
+        probe()
+            .connect_postgres_with(move || client.take().ok_or("used up".into()))
+            .unwrap()
+    };
+    let schema = "drop schema if exists connected cascade; create schema connected;
+        set search_path to connected; set application_name to 'mine';";
+    let name = |client: &mut Client| -> String {
+        let sql = "select current_setting('application_name')";
+        client.query_one(sql, &[]).unwrap().get(0)
+    };
+
+    let mut client = Client::connect(conn_str, NoTls).unwrap();
+    client.batch_execute(schema).unwrap();
+    let config = existing(client);
+    assert!(config.take_postgres_client().unwrap().is_none());
+    Migrator::with_config(&config).apply().unwrap();
+    let nested = config.with_postgres_client(|_| Ok(config.take_postgres_client()?.is_some()));
+    let nested = nested
+        .unwrap_err()
+        .downcast::<migrant_lib::Error>()
+        .unwrap();
+    assert!(nested.is_config(), "{nested:?}");
+    let mut client = config.clone().take_postgres_client().unwrap().unwrap();
+    assert_eq!(name(&mut client), "mine");
+    let sql = "select to_regclass('connected.connected_with') is not null
+        and to_regclass('connected.__migrant_migrations') is not null
+        and to_regclass('public.__migrant_migrations') is null";
+    assert!(client.query_one(sql, &[]).unwrap().get::<_, bool>(0));
+    let err = config.applied_migrations().unwrap_err();
+    assert_eq!(err.to_string(), "used up", "it doesn't connect by itself");
+
+    // One in a transaction is refused, with its work left to roll back.
+    for sql in ["begin", "begin; create table begun (n integer)"] {
+        let mut client = Client::connect(conn_str, NoTls).unwrap();
+        client.batch_execute(sql).unwrap();
+        let err = Migrator::with_config(&existing(client))
+            .apply()
+            .unwrap_err();
+        assert!(err.is_config(), "{err:?}");
+    }
+    let begun = client
+        .query_one("select to_regclass('public.begun') is null", &[])
+        .unwrap();
+    assert!(begun.get::<_, bool>(0));
+
+    // A lost connection is made again the same way.
+    let url = conn_str.to_owned();
+    let config = probe()
+        .connect_postgres_with(move || {
+            let mut client = Client::connect(&url, NoTls)?;
+            client.batch_execute("set search_path to connected; set application_name to 'mine'")?;
+            Ok(client)
+        })
+        .unwrap();
+    config
+        .with_postgres_client(|client| {
+            Ok(client.batch_execute("select pg_terminate_backend(pg_backend_pid())")?)
+        })
+        .unwrap_err();
+    let report = Migrator::with_config(&config)
+        .direction(Direction::Down)
+        .apply()
+        .unwrap();
+    assert_eq!(report.tags(), ["lock-probe"]);
+    let connected = config.with_postgres_client(|client| Ok(name(client)));
+    assert_eq!(connected.unwrap(), "mine");
+
+    // The driver's own error, with the reason.
+    let refused = lock_probe_config(settings)
+        .connect_postgres_with(|| Ok(Client::connect("postgres://a@localhost:1/a", NoTls)?))
+        .unwrap();
+    let err = refused.setup().unwrap_err();
+    let driver = err.driver_error().unwrap();
+    assert!(driver.downcast_ref::<postgres::Error>().is_some());
+    client
+        .batch_execute("drop schema connected cascade")
+        .unwrap();
+}
+
+/// LIBRAR-20, LIBRAR-21: as with postgres
+#[cfg(feature = "mysql")]
+fn assert_mysql_connects_with_a_function(conn_str: &str) {
+    use migrant_lib::mysql::prelude::Queryable;
+    use mysql::{Conn, Opts, OptsBuilder};
+
+    let unused = Settings::from_url("mysql://nobody@localhost:1/nowhere").unwrap();
+    let existing = |conn: Conn| {
+        let mut conn = Some(conn);
+        lock_probe_config(&unused)
+            .connect_mysql_with(move || conn.take().ok_or("used up".into()))
+            .unwrap()
+    };
+    let opts = Opts::from_url(conn_str).unwrap();
+    let connect = || Conn::new(opts.clone()).unwrap();
+
+    let mut conn = connect();
+    conn.query_drop("set @mine = 42, autocommit = 0").unwrap();
+    let config = existing(conn);
+    assert!(config.take_mysql_conn().unwrap().is_none());
+    Migrator::with_config(&config).apply().unwrap();
+    let mut conn = config.take_mysql_conn().unwrap().unwrap();
+    let mine: Option<(i64, i64)> = conn.query_first("select @mine, @@autocommit").unwrap();
+    assert_eq!(mine, Some((42, 1)));
+    let recorded: Option<i64> = conn
+        .query_first("select count(*) from __migrant_migrations")
+        .unwrap();
+    assert_eq!(recorded, Some(1));
+    let err = config.applied_migrations().unwrap_err();
+    assert_eq!(err.to_string(), "used up");
+
+    for begin in [
+        "start transaction",
+        "set autocommit = 0; select * from __migrant_migrations",
+    ] {
+        let mut conn = connect();
+        conn.query_drop(begin).unwrap();
+        let err = existing(conn).setup().unwrap_err();
+        assert!(err.is_config(), "{begin}: {err:?}");
+        assert!(err.to_string().contains("transaction open"), "{err}");
+    }
+    let nowhere = OptsBuilder::from_opts(opts.clone()).db_name(None::<String>);
+    let err = existing(Conn::new(nowhere).unwrap()).setup().unwrap_err();
+    assert!(err.to_string().contains("no default database"), "{err}");
 }
 
 /// ERRORH-6: a failed migration's message has what the server said about it,
@@ -1424,6 +1570,9 @@ fn mysql_end_to_end() {
     drop_mysql_migration_table(&conn_str);
     // driver-handle phase, also against the same database
     assert_mysql_conn_is_the_migrators_connection(&conn_str, &settings);
+    drop_mysql_migration_table(&conn_str);
+    // the application's own connections, also against the same database
+    assert_mysql_connects_with_a_function(&conn_str);
     drop_mysql_migration_table(&conn_str);
     // transaction-safety phase, also against the same database
     assert_nested_use_and_handled_errors(&settings);

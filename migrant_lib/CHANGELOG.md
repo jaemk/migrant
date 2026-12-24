@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+### Added
+- `Config::connect_sqlite_with`, `connect_postgres_with`, and `connect_mysql_with` connect with a
+  function of the application instead of by the settings, e.g. to run on a connection that it has
+- `Config::take_postgres_client` and `take_mysql_conn` give back the connection
+- `Migrator::plan_after(&report)` plans a run as if an earlier planned one had been made, and
+  `plan_after_async` with the `tokio` feature
+
 ## [1.0.0-rc.11]
 ### Added
 - `FileMigration::validate()` checks a migration's files without a database

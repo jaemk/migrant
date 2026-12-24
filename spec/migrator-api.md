@@ -200,6 +200,14 @@ with the same error, `migration_statuses` matches what was applied, `check` fail
 with the default checks does, and `pending_migrations` is that plan otherwise. Coverage:
 `migrant_lib/tests/model.rs`, with random sequences of runs.
 
+## MIGRATOR-18
+
+`Migrator::plan_after(&Report)` is `plan()` as if the run that the report describes had been made,
+usually one from an earlier `plan()`: its recorded entries are added to, or removed from, the applied
+state that the plan starts from. It reads and changes nothing else. After that run is made, `plan()`
+gives the same result. `plan_after_async` is its MIGRATOR-9 form. Coverage: `migrant_lib/tests/model.rs`,
+`migrant_lib/tests/sqlite.rs` `plan_after_assumes_the_earlier_run`.
+
 Coverage: `migrant_lib/tests/sqlite.rs`, `server_dbs.rs`, `reload_memory.rs`,
 `tests/migrant.rs`; unit tests in `migrant_lib/src/migrator.rs`. MIGRATOR-1 entries:
 `migrant_lib/tests/sqlite.rs` `force_accept_failures_records_failed_migration`,
