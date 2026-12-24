@@ -268,7 +268,7 @@ impl std::str::FromStr for DbKind {
             "mysql" => DbKind::MySql,
             _ => {
                 return Err(Error::InvalidDbKind(format!(
-                    "Invalid Database Kind: {}",
+                    "`{}`: expected sqlite, postgres, or mysql",
                     s
                 )))
             }

@@ -16,6 +16,7 @@ use crate::macros::{bail, err};
 use crate::migratable::{validate_migrations, Migratable};
 use crate::migration::FileMigration;
 use crate::migrator::Migrator;
+use crate::util::{at_path, write_to_path};
 use crate::{stamp, tags, CONFIG_FILE};
 
 /// Search for a `Migrant.toml` settings file in the given directory
@@ -50,7 +51,8 @@ pub fn discover_migrations<T: AsRef<Path>>(dir: T) -> Result<Vec<FileMigration>>
 pub(crate) fn search_for_migrations(mig_root: &Path) -> Result<Vec<FileMigration>> {
     let mut migrations = vec![];
     // A project with no migrations yet may not have the directory.
-    if mig_root.try_exists()? {
+    let exists = mig_root.try_exists();
+    if exists.map_err(|e| at_path(e, "read directory", mig_root))? {
         for path in list_dir(mig_root)? {
             if path.is_dir() {
                 migrations.extend(read_migration_dir(mig_root, &path)?);
@@ -149,7 +151,8 @@ fn read_migration_dir(mig_root: &Path, dir: &Path) -> Result<Option<FileMigratio
 }
 
 fn is_sql_file(path: &Path) -> bool {
-    path.extension() == Some(OsStr::new("sql"))
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("sql"))
 }
 
 /// The paths in `dir`, sorted so that errors don't depend on listing order
@@ -161,10 +164,7 @@ fn list_dir(dir: &Path) -> Result<Vec<PathBuf>> {
         paths.sort();
         Ok(paths)
     };
-    list().map_err(|e: std::io::Error| {
-        let msg = format!("cannot read directory {}: {}", dir.display(), e);
-        std::io::Error::new(e.kind(), msg).into()
-    })
+    list().map_err(|e| at_path(e, "read directory", dir).into())
 }
 
 /// The first `.sql` file at any depth in `dir`, not following symlinks, which
@@ -668,7 +668,7 @@ impl NewMigration {
 fn create_migration(config: &Config, tag: &str) -> Result<NewMigration> {
     let (mig_dir, up) = create_migration_dir(config, tag)?;
     let down = mig_dir.join("down.sql");
-    fs::File::create(&down)?;
+    write_to_path(&down, b"")?;
     Ok(NewMigration {
         dir: mig_dir,
         up,
@@ -678,10 +678,8 @@ fn create_migration(config: &Config, tag: &str) -> Result<NewMigration> {
 
 fn create_repeatable_migration(config: &Config, tag: &str) -> Result<NewMigration> {
     let (mig_dir, up) = create_migration_dir(config, tag)?;
-    fs::write(
-        &up,
-        format!("-- {}\n", crate::migration::REPEATABLE_DIRECTIVE),
-    )?;
+    let sql = format!("-- {}\n", crate::migration::REPEATABLE_DIRECTIVE);
+    write_to_path(&up, sql.as_bytes())?;
     Ok(NewMigration {
         dir: mig_dir,
         up,
@@ -710,7 +708,7 @@ fn create_migration_dir(config: &Config, tag: &str) -> Result<(PathBuf, PathBuf)
     let folder = format!("{stamp}_{tag}", stamp = stamp::now(), tag = tag);
 
     let location = config.migration_location()?;
-    fs::create_dir_all(&location)?;
+    fs::create_dir_all(&location).map_err(|e| at_path(e, "create directory", &location))?;
     let mig_dir = location.join(folder);
     // Fails if it exists (the same tag twice in one second), so the files
     // created in it can't truncate another migration's.
@@ -718,11 +716,11 @@ fn create_migration_dir(config: &Config, tag: &str) -> Result<(PathBuf, PathBuf)
         std::io::ErrorKind::AlreadyExists => {
             err!(Migration, "{} already exists", mig_dir.display())
         }
-        _ => e.into(),
+        _ => at_path(e, "create directory", &mig_dir).into(),
     })?;
 
     let up = mig_dir.join("up.sql");
-    fs::File::create(&up)?;
+    write_to_path(&up, b"")?;
     Ok((mig_dir, up))
 }
 
@@ -1011,6 +1009,35 @@ mod tests {
         let msg = err.to_string();
         assert!(msg.contains("schema.sql"), "{msg}");
         assert!(msg.contains("not in a migration directory"), "{msg}");
+    }
+
+    // MIGTYPE-12
+    #[test]
+    fn migration_search_accepts_sql_in_any_case() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "20190101000000_first/up.SQL");
+        let migs = search_for_migrations(dir.path()).unwrap();
+        assert_eq!(migs[0].tag(), "20190101000000_first");
+        write(dir.path(), "20190101000001_second/UP.SQL");
+        let err = search_for_migrations(dir.path()).unwrap_err();
+        assert!(err.to_string().contains("has no up.sql"), "{err}");
+    }
+
+    // LIBRAR-7
+    #[test]
+    fn create_migration_errors_name_the_path() {
+        let dir = tempfile::tempdir().unwrap();
+        // A file where the migrations directory should be.
+        let location = dir.path().join("not-a-directory");
+        fs::write(&location, "").unwrap();
+        let settings = crate::config::Settings::configure_sqlite()
+            .database_path("/abs/some.db")
+            .migration_location(&location)
+            .build()
+            .unwrap();
+        let err = create_migration(&Config::with_settings(settings), "first").unwrap_err();
+        assert!(err.is_io(), "{err:?}");
+        assert!(err.to_string().contains("not-a-directory"), "{err}");
     }
 
     // LIBRAR-7

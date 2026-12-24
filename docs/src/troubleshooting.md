@@ -117,6 +117,13 @@ create index concurrently users_email on users (email);
 
 See [Transactions](transactions.md).
 
+## "unknown directive"
+
+A comment line of the migration starts with `-- migrant:` but is neither
+`-- migrant:no-transaction` nor `-- migrant:repeatable`. Correct it. Versions through
+1.0.0-rc.10 ignored it, so a database can have applied the migration. Run
+`migrant repair` there after correcting the `up.sql`.
+
 ## A MySQL migration failed halfway
 
 MySQL commits each DDL statement, so the ones before the failure stay, and

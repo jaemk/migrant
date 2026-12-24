@@ -91,10 +91,15 @@ impl Config {
 
     /// Initialize a `Config` from a settings file at the given path.
     /// This does not query the database for applied migrations.
+    ///
+    /// Relative paths in the file are resolved from its directory. A relative
+    /// `path` is itself resolved here, so changing the current directory later has
+    /// no effect.
     pub fn from_settings_file<T: AsRef<Path>>(path: T) -> Result<Config> {
         let path = path.as_ref();
         let settings = Settings::from_file(path)?;
-        Ok(Self::from_parts(settings, Some(path.to_owned())))
+        let path = std::path::absolute(path)?;
+        Ok(Self::from_parts(settings, Some(path)))
     }
 
     /// Initialize a `Config` using an explicitly created `Settings` object.

@@ -130,4 +130,5 @@ the top of that direction's file to opt it out:
 alter type mood add value 'excited';
 ```
 
-See [Transactions](transactions.md) for the full rules.
+See [Transactions](transactions.md) for the full rules. A misspelled `-- migrant:`
+directive fails the migration before its SQL runs, and `migrant check` finds it.

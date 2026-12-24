@@ -32,7 +32,7 @@ pub(crate) fn set_params<K: AsRef<str>, V: AsRef<str>>(
 }
 
 /// `error` with what failed and the path, which `std` leaves out
-fn at_path(error: std::io::Error, what: &str, path: &Path) -> std::io::Error {
+pub(crate) fn at_path(error: std::io::Error, what: &str, path: &Path) -> std::io::Error {
     let message = format!("cannot {} {}: {}", what, path.display(), error);
     std::io::Error::new(error.kind(), message)
 }

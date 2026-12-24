@@ -2445,14 +2445,25 @@ fn check_validates_migration_files_without_a_database() {
         contains("20200103000000_blank")
             .and(contains("is blank"))
             .and(contains("`20200104000000_seed` defines a down direction"))
-            .and(contains("20200105000000_latin1"))
+            .and(contains("up.sql: stream did not contain valid UTF-8").count(1))
             .and(contains("3 of 5 migrations")),
+    );
+    raw_migration(
+        dir.path(),
+        "20200106000000",
+        "typo",
+        "select 1;",
+        "-- migrant:no-transactions\nselect 1;",
+    );
+    check(&[]).code(1).stderr(
+        contains("unknown directive `-- migrant:no-transactions` at line 1")
+            .and(contains("4 of 6 migrations")),
     );
 
     // With a directory, the settings file isn't read.
     std::fs::write(dir.path().join("Migrant.toml"), "invalid").expect("write Migrant.toml");
     check(&[]).code(1).stderr(contains("Migrant.toml"));
-    for name in ["blank", "seed", "latin1"] {
+    for name in ["blank", "seed", "latin1", "typo"] {
         remove_migration(dir.path(), name);
     }
     check(&["migrations"]).success();
@@ -2967,6 +2978,14 @@ fn redo_reverts_nothing_when_it_could_not_apply_it_again() {
     };
     blank(&[], "20200102000000_b");
     run(&["redo", "--allow-unknown-tags", "--allow-empty-up"]).success();
+
+    // Neither can one with an unknown directive.
+    let typo = "-- migrant:no-transactions\nselect 1;";
+    raw_migration(dir.path(), "20200102000000", "b", typo, "--");
+    run(&["redo", "--allow-unknown-tags"])
+        .code(1)
+        .stdout("")
+        .stderr(contains("Nothing was reverted.").and(contains("unknown directive")));
 
     // A pending one is only in the way of `--all`, which applies it.
     let run_all = &["repair", "-y"];

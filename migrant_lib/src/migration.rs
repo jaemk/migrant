@@ -9,7 +9,9 @@ use std::sync::Arc;
 use sha2::{Digest, Sha256};
 
 use crate::connection::ConnConfig;
-use crate::migratable::{BoxError, Migratable};
+use crate::errors::*;
+use crate::macros::bail;
+use crate::migratable::{validate_migrations, BoxError, Migratable};
 use crate::migrator::Direction;
 use crate::util::read_from_path;
 
@@ -110,6 +112,48 @@ pub(crate) fn sql_declares_repeatable(sql: &str) -> bool {
     sql_declares(sql, REPEATABLE_DIRECTIVE)
 }
 
+/// Fail on a `-- migrant:` comment line that isn't a directive, e.g. a misspelled
+/// one, which would otherwise be ignored. `source` says where `sql` is from.
+///
+/// This is only checked when the SQL is about to run: the file of an applied
+/// migration can't be corrected without changing its checksum.
+fn check_directives(sql: &str, source: &str) -> Result<()> {
+    let known = [NO_TRANSACTION_DIRECTIVE, REPEATABLE_DIRECTIVE];
+    for (i, line) in strip_bom(sql).lines().enumerate() {
+        let Some(comment) = line.trim().strip_prefix("--") else {
+            continue;
+        };
+        let mut words = comment.split_whitespace();
+        let mut directive = words.next().unwrap_or_default().to_ascii_lowercase();
+        if directive == "migrant:" {
+            // `migrant: repeatable` is a mistake, and other text is a comment.
+            directive.push_str(&words.next().unwrap_or_default().to_ascii_lowercase());
+            if !known.contains(&directive.as_str()) {
+                continue;
+            }
+        } else if !directive.starts_with("migrant:") || known.contains(&directive.as_str()) {
+            continue;
+        }
+        bail!(
+            Migration,
+            "unknown directive `{}` at line {} of {}: expected `-- {}` or `-- {}`",
+            line.trim(),
+            i + 1,
+            source,
+            NO_TRANSACTION_DIRECTIVE,
+            REPEATABLE_DIRECTIVE
+        )
+    }
+    Ok(())
+}
+
+/// Read the SQL file at `path` to run it
+fn read_sql(path: &Path) -> Result<String> {
+    let sql = read_from_path(path)?;
+    check_directives(&sql, &path.display().to_string())?;
+    Ok(sql)
+}
+
 /// Whether the migration file at `path` declares `directive`. A missing or
 /// unreadable file is treated as not declaring it; the subsequent apply
 /// surfaces any real read error.
@@ -139,11 +183,9 @@ fn file_declares(path: &Option<PathBuf>, directive: &str) -> bool {
 /// works for migrations discovered from disk by the `migrant` CLI.
 ///
 /// *Note:* The down direction is optional, but a `Down` run fails with
-/// [`Error::EmptyDown`](crate::Error::EmptyDown) at a migration whose down file
-/// is missing or blank, unless
+/// [`Error::EmptyDown`] at a migration whose down file is missing or blank, unless
 /// [`allow_empty_down`](crate::Migrator::allow_empty_down) is set. An `Up` run
-/// fails with [`Error::EmptyUp`](crate::Error::EmptyUp) at a blank up file,
-/// unless [`allow_empty_up`](crate::Migrator::allow_empty_up) is set. A file
+/// fails with [`Error::EmptyUp`] at a blank up file, unless [`allow_empty_up`](crate::Migrator::allow_empty_up) is set. A file
 /// holding a comment runs, changing nothing.
 #[derive(Clone, Debug)]
 #[must_use = "a migration does nothing until a `Config` uses it"]
@@ -238,19 +280,33 @@ impl FileMigration {
     pub fn down_path(&self) -> Option<&Path> {
         self.down.as_deref()
     }
+
+    /// Check the files without a database, for what would make a run fail before
+    /// it executes their SQL: a file that can't be read, an unknown `-- migrant:`
+    /// directive, or a repeatable migration with a down direction.
+    ///
+    /// A blank file is not an error here. See
+    /// [`defines_up`](Migratable::defines_up) and
+    /// [`defines_down`](Migratable::defines_down).
+    pub fn validate(&self) -> Result<()> {
+        for path in [&self.up, &self.down].into_iter().flatten() {
+            read_sql(path)?;
+        }
+        validate_migrations(&[self.clone().boxed()])
+    }
 }
 
 impl Migratable for FileMigration {
     fn apply_up(&self, conn: ConnConfig<'_>) -> std::result::Result<(), BoxError> {
         if let Some(ref up) = self.up {
-            conn.execute(&read_from_path(up)?)?;
+            conn.execute(&read_sql(up)?)?;
         }
         Ok(())
     }
 
     fn apply_down(&self, conn: ConnConfig<'_>) -> std::result::Result<(), BoxError> {
         if let Some(ref down) = self.down {
-            conn.execute(&read_from_path(down)?)?;
+            conn.execute(&read_sql(down)?)?;
         }
         Ok(())
     }
@@ -442,6 +498,7 @@ impl EmbeddedMigration {
 impl Migratable for EmbeddedMigration {
     fn apply_up(&self, conn: ConnConfig<'_>) -> std::result::Result<(), BoxError> {
         if let Some(ref up) = self.up {
+            check_directives(up, "the up SQL")?;
             conn.execute(up.as_ref())?;
         }
         Ok(())
@@ -449,6 +506,7 @@ impl Migratable for EmbeddedMigration {
 
     fn apply_down(&self, conn: ConnConfig<'_>) -> std::result::Result<(), BoxError> {
         if let Some(ref down) = self.down {
+            check_directives(down, "the down SQL")?;
             conn.execute(down.as_ref())?;
         }
         Ok(())
@@ -541,8 +599,7 @@ where
 /// `FnMigration`s are provided a [`ConnConfig`] and given free rein to do as they please.
 ///
 /// Note, `up` and `down` are each optional, but a run fails with
-/// [`Error::EmptyUp`](crate::Error::EmptyUp) or [`Error::EmptyDown`](crate::Error::EmptyDown) at a
-/// migration without the one it needs, unless
+/// [`Error::EmptyUp`] or [`Error::EmptyDown`] at a migration without the one it needs, unless
 /// [`allow_empty_up`](crate::Migrator::allow_empty_up) or
 /// [`allow_empty_down`](crate::Migrator::allow_empty_down) is set. Pass the noop function
 /// (`migrant_lib::migration::noop`) for a direction that has nothing to do.
@@ -740,6 +797,66 @@ mod tests {
             "select 'migrant:no-transaction';"
         ));
         assert!(!sql_opts_out_of_transaction(""));
+    }
+
+    // MIGTYPE-18
+    #[test]
+    fn unknown_directives_are_errors() {
+        for (sql, line) in [
+            ("-- migrant:repeatble\nselect 1;", 1),
+            ("select 1;\r\n--MIGRANT:no_transaction\r\n", 2),
+            ("\u{feff}-- migrant:no-transaction-please", 1),
+            ("-- migrant:repeatable, to seed roles", 1),
+            ("-- migrant: Repeatable", 1),
+        ] {
+            let err = check_directives(sql, "up.sql").unwrap_err();
+            assert!(err.is_migration(), "{err:?}");
+            let msg = err.to_string();
+            assert!(
+                msg.contains(&format!("at line {line} of up.sql")),
+                "{sql:?}: {msg}"
+            );
+        }
+        for sql in [
+            "",
+            "-- migrant:no-transaction (enum add)\n-- Migrant:Repeatable\nselect 1;",
+            "-- migrant: this one is slow",
+            "-- see migrant:nope",
+            "select '-- migrant:nope';",
+            "-- migrants:nope",
+        ] {
+            check_directives(sql, "up.sql").unwrap();
+        }
+    }
+
+    // MIGTYPE-18
+    #[test]
+    fn validate_checks_the_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str, sql: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, sql).unwrap();
+            path
+        };
+        let up = file("up.sql", "select 1;");
+        let down = file("down.sql", "");
+        let typo = file("typo.sql", "-- migrant:no-transactions\nselect 1;");
+        let seed = file("seed.sql", "-- migrant:repeatable\nselect 1;");
+        let migration = || FileMigration::with_tag("m");
+        migration().up(&up).down(&down).validate().unwrap();
+        migration().up(&seed).down(&down).validate().unwrap();
+
+        for bad in [
+            migration().up(&typo),
+            migration().up(&up).down(&typo),
+            migration().up(&seed).down(&up),
+        ] {
+            let err = bad.validate().unwrap_err();
+            assert!(err.is_migration(), "{err:?}");
+        }
+        let missing = migration().up(dir.path().join("nope.sql"));
+        let err = missing.validate().unwrap_err();
+        assert!(err.is_io() && err.to_string().contains("nope.sql"), "{err}");
     }
 
     #[test]

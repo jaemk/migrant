@@ -101,9 +101,9 @@ directories directly in the migrations directory. One holding `.sql` files must 
 `[0-9]{14}_[a-z0-9_-]+`, with the stamp a valid UTC date-time, and have an `up.sql`. One holding
 none is skipped, whatever its name. A `.sql` file directly in the migrations directory, or
 nested below a child directory, is `Error::Migration` naming the file. Other `.sql` files in a
-migration directory are logged as a warning and ignored. A migrations directory that doesn't
-exist holds no migrations. Symlinked migration directories are followed. Coverage: unit tests in
-`migrant_lib/src/ops.rs`.
+migration directory are logged as a warning and ignored. The `.sql` extension matches in any case.
+A migrations directory that doesn't exist holds no migrations. Symlinked migration directories are
+followed. Coverage: unit tests in `migrant_lib/src/ops.rs`.
 
 ## MIGTYPE-13
 
@@ -133,6 +133,19 @@ SQL with no statements, blank or only comments, runs as nothing on every backend
 scope. `FileMigration::up_path()` and `down_path()`, and `EmbeddedMigration::up_sql()` and
 `down_sql()`, return what the builder set, or `None`. Coverage: `migrant_lib/tests/consumer_api.rs`
 `migrations_have_accessors` and `discover_migrations_lists_file_migrations`.
+
+## MIGTYPE-18
+
+A `--` comment line whose first word starts with `migrant:` and isn't `migrant:no-transaction` or
+`migrant:repeatable` is an unknown directive, as is a known one with a space after the colon
+(`-- migrant: repeatable`). `-- migrant:` followed by a space and other text is a comment. Running
+a direction of a `FileMigration` or `EmbeddedMigration` whose SQL has an unknown directive is
+`Error::Migration` with the line and its number, before any of the SQL runs. Nothing else checks
+it, since the `up.sql` of an applied migration can't be corrected without changing its checksum.
+`FileMigration::validate()` checks both files without a database: that they can be read, their
+directives, and the rules for repeatable migrations (REPEAT-7). A blank file passes. Coverage:
+`unknown_directives_are_errors` and `validate_checks_the_files` in `migrant_lib/src/migration.rs`,
+`an_unknown_directive_fails_before_the_sql_runs` in `migrant_lib/tests/sqlite.rs`.
 
 Coverage: `migrant_lib/tests/sqlite.rs`, `server_dbs.rs`, `reload_memory.rs`. MIGTYPE-13 and
 MIGTYPE-14: `sqlite.rs` `a_closure_migration_knows_its_tag_and_direction`.

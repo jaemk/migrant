@@ -1,5 +1,21 @@
 # Changelog
 
+## [Unreleased]
+### Added
+- `FileMigration::validate()` checks a migration's files without a database
+
+### Changed
+- A `FileMigration` or `EmbeddedMigration` with an unknown `-- migrant:` directive, e.g. the misspelled
+  `-- migrant:no-transactions`, fails with `Error::Migration` before its SQL runs. It was ignored
+- `ForceMode` parses in any case, as `Direction` does
+- The error for an invalid `DbKind` lists the valid ones, and one from creating or reading a file or
+  directory of the migrations names it
+
+### Fixed
+- `migration_location()`, `database_path()`, and `ssl_cert_file()` of a `Config` from a relative settings
+  file path are absolute, and don't change with the current directory
+- Find `.sql` files with the extension in uppercase, which were ignored
+
 ## [1.0.0-rc.10]
 ### Fixed
 - A run that waits for another one's lock no longer fails when the server or the role limits how long a

@@ -187,7 +187,8 @@ fn scan_migration(root: &Path, dir: &Path) -> Result<Option<Found>, String> {
 }
 
 fn is_sql_file(path: &Path) -> bool {
-    path.extension() == Some(OsStr::new("sql"))
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("sql"))
 }
 
 fn list_dir(dir: &Path) -> Result<Vec<PathBuf>, String> {

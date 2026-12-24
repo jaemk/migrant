@@ -110,6 +110,13 @@ fn a_relative_ssl_cert_file_resolves_against_the_settings_file() {
 }
 
 #[test]
+fn a_relative_settings_path_gives_absolute_paths() {
+    // Tests share the current directory, so this one uses a tracked file.
+    let config = Config::from_settings_file("Migrant.toml").unwrap();
+    assert!(config.migration_location().unwrap().is_absolute());
+}
+
+#[test]
 fn directions_parse_and_print() {
     for direction in [Direction::Up, Direction::Down] {
         assert_eq!(

@@ -88,9 +88,10 @@ database_password = "env:DB_PASSWORD"
 The `migrant` CLI loads a `.env` file from the current directory or its closest
 parent with one (via dotenvy) before values are resolved, so `env:` references
 can come from `.env` during local development. A variable that is already set
-keeps its value. A line that can't be read ends the file early, with a warning. The library does not load `.env`: `Config::from_settings_file`
-resolves `env:` references from the process environment as-is, so load any
-`.env` file yourself before creating the config.
+keeps its value. A line that can't be read ends the file early, with a warning.
+The library does not load `.env`: `Config::from_settings_file` resolves `env:`
+references from the process environment as-is, so load any `.env` file yourself
+before creating the config.
 
 ## Connection strings and SSL
 

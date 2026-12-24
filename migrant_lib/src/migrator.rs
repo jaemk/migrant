@@ -84,7 +84,7 @@ impl fmt::Display for ForceMode {
 impl std::str::FromStr for ForceMode {
     type Err = Error;
     fn from_str(s: &str) -> Result<Self> {
-        Ok(match s {
+        Ok(match s.to_ascii_lowercase().as_str() {
             "off" => ForceMode::Off,
             "accept-failures" => ForceMode::AcceptFailures,
             "skip-failures" => ForceMode::SkipFailures,
@@ -1849,7 +1849,7 @@ mod tests {
     #[test]
     fn force_mode_parses_and_rejects_unknown_modes_as_config_errors() {
         assert_eq!(
-            "skip-failures".parse::<ForceMode>().unwrap(),
+            "Skip-Failures".parse::<ForceMode>().unwrap(),
             ForceMode::SkipFailures
         );
         let err = "sometimes".parse::<ForceMode>().unwrap_err();
