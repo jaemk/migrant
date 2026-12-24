@@ -1,7 +1,8 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.0-rc.11]
 ### Changed
+- Update `migrant_lib` to 1.0.0-rc.11. See the migrant_lib changelog
 - `apply` fails at a migration with an unknown `-- migrant:` directive, e.g. the misspelled
   `-- migrant:no-transactions`, before running its SQL. It was ignored. `check` reports it, and `redo`
   reverts nothing for one in an `up.sql` or `down.sql` that it would run

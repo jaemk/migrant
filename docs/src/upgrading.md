@@ -69,7 +69,7 @@ added with a new migration.
 
 ```toml
 [dependencies]
-migrant_lib = { version = "1.0.0-rc.10", features = ["sqlite"] }
+migrant_lib = { version = "1.0.0-rc.11", features = ["sqlite"] }
 ```
 
 - Features are `sqlite`, `postgres`, `mysql`, and `all` (the `d-*` names are
@@ -248,8 +248,8 @@ migration's transaction. `with_sqlite_connection`, `with_postgres_client`, and
 - `embed_migrations!` rejects an impossible timestamp, such as `20241399000000`, at
   compile time since rc.9. If the migration has been applied, renaming its directory
   makes it a new one: change its tag in the migrations table too.
-- An unknown `-- migrant:` directive fails the migration in versions after rc.10,
-  instead of being ignored. If the migration has already been applied somewhere, run `migrant repair`
+- An unknown `-- migrant:` directive fails the migration since rc.11, instead of being
+  ignored. If the migration has already been applied somewhere, run `migrant repair`
   there after correcting its `up.sql`.
 - A custom `Migratable` takes a `ConnConfig` instead of a `&Config` since rc.6.
 
