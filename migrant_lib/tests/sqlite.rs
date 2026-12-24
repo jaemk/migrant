@@ -3083,6 +3083,12 @@ fn a_custom_migratable_executes_sql_in_the_migrators_transaction() {
         assert_eq!(custom.description(direction), "made");
         assert!(custom.use_transaction(direction));
     }
+    // Reverting it takes `allow_empty_down`, since it doesn't say it can be.
+    let err = Migrator::with_config(&config)
+        .direction(Direction::Down)
+        .apply()
+        .unwrap_err();
+    assert!(err.is_empty_down(), "{err:?}");
 }
 
 /// Each direction of a `FileMigration` runs its own file, in a transaction by
@@ -3127,6 +3133,8 @@ fn file_migration_applies_and_reverts() {
 #[test]
 fn conn_config_has_the_database_path() {
     fn check(conn: ConnConfig) -> Result<(), BoxError> {
+        // Only server databases have one.
+        assert!(conn.connect_string().is_err());
         let path = conn.database_path()?;
         if path.is_absolute() && path == conn.config().database_path()? {
             return Ok(());
