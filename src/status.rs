@@ -9,6 +9,8 @@ use std::time::UNIX_EPOCH;
 use migrant_lib::MigrationStatus;
 use serde::Serialize;
 
+use crate::output::SCHEMA_VERSION;
+
 /// A single migration's state.
 #[derive(Debug, Clone, Serialize)]
 pub struct StatusRow {
@@ -128,7 +130,7 @@ impl StatusReport {
     /// Build a report from rows, computing the summary counts.
     fn from_rows(migrations: Vec<StatusRow>) -> Self {
         StatusReport {
-            schema_version: 1,
+            schema_version: SCHEMA_VERSION,
             total: migrations.len(),
             applied: migrations.iter().filter(|r| r.applied).count(),
             pending: migrations.iter().filter(|r| r.pending).count(),

@@ -1,11 +1,11 @@
 //! Random sequences of runs on an in-memory database: `plan` says what `apply`
-//! does, and the statuses match the tables that exist. Each seed is one sequence,
+//! does, `plan_after` what a second run would, and the statuses match the tables that exist. Each seed is one sequence,
 //! so a failure names the seed that reproduces it.
 #![cfg(feature = "sqlite")]
 
 use std::collections::BTreeSet;
 
-use migrant_lib::{Config, Direction, EmbeddedMigration, Migratable, Migrator, Settings};
+use migrant_lib::{Config, Direction, EmbeddedMigration, Migratable, Migrator, Report, Settings};
 
 const VERSIONED: usize = 6;
 const REPEATABLE: usize = 2;
@@ -148,6 +148,8 @@ impl Model {
         let migrator = self.migrator(&config);
         let before = self.tables();
         let plan = migrator.plan();
+        let next = self.migrator(&config);
+        let next_plan = plan.as_ref().ok().map(|plan| next.plan_after(plan));
         assert_eq!(
             self.tables(),
             before,
@@ -171,6 +173,13 @@ impl Model {
                 assert_eq!(plan.to_string(), run.to_string(), "{}", context());
             }
             _ => panic!("the plan and the run differ: {}", context()),
+        }
+        if let Some(planned) = next_plan {
+            let tags = |plan: migrant_lib::Result<Report>| {
+                plan.map(|plan| plan.tags().to_vec())
+                    .map_err(|e| e.to_string())
+            };
+            assert_eq!(tags(planned), tags(next.plan()), "{}", context());
         }
 
         let statuses = config.migration_statuses().unwrap();

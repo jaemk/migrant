@@ -65,16 +65,21 @@ for each migration `Migrator::plan` (MIGRATOR-12) selects, marking repeatable on
 
 `migrant redo` unapplies the latest migration, then applies it again with `Migrator::only`
 (MIGRATOR-14), whether or not an earlier migration is pending or a later one is applied. The up half
-also covers the repeatable migrations (REPEAT-4). `--all` reverts every applied migration and then
-applies every migration. Down-migrations run in reverse application order.
+also covers the repeatable migrations (REPEAT-4). `--step N` covers the latest N migrations. `--all`
+reverts every applied migration and then applies every migration, and conflicts with `--step`.
+Down-migrations run in reverse application order.
 
 It fails before reverting anything when the plan of the down half fails, or for what would fail the
 up half: another applied migration that is missing or has changed, or a migration to apply whose
 `up.sql` is blank, unless `--allow-unknown-tags`, `--allow-checksum-mismatch`, or `--allow-empty-up`
 is given, or one that `FileMigration::validate()` rejects (MIGTYPE-18). With `--all` the last two include
 pending migrations. With nothing applied it prints
-`Nothing to redo`. Coverage:
-`redo_applies_what_it_reverted`, `redo_reverts_nothing_when_it_could_not_apply_it_again`.
+`Nothing to redo`.
+
+`--dry-run` makes the same checks and prints the plan of each half as in CLIMIG-10, that of the up half
+from `Migrator::plan_after` (MIGRATOR-18). It changes nothing and conflicts with `--force`. Coverage:
+`redo_applies_what_it_reverted`, `redo_reverts_nothing_when_it_could_not_apply_it_again`,
+`redo_covers_the_latest_migrations_and_has_a_dry_run`.
 
 `redo` warns when it will not revert applied repeatable migrations (see
 [repeatable-migrations.md](repeatable-migrations.md) REPEAT-13).
@@ -191,6 +196,16 @@ with `--format`, is a usage error. Coverage: `apply_dry_run_sql_prints_a_script`
 Output that can't be written because its reader is gone is dropped, and the command goes on, so
 `apply | head` applies every migration. Any other failure to write to stdout is an error at the end,
 with exit status 1. Coverage: `closed_output_does_not_stop_a_run`.
+
+## CLIMIG-21
+
+`check --format json` prints `{ schema_version, valid, migrations: [{ tag, problems, warnings }] }` in
+place of the messages of CLIMIG-16. A missing directory or an error of discovery prints no document.
+`repair --format json` prints `{ schema_version, repairs, repaired, error }`, with `repairs` as `Repair`
+serializes (LIBRAR-18). `repaired` is true when repairs were made. It doesn't ask, so without
+`--no-confirm` or `--dry-run` it is a usage error. In both, an error is also printed to stderr with
+exit status 1, and `schema_version` is 1 and changes as in CLIMIG-6. Coverage: `check_prints_json`,
+`repair_prints_json`.
 
 ## CLIMIG-7
 

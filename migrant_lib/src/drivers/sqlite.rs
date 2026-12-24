@@ -14,7 +14,7 @@ use rusqlite::Connection;
 
 use super::{render, sql, AppliedRecord, TableSetup, TableState, DEFAULT_TABLE};
 use crate::errors::*;
-use crate::macros::err;
+use crate::macros::{bail, err};
 
 /// Path value indicating an in-memory sqlite database
 pub(crate) const MEMORY_PATH: &str = ":memory:";
@@ -47,6 +47,17 @@ impl SqliteConn {
             }
             Connection::open(path).driver()?
         };
+        Ok(Self {
+            handle: Arc::new(Mutex::new(conn)),
+            table: DEFAULT_TABLE.to_owned(),
+        })
+    }
+
+    /// Use a connection that the application opened
+    pub(crate) fn from_connection(conn: Connection) -> Result<Self> {
+        if !conn.is_autocommit() {
+            bail!(Config, "the sqlite connection has a transaction open")
+        }
         Ok(Self {
             handle: Arc::new(Mutex::new(conn)),
             table: DEFAULT_TABLE.to_owned(),

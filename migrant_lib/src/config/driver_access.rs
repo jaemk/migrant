@@ -137,7 +137,7 @@ impl Config {
         })
     }
 
-    fn check_kind(&self, wanted: DbKind) -> Result<()> {
+    pub(super) fn check_kind(&self, wanted: DbKind) -> Result<()> {
         if self.database_type() == wanted {
             return Ok(());
         }

@@ -78,14 +78,15 @@ command.
   marked `[!]`. `--check` exits with status 3 when anything is pending or `apply`
   would fail one of its consistency checks, for CI and deploy gates.
 
-`migrant check [DIR]`
+`migrant check [DIR] [--format <text|json>]`
 : Check the migration files without connecting to a database, e.g. in CI for a
   pull request. It fails for anything that would make a run fail before its SQL
   does (a misnamed directory, a missing `up.sql`, a `.sql` file in the wrong
   place, a file that isn't UTF-8, an unknown `-- migrant:` directive, a repeatable
   migration with a `down.sql`) and for a blank `up.sql`. A blank `down.sql` is a warning. `DIR` is the migrations
   directory to check, and then no `Migrant.toml` or `env:VAR` it refers to is
-  needed. To compare with a database use `status --check`.
+  needed. To compare with a database use `status --check`. `--format json` is
+  described [below](#json-output).
 
 `migrant apply [options]`
 : Apply every pending migration, or revert with `--down`. Each migration is
@@ -118,10 +119,11 @@ Each of these flags bypasses a check that otherwise fails the run:
 
 See [Troubleshooting](troubleshooting.md) for what to do about each one.
 
-`migrant redo [--all] [options]`
+`migrant redo [--step N | --all] [--dry-run] [options]`
 : Revert the latest migration and apply it again, while you are still writing it.
-  Other pending migrations stay pending. `--all` reverts every applied migration
-  and then applies every migration. It reverts nothing when another applied
+  Other pending migrations stay pending. `--step N` does the latest N, and
+  `--all` reverts every applied migration and then applies every migration.
+  `--dry-run` prints what both halves would run, and changes nothing. It reverts nothing when another applied
   migration has changed or is missing, or a migration it would apply has a blank
   `up.sql` or an unknown directive, since it could not finish. Takes the
   `--format`, `--force`, `--rerun-repeatable`, `--lock-timeout`, `--no-sync`, and
@@ -129,13 +131,14 @@ See [Troubleshooting](troubleshooting.md) for what to do about each one.
   prints a note about, and one is only run again when its SQL changed or with
   `--rerun-repeatable`.
 
-`migrant repair [TAG]... [--dry-run] [--no-confirm] [--no-sync | --lock-timeout <SECS>]`
+`migrant repair [TAG]... [--dry-run] [--no-confirm] [--format <text|json>] [--no-sync | --lock-timeout <SECS>]`
 : Make the migrations table match the migration files: accept each applied
   migration whose SQL has changed, by recording its current checksum, and forget
   each one that is no longer in the migrations directory. It lists them and asks
   first, unless `--no-confirm` (`-y`) is given. `TAG`s, full tags or names without
   the timestamp, limit it to those migrations, and `--dry-run` only lists them. No
-  SQL is run or reverted.
+  SQL is run or reverted. `--format json` is described [below](#json-output), and
+  needs `--no-confirm` or `--dry-run`.
 
 ## Inspect and connect
 
@@ -199,7 +202,19 @@ only on stderr.
 
 `redo --format json` prints `{ schema_version, down, up }`, each run as above, with
 `up` null when `down` failed, also when it reverted nothing because it could not
-finish.
+finish. With `--dry-run` the outcomes are `planned`.
+
+`check --format json` prints
+`{ schema_version, valid, migrations: [{ tag, problems, warnings }] }`, with the
+messages of each migration as lists of strings. `valid` is false, and the exit
+status 1, when any has a problem. When the migrations directory is missing or has a
+misnamed or misplaced file, the error is only on stderr.
+
+`repair --format json` prints `{ schema_version, repairs, repaired, error }`. Each
+of `repairs` is `{ action: "accept_change", tag, recorded, current }`, with the two
+checksums, or `{ action: "forget", tag }`. `repaired` is whether they were made: it
+is false with `--dry-run`, when there are none, and when they failed with the
+message in `error`.
 
 `schema_version` is 1 until a field is removed or changes meaning.
 

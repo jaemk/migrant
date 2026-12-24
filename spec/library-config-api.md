@@ -26,7 +26,8 @@ was created.
 ## LIBRAR-4
 
 `Config::reload()` re-reads the settings file (when one is used) and refreshes the applied
-migration list. For in-memory SQLite the live connection is preserved across reloads.
+migration list. For in-memory SQLite the live connection is preserved across reloads. The function of
+LIBRAR-20 is kept, and is `Error::Config` when the new settings are for another kind of database.
 `migration_statuses` and `pending_migrations` read applied state from the database on each
 call, like `Migrator::apply`, so neither needs a `reload()` after a run; both error when the
 migrations table is missing.
@@ -139,6 +140,24 @@ of its fields and an `action`, `accept_change` or `forget`.
 
 `Config` is `UnwindSafe` and `RefUnwindSafe`. A panic in a migration rolls its transaction back,
 and the `Config` stays usable.
+
+## LIBRAR-20
+
+`Config::connect_sqlite_with`, `connect_postgres_with`, and `connect_mysql_with` take a function that
+is called in place of connecting by the settings: on first use, after the connection was lost, and
+after an async method closed it. The resulting `Config` doesn't share a connection with the one it was
+made from. Its error is returned as `Error::Driver`, or as it is when it is an `Error`. `Error::Config`
+is returned for settings of another kind of database, for a connection with a transaction open, and for
+a mysql one without a default database. `autocommit` is turned on for a mysql connection. Coverage:
+`sqlite.rs` `a_config_connects_with_the_applications_function`,
+`reloading_changed_settings_connects_with_the_same_function`; `server_dbs.rs`
+`assert_pg_connects_with_a_function`, `assert_mysql_connects_with_a_function`.
+
+## LIBRAR-21
+
+`Config::take_postgres_client` and `take_mysql_conn` move the live connection out of the `Config` and
+its clones, or return `None` when there is none. The next use connects again. Within a run or a
+LIBRAR-17 closure they are `Error::Config`. Coverage: as LIBRAR-20 for the server databases.
 
 Coverage: LIBRAR-14: `migrant_lib/tests/embed.rs` and unit tests in
 `migrant_macros/src/lib.rs`. LIBRAR-15 and LIBRAR-16: `migrant_lib/tests/sqlite.rs`

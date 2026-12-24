@@ -56,9 +56,9 @@ pub fn finish() -> io::Result<()> {
     first.take().map_or(Ok(()), Err)
 }
 
-/// Version of the JSON that `apply` and `redo` print. Adding a field doesn't
-/// change it.
-const SCHEMA_VERSION: u32 = 1;
+/// Version of the JSON that each command prints. Adding a field doesn't change
+/// it.
+pub const SCHEMA_VERSION: u32 = 1;
 
 /// Whether stdout ends in a migration's line that has no result yet
 static LINE_OPEN: AtomicBool = AtomicBool::new(false);
@@ -75,7 +75,7 @@ pub struct Run {
     error: Option<Box<dyn std::error::Error>>,
 }
 
-fn serialize_error<S: Serializer>(
+pub fn serialize_error<S: Serializer>(
     error: &Option<Box<dyn std::error::Error>>,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
@@ -101,7 +101,7 @@ impl Run {
         self.entries.iter().any(|e| e.outcome().is_failure())
     }
 
-    /// The tags whose record the run changed, or for a plan, would change
+    /// The tags whose record the run changed
     pub fn recorded_tags(&self) -> Vec<String> {
         let recorded = self.entries.iter().filter(|e| e.outcome().is_recorded());
         recorded.map(|e| e.tag().to_owned()).collect()
@@ -150,14 +150,14 @@ pub fn print_redo_json(down: &Run, up: Option<&Run>) -> serde_json::Result<()> {
     })
 }
 
-fn print_json(document: &impl Serialize) -> serde_json::Result<()> {
+pub fn print_json(document: &impl Serialize) -> serde_json::Result<()> {
     outln!("{}", serde_json::to_string_pretty(document)?);
     Ok(())
 }
 
-/// The migrations that applying `migrator` would run
-pub fn plan(migrator: &Migrator, direction: Direction) -> Run {
-    match migrator.plan() {
+/// The migrations that a run in `direction` would run, by its `plan`
+pub fn planned(direction: Direction, plan: migrant_lib::Result<Report>) -> Run {
+    match plan {
         Ok(plan) => Run {
             direction,
             entries: plan.entries().to_vec(),

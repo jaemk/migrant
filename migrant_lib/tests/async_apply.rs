@@ -19,6 +19,9 @@ async fn sqlite_applies_and_reverts_from_a_runtime_thread() {
     assert!(config.setup_async().await.unwrap());
     let plan = Migrator::with_config(&config).plan_async().await.unwrap();
     assert_eq!(plan.tags(), ["async-create-widgets"]);
+    let down = Migrator::with_config(&config).direction(Direction::Down);
+    let plan = down.plan_after_async(&plan).await.unwrap();
+    assert_eq!(plan.tags(), ["async-create-widgets"]);
     let pending = config.pending_migrations_async().await.unwrap();
     assert_eq!(pending, ["async-create-widgets"]);
 

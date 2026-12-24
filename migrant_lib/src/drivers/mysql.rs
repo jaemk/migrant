@@ -10,6 +10,9 @@ use super::{lock_digest, poll, render, sql, AppliedRecord, TableSetup, TableStat
 use crate::errors::*;
 use crate::macros::bail;
 
+/// Error for a `set transaction` within a transaction
+const ER_CANT_CHANGE_TX_CHARACTERISTICS: u16 = 1568;
+
 /// Name of the advisory lock that serializes runs recording into `table` of
 /// `database`.
 ///
@@ -46,6 +49,27 @@ pub(crate) struct MySqlConn {
 impl MySqlConn {
     pub(crate) fn connect(conn_str: &str, root_cert: Option<&Path>) -> Result<Self> {
         let (conn, database) = super::mysql_tls::connect(conn_str, root_cert)?;
+        Self::new(conn, database)
+    }
+
+    /// Use a connection that the application made
+    pub(crate) fn from_conn(mut conn: Conn) -> Result<Self> {
+        // Without `session`, it is an error in a transaction, and otherwise only
+        // affects the next one. What the migrator does would commit an open one.
+        match conn.query_drop("set transaction read write") {
+            Err(mysql::Error::MySqlError(e)) if e.code == ER_CANT_CHANGE_TX_CHARACTERISTICS => {
+                bail!(Config, "the mysql connection has a transaction open")
+            }
+            res => res.driver()?,
+        }
+        let database: Option<Option<String>> = conn.query_first("select database()").driver()?;
+        let Some(database) = database.flatten() else {
+            bail!(Config, "the mysql connection has no default database")
+        };
+        Self::new(conn, database)
+    }
+
+    fn new(conn: Conn, database: String) -> Result<Self> {
         let mut conn = Self {
             conn,
             database,

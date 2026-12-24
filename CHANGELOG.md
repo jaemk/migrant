@@ -1,6 +1,11 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+- `redo --step N` reverts the latest N migrations and applies them again
+- `redo --dry-run` prints what it would revert and apply
+- `--format json` for `check` and `repair`
+
 ### Changed
 - Update the dependencies that the release binaries and the Docker image are built with. Earlier ones
   were built with versions of `ctutils`, `h2`, `libz-sys`, `serde_json`, `url`, and

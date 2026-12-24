@@ -9,6 +9,7 @@ use postgres::Client;
 
 use super::{lock_digest, render, sql, AppliedRecord, TableSetup, TableState, DEFAULT_TABLE};
 use crate::errors::*;
+use crate::macros::bail;
 
 /// Session-level advisory lock key for the default migrations table.
 ///
@@ -98,6 +99,34 @@ impl PgConn {
             client: super::pg_tls::connect(conn_str, cert)?,
             table: DEFAULT_TABLE.to_owned(),
         })
+    }
+
+    /// Use a client that the application connected
+    pub(crate) fn from_client(client: Client) -> Result<Self> {
+        let mut conn = Self {
+            client,
+            table: DEFAULT_TABLE.to_owned(),
+        };
+        // The migrator would commit what it did.
+        if conn.in_transaction()? {
+            bail!(Config, "the postgres client has a transaction open")
+        }
+        Ok(conn)
+    }
+
+    /// Whether statements share a transaction. A standby has no transaction ids to
+    /// tell that by, and runs no migrations.
+    fn in_transaction(&mut self) -> Result<bool> {
+        let mut id = || -> Result<Option<i64>> {
+            let current = "select case when not pg_is_in_recovery() then txid_current() end";
+            self.client
+                .query_one(current, &[])
+                .driver()?
+                .try_get(0)
+                .driver()
+        };
+        let first = id()?;
+        Ok(first.is_some() && id()? == first)
     }
 
     /// Keep bookkeeping in `table` instead of the default

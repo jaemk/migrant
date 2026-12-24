@@ -11,8 +11,9 @@ use migrant_lib::{
     Config, DbKind, Direction, FileMigration, Migratable, MigrationStatus, Migrator, Repair,
     Settings,
 };
+use serde::Serialize;
 
-use crate::output::Run;
+use crate::output::{self, Run, SCHEMA_VERSION};
 use crate::status::StatusRow;
 use crate::Result;
 
@@ -175,9 +176,9 @@ pub fn repeatable_tags(statuses: &[MigrationStatus]) -> Vec<String> {
 
 /// Checks a `redo` before it reverts anything, for what would stop it from
 /// applying the migrations again
-pub struct RedoCheck {
+pub struct RedoCheck<'a> {
     /// The tags that it reverts
-    pub reverting: Vec<String>,
+    pub reverting: &'a [String],
     /// Whether it applies every migration, also a pending one
     pub all: bool,
     pub allow_unknown_tags: bool,
@@ -185,7 +186,7 @@ pub struct RedoCheck {
     pub allow_empty_up: bool,
 }
 
-impl RedoCheck {
+impl RedoCheck<'_> {
     pub fn run(&self, config: &Config, statuses: &[MigrationStatus]) -> Result<()> {
         let reverting = |status: &MigrationStatus| self.reverting.iter().any(|t| t == status.tag());
         for status in statuses {
@@ -258,15 +259,37 @@ fn resolve_repair(repairs: &[Repair], arg: &str) -> Result<String> {
     }
 }
 
+/// Whether `repair` makes the repairs it finds
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepairMode {
+    /// Once the user agrees to them
+    Ask,
+    /// Without asking
+    Unasked,
+    /// No, it only lists them
+    DryRun,
+}
+
+/// The document of `repair --format json`
+#[derive(Serialize)]
+struct RepairDocument<'a> {
+    schema_version: u32,
+    repairs: &'a [Repair],
+    /// Whether they were made
+    repaired: bool,
+    #[serde(serialize_with = "output::serialize_error")]
+    error: Option<Box<dyn std::error::Error>>,
+}
+
 /// Accept applied migrations that have changed, and forget ones that are gone,
-/// after listing them and, when `interactive`, asking. With `tags`, only those.
+/// after listing them. With `tags`, only those.
 pub fn repair(
     config: &Config,
     migrator: &Migrator,
     tags: &[&String],
-    dry_run: bool,
-    interactive: bool,
+    mode: RepairMode,
     quiet: bool,
+    json: bool,
 ) -> Result<()> {
     let mut repairs = config.repairs()?;
     if !tags.is_empty() {
@@ -276,13 +299,28 @@ pub fn repair(
         }
         repairs.retain(|repair| selected.iter().any(|tag| tag == repair.tag()));
     }
+    if json {
+        let made = match mode {
+            RepairMode::DryRun => Ok(()),
+            _ => migrator.repair(&repairs),
+        };
+        let failed = made.is_err();
+        let mut document = RepairDocument {
+            schema_version: SCHEMA_VERSION,
+            repairs: &repairs,
+            repaired: mode != RepairMode::DryRun && !failed && !repairs.is_empty(),
+            error: made.err().map(Into::into),
+        };
+        output::print_json(&document)?;
+        return document.error.take().map_or(Ok(()), Err);
+    }
     if repairs.is_empty() {
         if !quiet {
             outln!("Nothing to repair");
         }
         return Ok(());
     }
-    if dry_run || interactive || !quiet {
+    if mode != RepairMode::Unasked || !quiet {
         for repair in &repairs {
             match repair {
                 Repair::Forget { tag, .. } => {
@@ -292,16 +330,17 @@ pub fn repair(
             }
         }
     }
-    if dry_run {
-        return Ok(());
-    }
-    if interactive {
-        outln!(
-            "\nThis only changes the migrations table. No SQL is run or reverted, so the \
-             database must already be as the migrations describe."
-        );
-        if !prompt("Continue? [y/N] ")?.eq_ignore_ascii_case("y") {
-            return Err("Cancelled. Nothing was changed".into());
+    match mode {
+        RepairMode::DryRun => return Ok(()),
+        RepairMode::Unasked => {}
+        RepairMode::Ask => {
+            outln!(
+                "\nThis only changes the migrations table. No SQL is run or reverted, so the \
+                 database must already be as the migrations describe."
+            );
+            if !prompt("Continue? [y/N] ")?.eq_ignore_ascii_case("y") {
+                return Err("Cancelled. Nothing was changed".into());
+            }
         }
     }
     migrator.repair(&repairs)?;
@@ -311,7 +350,7 @@ pub fn repair(
     Ok(())
 }
 
-/// Print an `apply --dry-run` plan
+/// Print a `--dry-run` plan
 pub fn print_plan(plan: &Run) {
     let verb = match plan.direction {
         Direction::Up => "apply",
@@ -397,22 +436,48 @@ fn script(sql: &str, transaction: bool) -> String {
     }
 }
 
-/// Check the migrations in `dir` without a database, printing every problem.
-///
-/// A problem is what would make a run fail, and an `up.sql` that was never
-/// written.
-pub fn check(dir: &Path, quiet: bool) -> Result<()> {
+/// What `check` found in a migration
+#[derive(Serialize)]
+struct CheckedMigration {
+    tag: String,
+    /// What would make a run fail, or an `up.sql` that was never written
+    problems: Vec<String>,
+    /// What only matters to some runs
+    warnings: Vec<String>,
+}
+
+/// The document of `check --format json`
+#[derive(Serialize)]
+struct CheckDocument<'a> {
+    schema_version: u32,
+    /// Whether no migration has a problem
+    valid: bool,
+    migrations: &'a [CheckedMigration],
+}
+
+/// Check the migrations in `dir` without a database, printing every problem
+pub fn check(dir: &Path, quiet: bool, json: bool) -> Result<()> {
     if !dir.is_dir() {
         return Err(format!("migrations directory {} does not exist", dir.display()).into());
     }
     let migrations = migrant_lib::discover_migrations(dir)?;
-    let mut invalid = 0;
-    for migration in &migrations {
-        let problems = check_migration(migration);
-        for problem in &problems {
-            log::error!("{}", problem);
+    let checked: Vec<CheckedMigration> = migrations.iter().map(check_migration).collect();
+    let invalid = checked.iter().filter(|m| !m.problems.is_empty()).count();
+    if json {
+        output::print_json(&CheckDocument {
+            schema_version: SCHEMA_VERSION,
+            valid: invalid == 0,
+            migrations: &checked,
+        })?;
+    } else {
+        for migration in &checked {
+            for warning in &migration.warnings {
+                log::warn!("{}", warning);
+            }
+            for problem in &migration.problems {
+                log::error!("{}", problem);
+            }
         }
-        invalid += usize::from(!problems.is_empty());
     }
     if invalid > 0 {
         return Err(format!(
@@ -423,7 +488,7 @@ pub fn check(dir: &Path, quiet: bool) -> Result<()> {
         )
         .into());
     }
-    if !quiet {
+    if !quiet && !json {
         outln!(
             "No problems in the {} migrations in {}",
             migrations.len(),
@@ -433,8 +498,9 @@ pub fn check(dir: &Path, quiet: bool) -> Result<()> {
     Ok(())
 }
 
-fn check_migration(migration: &FileMigration) -> Vec<String> {
+fn check_migration(migration: &FileMigration) -> CheckedMigration {
     let mut problems = vec![];
+    let mut warnings = vec![];
     // A file that can't be read is not blank, and `validate` reports it.
     if let Some(up) = migration.up_path().filter(|_| !migration.defines_up()) {
         problems.push(format!(
@@ -444,17 +510,21 @@ fn check_migration(migration: &FileMigration) -> Vec<String> {
     }
     if let Some(down) = migration.down_path() {
         if !migration.defines_down() && !migration.is_repeatable() {
-            log::warn!(
+            warnings.push(format!(
                 "{} is blank, so reverting the migration needs `--allow-empty-down`. A comment \
                  is enough if there is nothing to undo",
                 down.display()
-            );
+            ));
         }
     }
     if let Err(e) = migration.validate() {
         problems.push(e.to_string());
     }
-    problems
+    CheckedMigration {
+        tag: migration.tag().to_owned(),
+        problems,
+        warnings,
+    }
 }
 
 /// Write a `Migrant.toml` to `dir`, which must not have one.
