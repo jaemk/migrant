@@ -215,6 +215,12 @@ finish.
 
 `migrant shell` exits with the status of the client that it opens.
 
+## Compatibility
+
+Commands, options, exit statuses, `Migrant.toml` keys, and `-- migrant:` directives keep working
+through 1.x. A minor release can add to them, and to the JSON output. The text output can change in any
+release, so scripts should read the JSON output or the exit status.
+
 ## Behavior worth knowing
 
 - Each migration and its bookkeeping row are applied in one transaction by

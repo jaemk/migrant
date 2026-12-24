@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+### Changed
+- Update the dependencies that the release binaries and the Docker image are built with. Earlier ones
+  were built with versions of `ctutils`, `h2`, `libz-sys`, `serde_json`, `url`, and
+  `webpki-root-certs` that have RustSec advisories
+
 ## [1.0.0-rc.11]
 ### Changed
 - Update `migrant_lib` to 1.0.0-rc.11. See the migrant_lib changelog
