@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.0-rc.11]
 ### Added
 - `FileMigration::validate()` checks a migration's files without a database
 

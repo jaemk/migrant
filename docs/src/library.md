@@ -8,7 +8,7 @@ use `postgres-native-tls` or `postgres-rustls` to connect with `sslmode`
 
 ```toml
 [dependencies]
-migrant_lib = { version = "1.0.0-rc.10", features = ["postgres-native-tls"] }
+migrant_lib = { version = "1.0.0-rc.11", features = ["postgres-native-tls"] }
 ```
 
 ## The pieces
