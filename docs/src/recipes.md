@@ -151,7 +151,7 @@ An image with the migrations, where `Migrant.toml` has
 `database_url = "env:DATABASE_URL"`:
 
 ```dockerfile
-FROM jaemk/migrant:1.0.0-rc.11
+FROM jaemk/migrant:1.0.0-rc.12
 COPY Migrant.toml ./
 COPY migrations ./migrations
 CMD ["apply"]

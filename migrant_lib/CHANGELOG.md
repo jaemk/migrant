@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.0-rc.12]
 ### Added
 - `Config::connect_sqlite_with`, `connect_postgres_with`, and `connect_mysql_with` connect with a
   function of the application instead of by the settings, e.g. to run on a connection that it has
