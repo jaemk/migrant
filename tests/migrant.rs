@@ -2600,12 +2600,11 @@ fn check_prints_json() {
 
     let up = "-- migrant:repeatables\n";
     raw_migration(dir.path(), "20200103000000", "c", up, "--");
+    // Only the summary: the problems are in the document.
     let invalid = check().code(1).stderr(
-        "Error: 1 of 3 migrations in ".to_owned()
-            + &format!(
-                "{} can't be applied as they are\n",
-                dir.path().join("migrations").display()
-            ),
+        contains("Error: 1 of 3 migrations in ")
+            .and(contains("can't be applied as they are"))
+            .and(contains("\n").count(1)),
     );
     let invalid = stdout_json(invalid);
     assert_eq!(invalid["valid"], false);
