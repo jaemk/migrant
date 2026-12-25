@@ -3,7 +3,7 @@
 [![crates.io:migrant_lib](https://img.shields.io/crates/v/migrant_lib.svg?label=migrant_lib)](https://crates.io/crates/migrant_lib)
 [![docs](https://docs.rs/migrant_lib/badge.svg)](https://docs.rs/migrant_lib)
 
-Database migrations for SQLite, PostgreSQL, and MySQL, embedded in a Rust application.
+Database migrations for SQLite, PostgreSQL, MySQL, and MariaDB, embedded in a Rust application.
 
 The [`migrant`](https://github.com/jaemk/migrant) command line tool is built on this crate, and both
 can work with the same migrations and database.
@@ -114,9 +114,9 @@ None is enabled by default.
 | `postgres`  | PostgreSQL, without TLS |
 | `postgres-native-tls` | PostgreSQL, with TLS through the platform's library (OpenSSL, Secure Transport, SChannel) |
 | `postgres-rustls` | PostgreSQL, with TLS through rustls; takes precedence over `postgres-native-tls` |
-| `mysql`     | MySQL, without TLS |
-| `mysql-native-tls` | MySQL, with TLS through the platform's library |
-| `mysql-rustls` | MySQL, with TLS through rustls; can't be combined with `mysql-native-tls` |
+| `mysql`     | MySQL and MariaDB, without TLS |
+| `mysql-native-tls` | MySQL and MariaDB, with TLS through the platform's library |
+| `mysql-rustls` | MySQL and MariaDB, with TLS through rustls; can't be combined with `mysql-native-tls` |
 | `all`       | `sqlite`, `postgres-native-tls`, and `mysql-native-tls` |
 | `vendored-openssl` | Build OpenSSL and link it statically, for the `native-tls` features |
 | `tokio` | `Migrator::apply_async`, `Config::setup_async`, and the other `*_async` methods |

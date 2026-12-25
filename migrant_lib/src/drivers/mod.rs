@@ -84,7 +84,7 @@ pub(crate) mod sql {
     // the session's `search_path`, the same way every other statement names it,
     // so a table of the same name in another schema is not mistaken for this
     // one.
-    pub static PG_TABLE_COLUMNS: &str = "select attname::text from pg_attribute where attrelid = to_regclass('__migrant_migrations') and attnum > 0 and not attisdropped;";
+    pub static PG_TABLE_COLUMNS: &str = "select version(), array(select attname::text from pg_attribute where attrelid = to_regclass('__migrant_migrations') and attnum > 0 and not attisdropped);";
     pub static SQLITE_TABLE_COLUMNS: &str = "pragma table_info(__migrant_migrations);";
     pub static MYSQL_TABLE_COLUMNS: &str = "select column_name from information_schema.columns where table_name = '__migrant_migrations' and table_schema = database();";
 

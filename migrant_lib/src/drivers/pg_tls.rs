@@ -14,12 +14,13 @@ Postgres connection setup: `sslmode` handling and the TLS backends.
 
 The chain is checked against `ssl_cert_file` when set, otherwise the system
 roots. Without a TLS backend compiled in, an absent `sslmode` connects without
-TLS.
+TLS. `sslnegotiation=direct` needs a mode that requires TLS.
 */
+use std::net::{IpAddr, ToSocketAddrs};
 use std::path::Path;
 
 use log::debug;
-use postgres::config::SslMode;
+use postgres::config::{Host, SslMode, SslNegotiation};
 use postgres::error::SqlState;
 use postgres::{Client, NoTls};
 
@@ -96,12 +97,22 @@ pub(crate) fn split_sslmode(conn_str: &str) -> Result<(String, Option<String>)> 
 /// Connect with the TLS backend and verification the `sslmode` asks for.
 pub(crate) fn connect(conn_str: &str, root_cert: Option<&Path>) -> Result<Client> {
     let (conn_str, sslmode) = split_sslmode(conn_str)?;
-    let mut config: postgres::Config = conn_str.parse().driver()?;
+    let mut config: postgres::Config = conn_str
+        .parse()
+        .map_err(|e| Error::Config(super::pg::error_message(&e, None)))?;
     // Shown in `pg_stat_activity`, e.g. while a run waits for a lock.
     if config.get_application_name().is_none() {
         config.application_name("migrant");
     }
-    let Some(plan) = tls_plan(sslmode.as_deref(), root_cert.is_some(), HAS_TLS)? else {
+    let plan = tls_plan(sslmode.as_deref(), root_cert.is_some(), HAS_TLS)?;
+    let requires_tls = plan.is_some_and(|plan| plan.mode == SslMode::Require);
+    if config.get_ssl_negotiation() == SslNegotiation::Direct && !requires_tls {
+        bail!(
+            Config,
+            "`sslnegotiation=direct` needs an `sslmode` of require, verify-ca, or verify-full"
+        )
+    }
+    let Some(plan) = plan else {
         return connect_plain(&mut config);
     };
     config.ssl_mode(plan.mode);
@@ -115,9 +126,65 @@ pub(crate) fn connect(conn_str: &str, root_cert: Option<&Path>) -> Result<Client
     }
 }
 
+/// Whether to name the protocol in the handshake (ALPN), without which a server
+/// closes a connection that starts with one
+#[cfg(any(feature = "postgres-native-tls", feature = "postgres-rustls"))]
+fn needs_alpn(config: &postgres::Config) -> bool {
+    config.get_ssl_negotiation() == SslNegotiation::Direct
+}
+
 fn connect_plain(config: &mut postgres::Config) -> Result<Client> {
     config.ssl_mode(SslMode::Disable);
-    config.connect(NoTls).driver()
+    connect_to_host(config, |config| config.connect(NoTls))
+}
+
+/// Run `connect` for the host of `config`. The driver tries each address of a name
+/// itself, but returns the error of the last one. On a machine without IPv6 that is
+/// one that can't be reached, whatever the server said at the others.
+fn connect_to_host(
+    config: &postgres::Config,
+    connect: impl Fn(&postgres::Config) -> Result<Client, postgres::Error>,
+) -> Result<Client> {
+    let addresses: Vec<IpAddr> = match config.get_hosts() {
+        [Host::Tcp(name)] if config.get_hostaddrs().is_empty() => (name.as_str(), 0)
+            .to_socket_addrs()
+            .map(|addresses| addresses.map(|address| address.ip()).collect())
+            .unwrap_or_default(),
+        _ => vec![],
+    };
+    connect_to_first(config, &addresses, connect)
+}
+
+/// Run `connect` for each address until one works. If none does, returns the error of
+/// the first that was reached, or else of the first.
+fn connect_to_first(
+    config: &postgres::Config,
+    addresses: &[IpAddr],
+    connect: impl Fn(&postgres::Config) -> Result<Client, postgres::Error>,
+) -> Result<Client> {
+    // The error's kind is only public through its message.
+    let reached = |e: &postgres::Error| !e.to_string().starts_with("error connecting to server");
+    let mut error: Option<postgres::Error> = None;
+    for address in addresses {
+        let mut config = config.clone();
+        config.hostaddr(*address);
+        match connect(&config) {
+            Ok(client) => return Ok(client),
+            Err(e)
+                if error
+                    .as_ref()
+                    .is_none_or(|first| !reached(first) && reached(&e)) =>
+            {
+                error = Some(e)
+            }
+            Err(e) => debug!("Connecting to {address} failed too: {e}"),
+        }
+    }
+    match error {
+        Some(e) => Err(e).driver(),
+        // A socket, several hosts, or a name that the driver can't look up either.
+        None => connect(config).driver(),
+    }
 }
 
 /// Whether a connection that failed with TLS is worth another try without: the
@@ -141,10 +208,12 @@ fn connect_tls(
     verify: Verify,
     root_cert: Option<&[u8]>,
 ) -> Result<Client> {
-    let tls = tokio_postgres_rustls::MakeRustlsConnect::new(rustls_tls::client_config(
-        verify, root_cert,
-    )?);
-    config.connect(tls).driver()
+    let mut tls = rustls_tls::client_config(verify, root_cert)?;
+    if needs_alpn(config) {
+        tls.alpn_protocols = vec![b"postgresql".to_vec()];
+    }
+    let tls = tokio_postgres_rustls::MakeRustlsConnect::new(tls);
+    connect_to_host(config, |config| config.connect(tls.clone()))
 }
 
 #[cfg(all(feature = "postgres-native-tls", not(feature = "postgres-rustls")))]
@@ -154,6 +223,9 @@ fn connect_tls(
     root_cert: Option<&[u8]>,
 ) -> Result<Client> {
     let mut builder = native_tls::TlsConnector::builder();
+    if needs_alpn(config) {
+        postgres_native_tls::set_postgresql_alpn(&mut builder);
+    }
     if let Some(pem) = root_cert {
         let cert = native_tls::Certificate::from_pem(pem)
             .map_err(|e| err!(Config, "Invalid ssl_cert_file (expected PEM): {}", e))?;
@@ -171,7 +243,7 @@ fn connect_tls(
         Verify::Full => {}
     }
     let tls = postgres_native_tls::MakeTlsConnector::new(builder.build().driver()?);
-    config.connect(tls).driver()
+    connect_to_host(config, |config| config.connect(tls.clone()))
 }
 
 #[cfg(not(any(feature = "postgres-native-tls", feature = "postgres-rustls")))]
@@ -362,6 +434,9 @@ mod rustls_tls {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Read, Write};
+    use std::net::{Ipv6Addr, SocketAddr, TcpListener};
+
     use super::*;
 
     fn plan(mode: SslMode, verify: Verify) -> Option<TlsPlan> {
@@ -421,6 +496,66 @@ mod tests {
                     .to_string(),
                 Some("require".into())
             )
+        );
+    }
+
+    #[test]
+    fn direct_negotiation_needs_a_mode_that_requires_tls() {
+        for mode in ["", "&sslmode=prefer", "&sslmode=disable"] {
+            let url = format!("postgres://u:p@localhost:1/db?sslnegotiation=direct{mode}");
+            let Err(err) = connect(&url, None) else {
+                panic!("{mode}: connected");
+            };
+            assert!(err.is_config(), "{mode}: {err:?}");
+            assert!(err.to_string().contains("verify-full"), "{mode}: {err}");
+        }
+    }
+
+    /// A server that rejects every user
+    fn rejecting_server() -> SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut buffer = [0; 1024];
+                let _ = stream.read(&mut buffer);
+                let fields = b"SFATAL\0VFATAL\0C28P01\0Mno such user\0\0";
+                let length = u32::try_from(fields.len() + 4).unwrap().to_be_bytes();
+                let _ = stream.write_all(&[b"E", &length[..], fields].concat());
+                // Closing before the client has read it can lose it.
+                let _ = stream.read(&mut buffer);
+            }
+        });
+        address
+    }
+
+    // BACKEND-14
+    #[test]
+    fn the_error_is_of_an_address_that_was_reached() {
+        let server = rejecting_server();
+        let mut config = postgres::Config::new();
+        config.host("db").port(server.port()).user("me");
+        let connect = |addresses: &[IpAddr]| match connect_to_first(&config, addresses, |config| {
+            config.connect(NoTls)
+        }) {
+            Ok(_) => panic!("connected"),
+            Err(e) => e.to_string(),
+        };
+        let nobody = IpAddr::from(Ipv6Addr::LOCALHOST);
+        assert_eq!(connect(&[server.ip(), nobody]), "FATAL: no such user");
+        assert_eq!(connect(&[nobody, server.ip()]), "FATAL: no such user");
+        let err = connect(&[nobody]);
+        assert!(err.starts_with("error connecting to server"), "{err}");
+    }
+
+    #[test]
+    fn an_unknown_parameter_is_a_config_error() {
+        let Err(err) = connect("postgres://u:p@localhost:1/db?schema=public", None) else {
+            panic!("connected");
+        };
+        assert_eq!(
+            err.to_string(),
+            "ConfigError: invalid connection string: unknown option `schema`"
         );
     }
 

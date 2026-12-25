@@ -242,6 +242,11 @@ jobs:
           docker run --rm migrant --version
           test "$(docker run --rm --entrypoint id migrant -u)" = 10001
           docker run --rm -v "$PWD/migrant_lib/migrations/managed:/project:ro" migrant check .
+          # `docker stop` ends it while it waits for an answer
+          docker run -d -i --name waiting migrant init
+          timeout 60 bash -c 'until docker logs waiting | grep -q .; do sleep 1; done'
+          docker stop waiting
+          test "$(docker inspect -f '{{.State.ExitCode}}' waiting)" = 143
 
   # Build and push the Docker image from the released musl binaries. Reversible.
   docker-publish:

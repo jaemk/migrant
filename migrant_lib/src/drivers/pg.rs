@@ -3,7 +3,9 @@ Postgres driver
 */
 use std::borrow::Cow;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
+use log::warn;
 use postgres::error::ErrorPosition;
 use postgres::Client;
 
@@ -17,6 +19,9 @@ use crate::macros::bail;
 /// this library so they contend for the same lock. `pg_try_advisory_lock` takes a
 /// single `bigint`; this constant is stable and namespaced to migrant.
 const ADVISORY_LOCK_KEY: i64 = 30_796_665_483_397_364;
+
+/// How long to try to reach the session that holds the lock, to release it
+const RELEASE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Key of the advisory lock that serializes runs recording into `table`.
 /// Postgres scopes advisory locks to the database, so the key only has to tell
@@ -88,6 +93,10 @@ fn line_at(sql: &str, position: u32) -> usize {
 pub(crate) struct PgConn {
     pub(crate) client: Client,
     table: String,
+    /// Process id of the server session that took the advisory lock. Through a
+    /// pooler that assigns a server connection per transaction, later statements
+    /// can run on another one.
+    locked_by: Option<i64>,
 }
 
 impl PgConn {
@@ -98,6 +107,7 @@ impl PgConn {
         Ok(Self {
             client: super::pg_tls::connect(conn_str, cert)?,
             table: DEFAULT_TABLE.to_owned(),
+            locked_by: None,
         })
     }
 
@@ -106,6 +116,7 @@ impl PgConn {
         let mut conn = Self {
             client,
             table: DEFAULT_TABLE.to_owned(),
+            locked_by: None,
         };
         // The migrator would commit what it did.
         if conn.in_transaction()? {
@@ -161,10 +172,20 @@ impl PgConn {
         }
     }
 
+    /// Every operation on the table starts here, so this also rejects a server that
+    /// would only fail once a migration has run
     fn table_columns(&mut self) -> Result<Vec<String>> {
         let stmt = self.sql(sql::PG_TABLE_COLUMNS);
-        let rows = self.client.query(&*stmt, &[]).driver()?;
-        Ok(rows.iter().map(|row| row.get(0)).collect())
+        let row = self.client.query_one(&*stmt, &[]).driver()?;
+        let version: String = row.try_get(0).driver()?;
+        if version.starts_with("CockroachDB") {
+            bail!(
+                Config,
+                "CockroachDB is not supported. Its advisory locks do nothing, and it commits a \
+                 migration's transaction at each schema change"
+            )
+        }
+        row.try_get(1).driver()
     }
 
     /// Create a missing table, or add the columns missing from one created by an
@@ -282,8 +303,28 @@ impl PgConn {
         Ok(())
     }
 
+    /// Begin a transaction, which must be on the session that holds the advisory
+    /// lock if this connection took it. On an error the caller rolls back.
     pub(crate) fn begin(&mut self) -> Result<()> {
-        self.client.batch_execute("begin").driver()
+        self.client.batch_execute("begin").driver()?;
+        let Some(holder) = self.locked_by else {
+            return Ok(());
+        };
+        let session: i64 = self
+            .client
+            .query_one("select pg_backend_pid()::int8", &[])
+            .driver()?
+            .try_get(0)
+            .driver()?;
+        if session != holder {
+            bail!(
+                Config,
+                "the migration lock is held by another server connection than this transaction's. \
+                 Connect to postgres directly, not through a pooler that assigns a connection \
+                 per transaction"
+            )
+        }
+        Ok(())
     }
 
     /// The current transaction's id. Outside a transaction block each statement
@@ -315,18 +356,51 @@ impl PgConn {
     /// (session) drops.
     pub(crate) fn try_lock(&mut self) -> Result<bool> {
         let key = lock_key(&self.table);
-        self.client
-            .query_one("select pg_try_advisory_lock($1)", &[&key])
-            .driver()?
-            .try_get(0)
-            .driver()
+        let row = self
+            .client
+            .query_one(
+                "select pg_try_advisory_lock($1), pg_backend_pid()::int8",
+                &[&key],
+            )
+            .driver()?;
+        let taken = row.try_get(0).driver()?;
+        self.locked_by = if taken {
+            Some(row.try_get(1).driver()?)
+        } else {
+            None
+        };
+        Ok(taken)
     }
 
+    /// Release the advisory lock, if this connection took it. Another session can't,
+    /// so through a pooler this tries for a while to get the one that can.
     pub(crate) fn release_lock(&mut self) -> Result<()> {
+        let Some(holder) = self.locked_by.take() else {
+            return Ok(());
+        };
         let key = lock_key(&self.table);
-        self.client
-            .execute("select pg_advisory_unlock($1)", &[&key])
-            .driver()?;
+        let started = Instant::now();
+        while started.elapsed() < RELEASE_TIMEOUT {
+            let released: Option<bool> = self
+                .client
+                .query_one(
+                    "select case when pg_backend_pid()::int8 = $2 \
+                     then pg_advisory_unlock($1) end",
+                    &[&key, &holder],
+                )
+                .driver()?
+                .try_get(0)
+                .driver()?;
+            if released.is_some() {
+                return Ok(());
+            }
+        }
+        warn!(
+            "The migration lock is still held by server process {}, on a connection of the \
+             pooler. Other runs wait for it until that connection closes. `select \
+             pg_terminate_backend({})` closes it",
+            holder, holder
+        );
         Ok(())
     }
 }
@@ -492,6 +566,34 @@ mod tests {
             .unwrap();
     }
 
+    // BACKEND-15
+    /// CockroachDB is told by its `version()`, which another schema's stands in for here
+    #[test]
+    fn cockroachdb_is_a_config_error() {
+        let Ok(conn_str) = std::env::var("POSTGRES_TEST_CONN_STR") else {
+            eprintln!("POSTGRES_TEST_CONN_STR not set, skipping");
+            return;
+        };
+        let mut conn = PgConn::connect(&conn_str, None).unwrap();
+        conn.execute_batch(
+            "drop schema if exists migrant_cockroach cascade;
+             create schema migrant_cockroach;
+             create function migrant_cockroach.version() returns text language sql
+                 as $$ select 'CockroachDB CCL v26.4.3 (x86_64-pc-linux-gnu)'::text $$;
+             set search_path = migrant_cockroach, pg_catalog;",
+        )
+        .unwrap();
+        for err in [
+            conn.table_state().unwrap_err(),
+            conn.setup_migration_table().unwrap_err(),
+        ] {
+            assert!(err.is_config(), "{err:?}");
+            assert!(err.to_string().contains("CockroachDB"), "{err}");
+        }
+        conn.execute_batch("drop schema migrant_cockroach cascade")
+            .unwrap();
+    }
+
     // ERRORH-6
     #[test]
     fn line_at_counts_characters() {
@@ -544,6 +646,35 @@ mod tests {
         lock_is_exclusive(&conn_str);
         lock_is_per_table(&conn_str);
         lock_survives_in_transaction_error(&conn_str);
+        transactions_need_the_session_of_the_lock(&conn_str);
+    }
+
+    // LOCK-11
+    /// A pooler that assigns a server connection per transaction can switch to another
+    /// one after the lock, as swapping the clients does here.
+    fn transactions_need_the_session_of_the_lock(conn_str: &str) {
+        let mut conn = PgConn::connect(conn_str, None).unwrap();
+        let mut other = PgConn::connect(conn_str, None).unwrap();
+        assert!(conn.try_lock().unwrap());
+        conn.begin().unwrap();
+        conn.rollback().unwrap();
+
+        std::mem::swap(&mut conn.client, &mut other.client);
+        let err = conn.begin().unwrap_err();
+        assert!(err.is_config(), "{err:?}");
+        assert!(err.to_string().contains("pooler"), "{err}");
+        conn.rollback().unwrap();
+
+        // Only the session that has it can release the lock.
+        let holder = conn.locked_by;
+        conn.release_lock().unwrap();
+        let mut third = PgConn::connect(conn_str, None).unwrap();
+        assert!(!third.try_lock().unwrap());
+        conn.locked_by = holder;
+        std::mem::swap(&mut conn.client, &mut other.client);
+        conn.release_lock().unwrap();
+        assert!(third.try_lock().unwrap());
+        third.release_lock().unwrap();
     }
 
     /// While one session holds the lock, another cannot, and it becomes

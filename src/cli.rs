@@ -163,7 +163,7 @@ pub fn build_cli() -> Command {
     Command::new("migrant")
         .version(env!("CARGO_PKG_VERSION"))
         .author("James K. <james@kominick.com>")
-        .about("Database migrations for SQLite, PostgreSQL, and MySQL")
+        .about("Database migrations for SQLite, PostgreSQL, MySQL, and MariaDB")
         .subcommand_required(true)
         .arg_required_else_help(true)
         .arg(
@@ -502,7 +502,7 @@ pub fn build_cli() -> Command {
         )
         .subcommand(
             Command::new("shell")
-                .about("Open the database in `psql`, `sqlite3`, `mysqlsh`, or `mysql`"),
+                .about("Open the database in `sqlite3`, `psql`, `mysqlsh`, `mysql`, or `mariadb`"),
         )
         .subcommand(
             Command::new("connect-string")

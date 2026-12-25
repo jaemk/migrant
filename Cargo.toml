@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
-description = "Database migrations for SQLite, PostgreSQL, and MySQL"
+description = "Database migrations for SQLite, PostgreSQL, MySQL, and MariaDB"
 repository = "https://github.com/jaemk/migrant"
 readme = "README.md"
 keywords = ["database", "migration", "postgres", "sqlite", "mysql"]
@@ -49,6 +49,9 @@ clap_complete = "4"
 crossterm = "0.29"
 dotenvy = "0.15"
 ratatui = "0.30"
+# rustix and signal-hook as in crossterm
+rustix = "1"
+signal-hook = { version = "0.3", default-features = false }
 # the archive features are for the formats of the release files
 self_update = { version = "1.4", default-features = false, features = [
     "reqwest",
@@ -72,8 +75,9 @@ log = "0.4"
 mysql = "28.0.4"
 native-tls = "0.2"
 percent-encoding = "2"
-postgres = "0.19"
-postgres-native-tls = "0.5"
+# 0.19.10: `sslnegotiation`
+postgres = "0.19.10"
+postgres-native-tls = "0.5.1"
 rusqlite = "0.44"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-native-certs = "0.8"
@@ -103,6 +107,10 @@ self_update = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 url = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true }
+signal-hook = { workspace = true }
 
 [dev-dependencies]
 assert_cmd = { workspace = true }

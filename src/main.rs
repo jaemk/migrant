@@ -42,6 +42,10 @@ impl std::error::Error for Exit {}
 fn main() {
     let matches = cli::parse();
     output::init_logger(matches.get_flag("quiet"), matches.get_count("verbose"));
+    #[cfg(unix)]
+    if std::process::id() == 1 {
+        end_on_signals();
+    }
     load_env_file();
     let result = env::current_dir()
         .map_err(Into::into)
@@ -58,6 +62,21 @@ fn main() {
             errln!("hint: {}", hint);
         }
         std::process::exit(1);
+    }
+}
+
+/// End on ctrl-c and `docker stop`. The first process of a container ignores a signal that it
+/// has no handler for.
+#[cfg(unix)]
+fn end_on_signals() {
+    use signal_hook::consts::{SIGINT, SIGTERM};
+    for signal in [SIGINT, SIGTERM] {
+        // the status that a shell gives for it
+        let status = 128 + signal;
+        let always = std::sync::Arc::new(true.into());
+        if let Err(e) = signal_hook::flag::register_conditional_shutdown(signal, status, always) {
+            log::debug!("Can't handle signal {}: {}", signal, e);
+        }
     }
 }
 
@@ -107,6 +126,18 @@ fn hint(err: &migrant_lib::Error) -> Option<String> {
             "write its up.sql (a comment is enough if there is nothing to run), or pass \
              `--allow-empty-up` to only record it",
         ),
+        Error::Config(message) if message.contains("not through a pooler") => Some(
+            "use the database's direct URL. `--no-sync` runs without the lock, which is safe if \
+             nothing else migrates the database at the same time",
+        ),
+        Error::Config(message)
+            if message.contains("unknown option") || message.contains("Unknown URL parameter") =>
+        {
+            Some(
+                "it is not a parameter of the driver. If the client of your application needs it, \
+                 give migrant a URL without it in another variable",
+            )
+        }
         err if err.driver_error().is_some() => database_hint(&err.to_string()),
         _ => None,
     };
@@ -173,17 +204,46 @@ fn database_hint(message: &str) -> Option<&'static str> {
             "check the user and password, and that the user exists. Create one with \
              `createuser --pwprompt <name>` for postgres, or a `create user` statement for mysql",
         )
-    } else if message.contains("refused")
-        || message.contains("failed to lookup address")
-        || message.contains("No such host is known")
+    } else if message.starts_with("error connecting to server")
+        || message.contains("Could not connect")
     {
         Some(
             "check that the database server is running, and the host and port in the settings \
              file. `migrant which-config` prints its path",
         )
+    } else if message.starts_with("error communicating with the server")
+        || (message.starts_with("IoError {")
+            && ["disconnected", "reset", "closed"]
+                .iter()
+                .any(|cause| message.contains(cause)))
+    {
+        // Docker accepts connections to a container before its server does.
+        Some(
+            "the server may still be starting, as in a new container. If it isn't, check the host \
+             and port in the settings file. `migrant which-config` prints its path",
+        )
+    } else if message.starts_with("MySqlError {") && message.contains("GET_LOCK") {
+        Some(
+            "the cluster prohibits the lock that keeps runs apart. `--no-sync` runs without it, \
+             which is safe if nothing else migrates the database at the same time",
+        )
+    } else if is_about_a_driver_statement(message) {
+        Some(
+            "the URL is for a connection pooler that switches server connections. Use the \
+             database's direct URL",
+        )
     } else {
         None
     }
+}
+
+/// Whether the message is about a statement that the postgres driver prepared, not one of a
+/// migration. It names them `s0`, `s1`, and so on.
+fn is_about_a_driver_statement(message: &str) -> bool {
+    message
+        .split_once("prepared statement \"s")
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .is_some_and(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// How to get a binary with `feature`, keeping the features this one has.
@@ -712,6 +772,30 @@ mod tests {
                  service not known",
                 Some("server is running"),
             ),
+            (
+                "DriverError { Could not connect: connection timeout }",
+                Some("server is running"),
+            ),
+            (
+                "error communicating with the server: early eof",
+                Some("still be starting"),
+            ),
+            ("IoError { server disconnected }", Some("still be starting")),
+            (
+                "MySqlError { ERROR 1105 (HY000): Percona-XtraDB-Cluster prohibits use of \
+                 GET_LOCK with pxc_strict_mode = ENFORCING }",
+                Some("--no-sync"),
+            ),
+            // The server went away during a run.
+            (
+                "MigrationFailed: `a` (Up): error communicating with the server: early eof",
+                None,
+            ),
+            (
+                "ERROR: prepared statement \"s0\" already exists",
+                Some("direct URL"),
+            ),
+            ("ERROR: prepared statement \"stmt\" does not exist", None),
             ("ERROR: relation \"users\" does not exist", None),
             ("ERROR: role \"me\" does not exist", None),
             ("ERROR: schema \"database \" does not exist", None),

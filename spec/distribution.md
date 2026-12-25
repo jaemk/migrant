@@ -30,6 +30,13 @@ checks them against the RustSec advisories every week, and when they change.
 the READMEs, and the sources, the options in `cli.md` against `--help`, and that the commands and
 manifests to copy name the current version. The `guide` job of `ci.yml` runs it.
 
+## DISTRI-6
+
+As the first process of a container, `migrant` ends on SIGINT and SIGTERM with the status 130 or 143.
+The kernel ignores a signal that such a process has no handler for, so without one ctrl-c does nothing
+and `docker stop` waits before it kills the process. As any other process it leaves the signals alone. The
+`docker-check` job of `release.yml` stops a container that waits for an answer.
+
 Coverage: exercised by CI build workflows, not by repo tests. A pull request that changes the
 release workflow, `docker/`, or `Cargo.lock` builds and runs the binaries and the image without
 publishing them.

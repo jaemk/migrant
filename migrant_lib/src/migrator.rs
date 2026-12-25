@@ -692,6 +692,11 @@ impl Migrator {
     /// when the run finishes, and automatically by the database if the process
     /// dies mid-run.
     ///
+    /// The lock belongs to a server connection. Through a postgres pooler that
+    /// assigns one per transaction, a run is [`Error::Config`] when its
+    /// transaction is not on the one that has the lock. In a cluster of mysql
+    /// or mariadb servers, only runs on the same server wait for each other.
+    ///
     /// Sqlite has no such lock, so this setting has no effect there. Each
     /// migration's transaction instead takes the database's write lock and
     /// checks that no other process has applied the migration meanwhile. A

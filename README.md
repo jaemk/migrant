@@ -2,7 +2,7 @@
 [![Build Status](https://github.com/jaemk/migrant/actions/workflows/ci.yml/badge.svg)](https://github.com/jaemk/migrant/actions)
 [![crates.io:migrant](https://img.shields.io/crates/v/migrant.svg?label=migrant)](https://crates.io/crates/migrant)
 
-Database migrations for SQLite, PostgreSQL, and MySQL, from the command line or, with
+Database migrations for SQLite, PostgreSQL, MySQL, and MariaDB, from the command line or, with
 [`migrant_lib`](./migrant_lib/), embedded in a Rust application.
 
 - Migrations are plain `up.sql` and `down.sql` files, applied in the order of their timestamps
@@ -35,8 +35,8 @@ cargo install migrant --version 1.0.0-rc.12 --features 'postgres sqlite mysql up
 | `sqlite`           | SQLite, bundled                                                            |
 | `postgres`         | PostgreSQL. On Linux it needs the OpenSSL headers (`libssl-dev`)           |
 | `postgres-rustls`  | PostgreSQL, with rustls for TLS                                            |
-| `mysql`            | MySQL. On Linux it needs the OpenSSL headers (`libssl-dev`)                |
-| `mysql-rustls`     | MySQL, with rustls for TLS. Can't be combined with `mysql`                 |
+| `mysql`            | MySQL and MariaDB. On Linux it needs the OpenSSL headers (`libssl-dev`)    |
+| `mysql-rustls`     | MySQL and MariaDB, with rustls for TLS. Can't be combined with `mysql`     |
 | `vendored-openssl` | Build OpenSSL and link it statically, in place of using the system's       |
 | `update`           | `migrant self update`, which replaces the binary with the latest release   |
 
@@ -55,8 +55,8 @@ migrant redo                       # revert the latest migration and apply it ag
 migrant apply --down               # revert the latest migration
 ```
 
-For PostgreSQL or MySQL, `migrant init --type postgres --url env:DATABASE_URL` reads the connection from the
-environment or a `.env` file.
+For PostgreSQL, `migrant init --type postgres --url env:DATABASE_URL` reads the connection from the environment or a
+`.env` file. For MySQL and MariaDB it is `--type mysql`.
 
 | Command | |
 |---------|---|

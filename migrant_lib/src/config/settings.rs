@@ -517,7 +517,11 @@ impl Settings {
                 let file: ServerFile = toml::from_str(&content).map_err(invalid)?;
                 DbSettings::MySql(file.resolve()?)
             }
-            t => bail!(Config, "Invalid database_type: {:?}", t),
+            other => bail!(
+                Config,
+                "Invalid `database_type` `{}`: expected sqlite, postgres, or mysql",
+                other
+            ),
         };
         Ok(Self {
             inner: inner.check()?,
@@ -527,9 +531,11 @@ impl Settings {
     /// Initialize from a connection URL. The scheme selects the database:
     ///
     /// - `postgres://user:password@host:port/database?params` (or
-    ///   `postgresql://`). A `sslrootcert` parameter sets `ssl_cert_file`.
-    /// - `mysql://user:password@host:port/database?params`. An `ssl-ca`
-    ///   parameter sets `ssl_cert_file`.
+    ///   `postgresql://`). A `sslrootcert` parameter sets `ssl_cert_file`, or
+    ///   with the value `system` asks for `sslmode=verify-full` with the system
+    ///   roots.
+    /// - `mysql://user:password@host:port/database?params` (or `mariadb://`).
+    ///   An `ssl-ca` parameter sets `ssl_cert_file`.
     /// - `sqlite:path`, `sqlite://path`, `sqlite:///absolute/path`, or
     ///   `sqlite::memory:`
     ///
@@ -862,6 +868,11 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(msg.contains("`database_type` or `database_url`"), "{msg}");
+
+        let msg = settings_file("database_type = \"mariadb\"\n")
+            .unwrap_err()
+            .to_string();
+        assert!(msg.contains("`mariadb`: expected sqlite"), "{msg}");
 
         let msg = settings_file("database_type = \"sqlite\"\n")
             .unwrap_err()

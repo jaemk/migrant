@@ -35,6 +35,17 @@ fn lock_id(database: &str, table: &str) -> String {
     format!("{:032x}", id)
 }
 
+/// Whether the server rejects `get_lock` itself, as a cluster can: Percona's by
+/// default, and Galera with some versions of MariaDB
+fn prohibits_locks(err: &Error) -> bool {
+    err.driver_error()
+        .and_then(|e| e.downcast_ref::<mysql::Error>())
+        .is_some_and(|e| match e {
+            mysql::Error::MySqlError(e) => e.message.to_lowercase().contains("get_lock"),
+            _ => false,
+        })
+}
+
 /// A live mysql connection
 pub(crate) struct MySqlConn {
     pub(crate) conn: Conn,
@@ -96,23 +107,25 @@ impl MySqlConn {
     }
 
     pub(crate) fn setup_migration_table(&mut self) -> Result<TableSetup> {
-        match self.table_state()? {
-            TableState::Missing => {
-                let name = setup_lock_name(&self.database, &self.table);
-                self.wait_for_lock(&name)?;
-                let res = self.create_table();
-                let _ = self.release(&name);
-                return res;
-            }
-            TableState::Current => return Ok(TableSetup::Current),
-            TableState::Outdated(_) => {}
+        let (name, set_up): (String, fn(&mut Self) -> Result<TableSetup>) =
+            match self.table_state()? {
+                TableState::Current => return Ok(TableSetup::Current),
+                TableState::Missing => (
+                    setup_lock_name(&self.database, &self.table),
+                    Self::create_table,
+                ),
+                // MySQL DDL commits implicitly, so a transaction can't guard the
+                // upgrade. The migration advisory lock serializes concurrent
+                // setups instead; the columns are re-read once it is held.
+                TableState::Outdated(_) => {
+                    (lock_name(&self.database, &self.table), Self::upgrade_table)
+                }
+            };
+        let locked = self.wait_for_lock(&name)?;
+        let res = set_up(self);
+        if locked {
+            let _ = self.release(&name);
         }
-        // MySQL DDL commits implicitly, so a transaction can't guard the
-        // upgrade. The migration advisory lock serializes concurrent setups
-        // instead; the columns are re-read once it is held.
-        self.wait_for_lock(&lock_name(&self.database, &self.table))?;
-        let res = self.upgrade_table();
-        let _ = self.release_lock();
         res
     }
 
@@ -292,8 +305,14 @@ impl MySqlConn {
         self.get_lock(&lock_name(&self.database, &self.table))
     }
 
-    fn wait_for_lock(&mut self, name: &str) -> Result<()> {
-        poll(None, || Ok(self.get_lock(name)?.then_some(())))
+    /// Wait for the advisory lock `name`, returning whether it was taken. A setup
+    /// goes on without it on a server that prohibits them, since it only guards
+    /// against another setup at the same time.
+    fn wait_for_lock(&mut self, name: &str) -> Result<bool> {
+        match poll(None, || Ok(self.get_lock(name)?.then_some(()))) {
+            Err(e) if prohibits_locks(&e) => Ok(false),
+            res => res.map(|()| true),
+        }
     }
 
     /// Take the advisory lock `name` if it is free. It doesn't wait on the
@@ -483,6 +502,32 @@ mod tests {
         // `GET_LOCK` rejects a name over 64 characters.
         assert!(lock_name(&"d".repeat(64), &"t".repeat(64)).len() <= 64);
         assert_ne!(name, setup_lock_name("app", DEFAULT_TABLE));
+    }
+
+    // LOCK-12
+    #[test]
+    fn a_cluster_can_prohibit_locks() {
+        let error = |code: u16, message: &str| -> Error {
+            let error = mysql::Error::MySqlError(mysql::error::MySqlError {
+                state: "HY000".into(),
+                message: message.into(),
+                code,
+            });
+            Err::<(), _>(error).driver().unwrap_err()
+        };
+        assert!(prohibits_locks(&error(
+            1105,
+            "Percona-XtraDB-Cluster prohibits use of GET_LOCK with pxc_strict_mode = ENFORCING"
+        )));
+        assert!(prohibits_locks(&error(
+            1235,
+            "This version of MariaDB doesn't yet support 'GET_LOCK in cluster (WSREP_ON=ON)'"
+        )));
+        assert!(!prohibits_locks(&error(
+            1317,
+            "Query execution was interrupted"
+        )));
+        assert!(!prohibits_locks(&Error::Config("get_lock".into())));
     }
 
     /// Advisory-lock behavior. The scenarios share a lock name, so they run

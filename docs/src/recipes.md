@@ -138,6 +138,18 @@ migrant apply --down --all
 migrant apply
 ```
 
+On GitHub Actions the database can be a service container. With these `options` the
+steps start once it accepts connections:
+
+```yaml
+services:
+  db:
+    image: postgres:18
+    env: { POSTGRES_PASSWORD: pass, POSTGRES_DB: app }
+    ports: ["5432:5432"]
+    options: --health-cmd "pg_isready -h localhost -U postgres" --health-interval 1s --health-retries 60
+```
+
 ## Deploy
 
 Run `migrant apply` once, before the new version of the application starts. The old
@@ -176,6 +188,41 @@ initContainers:
         valueFrom:
           secretKeyRef: { name: app-database, key: url }
 ```
+
+## Docker Compose
+
+Apply the migrations once the database accepts connections, and start the application
+after that. `Migrant.toml` has `database_url = "env:DATABASE_URL"`:
+
+```yaml
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_PASSWORD: pass
+      POSTGRES_DB: app
+    healthcheck:
+      test: pg_isready -h localhost -U postgres
+      interval: 1s
+      retries: 60
+  migrate:
+    image: jaemk/migrant:1.0.0-rc.12
+    command: apply
+    volumes: [".:/project"]
+    environment:
+      DATABASE_URL: postgres://postgres:pass@db/app
+    depends_on:
+      db: { condition: service_healthy }
+  app:
+    build: .
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+```
+
+Without the `-h localhost` the check passes too early, while the image still creates the
+database. For MySQL it is `mysqladmin ping -h 127.0.0.1`.
+
+`docker compose run --rm migrate status` runs another command.
 
 ## Have someone else run the SQL
 

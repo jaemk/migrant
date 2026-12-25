@@ -141,3 +141,19 @@ A MySQL session has `autocommit` on, whatever the server's default. It is turned
 migration, once its transaction ends or, without one, before its bookkeeping row is written. With it
 off, whatever runs outside a transaction is lost when the session ends. Coverage:
 `migrant_lib/tests/server_dbs.rs` `assert_mysql_autocommit_is_restored`.
+
+## BACKEND-14
+
+A postgres host name with several addresses is tried at each, in the resolver's order, until one
+connects. If none does, the error is from the first address that was reached, e.g. that it rejects the
+password, or else from the first. The driver returns the last one's, which on a machine without IPv6 is
+that the network is unreachable. Coverage: `the_error_is_of_an_address_that_was_reached` in
+`migrant_lib/src/drivers/pg_tls.rs`.
+
+## BACKEND-15
+
+CockroachDB is `Error::Config`, told by its `version()` before anything on the migrations table is read
+or written. Its advisory locks are always granted, it commits the open transaction before a schema
+change (`autocommit_before_ddl`), and it has no `txid_current()`, by which a run notices that a
+migration ended its transaction. Coverage: `cockroachdb_is_a_config_error` in
+`migrant_lib/src/drivers/pg.rs`.

@@ -787,48 +787,105 @@ fn select_from_matches<'a>(tag: &str, matches: &[&'a FileMigration]) -> Result<&
 
 /// Open the database's own shell utility.
 ///
-/// | database    | program                                                    |
-/// |-------------|------------------------------------------------------------|
-/// | `postgres`  | `psql`                                                     |
-/// | `sqlite`    | `sqlite3`                                                  |
-/// | `mysql`     | `mysqlsh` (`mysql-shell`) if installed, otherwise `mysql`  |
+/// | database    | program                                              |
+/// |-------------|------------------------------------------------------|
+/// | `postgres`  | `psql`                                               |
+/// | `sqlite`    | `sqlite3`                                            |
+/// | `mysql`     | the first installed of `mysqlsh`, `mysql`, `mariadb` |
 ///
-/// Exits with its status when that isn't 0.
+/// It replaces this process on unix. A parent that waits for it would be ended by the ctrl-c
+/// that cancels a query, which leaves the client without the terminal.
 pub fn shell(config: &Config) -> Result<()> {
     let path = env::var_os("PATH").unwrap_or_default();
-    let spec = build_shell_command(config, program_in(&path, "mysqlsh"))?;
+    let spec = build_shell_command(config, || mysql_client(&path))?;
+    if spec.may_lack_tls {
+        log::warn!(
+            "`{}` can't require TLS without verifying the server, so the connection has none if \
+             the server doesn't offer it",
+            spec.program
+        );
+    }
     let mut command = Command::new(&spec.program);
-    command.args(&spec.args);
-    for (key, value) in &spec.envs {
-        command.env(key, value);
+    #[cfg(unix)]
+    let _option_file = match &spec.option_file {
+        Some(contents) => {
+            use std::os::fd::AsRawFd;
+            let pipe = inherited_pipe(contents)?;
+            // An option only accepted as the first one
+            command.arg(format!(
+                "--defaults-extra-file=/dev/fd/{}",
+                pipe.as_raw_fd()
+            ));
+            Some(pipe)
+        }
+        None => None,
+    };
+    command.args(&spec.args).envs(spec.envs);
+    let error = run_in_place(command)?;
+    if error.kind() != io::ErrorKind::NotFound {
+        return Err(format!("Error running `{}`: {}", spec.program, error).into());
     }
-    let status = command
-        .spawn()
-        .map_err(|e| {
-            format!(
-                "Error running command `{}`. Is it available on your PATH? -> {}",
-                spec.program, e
-            )
-        })?
-        .wait()?;
-    if status.success() {
-        return Ok(());
+    let programs = match config.database_type() {
+        DbKind::MySql => "any of `mysqlsh`, `mysql`, and `mariadb`".to_string(),
+        _ => format!("`{}`", spec.program),
+    };
+    Err(format!("Can't find {programs}, which `shell` opens, on your `PATH`").into())
+}
+
+/// Replace this process with `command`, or return why it can't be run
+#[cfg(unix)]
+fn run_in_place(mut command: Command) -> Result<io::Error> {
+    use std::os::unix::process::CommandExt;
+    Ok(command.exec())
+}
+
+/// Run `command` and exit with its status, or return why it can't be run
+#[cfg(not(unix))]
+fn run_in_place(mut command: Command) -> Result<io::Error> {
+    match command.status() {
+        Ok(status) => Err(crate::Exit(status.code().unwrap_or(1)).into()),
+        Err(error) => Ok(error),
     }
-    // A signal ended it if there is no code.
-    Err(crate::Exit(status.code().unwrap_or(1)).into())
+}
+
+/// A pipe that `contents` can be read from, also by the program that replaces this one
+#[cfg(unix)]
+fn inherited_pipe(contents: &str) -> Result<io::PipeReader> {
+    let (reader, mut writer) = io::pipe()?;
+    // This doesn't wait for a reader, since a pipe holds more than a password.
+    writer.write_all(contents.as_bytes())?;
+    rustix::io::fcntl_setfd(&reader, rustix::io::FdFlags::empty()).map_err(io::Error::from)?;
+    Ok(reader)
 }
 
 /// A database shell invocation: the program, its arguments, and extra
 /// environment variables.
 ///
-/// The password is carried in `envs`, never in `args`, so it does not appear
-/// in the process' `argv` (`/proc/<pid>/cmdline`), which other local users
-/// can read.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The password is carried in `envs` or `option_file`, never in `args`, so it
+/// does not appear in the process' `argv` (`/proc/<pid>/cmdline`), which other
+/// local users can read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct ShellCommandSpec {
     program: String,
     args: Vec<String>,
     envs: Vec<(String, String)>,
+    /// The contents of an option file for `mysqlsh`, which doesn't read the password from an
+    /// environment variable. It asks for the password on windows, which has no `/dev/fd`.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    option_file: Option<String>,
+    /// Whether the client can connect without the TLS that the settings require
+    may_lack_tls: bool,
+}
+
+/// A client for mysql and mariadb
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MySqlClient {
+    /// MySQL Shell, `mysqlsh`
+    Shell,
+    /// `mysql`
+    Classic,
+    /// MariaDB's, installed as this program. Its TLS options are its own.
+    MariaDb(&'static str),
 }
 
 /// Whether a directory in `path`, a `$PATH` value, has the program `name`
@@ -836,6 +893,60 @@ struct ShellCommandSpec {
 fn program_in(path: &OsStr, name: &str) -> bool {
     let file = format!("{}{}", name, env::consts::EXE_SUFFIX);
     env::split_paths(path).any(|dir| dir.join(&file).is_file())
+}
+
+/// The client to open: MySQL Shell when installed, or else `mysql`, which is MariaDB's on
+/// e.g. Debian, or `mariadb`, which MariaDB only installs under that name since version 11
+fn mysql_client(path: &OsStr) -> MySqlClient {
+    let is_mariadb = |program: &str| {
+        Command::new(program)
+            .arg("--version")
+            .output()
+            .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains("MariaDB"))
+    };
+    if program_in(path, "mysqlsh") {
+        MySqlClient::Shell
+    } else if program_in(path, "mysql") && is_mariadb("mysql") {
+        MySqlClient::MariaDb("mysql")
+    } else if !program_in(path, "mysql") && program_in(path, "mariadb") {
+        MySqlClient::MariaDb("mariadb")
+    } else {
+        MySqlClient::Classic
+    }
+}
+
+/// The options that have `client` do what migrant does with `mode` and `root_cert`. A root
+/// certificate without a mode is not checked by any of the clients, where migrant verifies
+/// with it.
+fn mysql_tls_args(client: MySqlClient, mode: Option<&str>, root_cert: Option<&str>) -> Vec<String> {
+    let mode = mode
+        .map(str::to_ascii_uppercase)
+        .or(root_cert.map(|_| "VERIFY_IDENTITY".to_string()));
+    let root_cert = root_cert.map(|path| format!("--ssl-ca={path}"));
+    if !matches!(client, MySqlClient::MariaDb(_)) {
+        let mode = mode.map(|mode| format!("--ssl-mode={mode}"));
+        return mode.into_iter().chain(root_cert).collect();
+    }
+    // It either verifies the server, or uses TLS if the server offers it.
+    match (mode.as_deref(), root_cert) {
+        (Some("DISABLED"), _) => vec!["--skip-ssl".into()],
+        (None | Some("PREFERRED"), _) | (Some("REQUIRED"), None) => {
+            vec!["--skip-ssl-verify-server-cert".into()]
+        }
+        (_, root_cert) => ["--ssl-verify-server-cert".to_string()]
+            .into_iter()
+            .chain(root_cert)
+            .collect(),
+    }
+}
+
+/// An option file of the mysql clients with `password`
+fn mysql_option_file(password: &str) -> String {
+    let password = password
+        .replace('\\', r"\\")
+        .replace('"', r#"\""#)
+        .replace('\n', r"\n");
+    format!("[client]\npassword=\"{password}\"\n")
 }
 
 fn decode(s: &str) -> Result<String> {
@@ -852,9 +963,11 @@ fn is_ssl_mode(key: &str) -> bool {
 
 /// Build the shell invocation for `config` without spawning anything.
 ///
-/// `mysqlsh_available` selects the mysql client: MySQL Shell (`mysqlsh`) when
-/// installed, otherwise the classic `mysql` client.
-fn build_shell_command(config: &Config, mysqlsh_available: bool) -> Result<ShellCommandSpec> {
+/// `mysql_client` is only called for mysql, since it can run a program.
+fn build_shell_command(
+    config: &Config,
+    mysql_client: impl FnOnce() -> MySqlClient,
+) -> Result<ShellCommandSpec> {
     if config.database_type() == DbKind::Sqlite {
         let path = config.database_path()?;
         if path == Path::new(":memory:") {
@@ -866,7 +979,7 @@ fn build_shell_command(config: &Config, mysqlsh_available: bool) -> Result<Shell
         return Ok(ShellCommandSpec {
             program: "sqlite3".to_string(),
             args: vec![path.to_string()],
-            envs: vec![],
+            ..Default::default()
         });
     }
 
@@ -887,32 +1000,6 @@ fn build_shell_command(config: &Config, mysqlsh_available: bool) -> Result<Shell
     let ssl_cert_file = config
         .ssl_cert_file()
         .map(|path| path.to_string_lossy().into_owned());
-    // The mysql clients' TLS options. Each defaults to a root certificate
-    // without a mode not being checked, where migrant verifies with it.
-    let mut mysql_tls_args = vec![];
-    if let Some(mode) = ssl_mode
-        .clone()
-        .or(ssl_cert_file.as_ref().map(|_| "VERIFY_IDENTITY".into()))
-    {
-        mysql_tls_args.push(format!("--ssl-mode={}", mode.to_ascii_uppercase()));
-    }
-    if let Some(ref path) = ssl_cert_file {
-        mysql_tls_args.push(format!("--ssl-ca={}", path));
-    }
-    let mut mysql_args = mysql_tls_args;
-    if config.database_type() == DbKind::MySql {
-        // The parameters are the driver's. `mysqlsh` fails on one it doesn't
-        // know, and the ssl mode is an argument already.
-        url.set_query(None);
-        let mut params = config.settings().database_params();
-        if let Some((_, socket)) = params.find(|(key, _)| *key == "socket") {
-            // The clients only use a socket for this host.
-            url.set_host(Some("localhost"))?;
-            url.set_port(None)
-                .map_err(|_| "Unable to strip port from database connection string")?;
-            mysql_args.push(format!("--socket={}", socket));
-        }
-    }
     match config.database_type() {
         // psql reads the password from `PGPASSWORD`.
         DbKind::Postgres => {
@@ -922,45 +1009,69 @@ fn build_shell_command(config: &Config, mysqlsh_available: bool) -> Result<Shell
                 if ssl_mode.is_none() {
                     envs.push(("PGSSLMODE".to_string(), "verify-full".to_string()));
                 }
+            } else if ssl_mode.is_some_and(|mode| mode.eq_ignore_ascii_case("verify-full")) {
+                // Its default is a file in the home directory.
+                envs.push(("PGSSLROOTCERT".to_string(), "system".to_string()));
             }
             Ok(ShellCommandSpec {
                 program: "psql".to_string(),
                 args: vec![url.to_string()],
                 envs,
+                ..Default::default()
             })
         }
-        // Both mysql clients read `MYSQL_PWD` for classic-protocol auth.
-        DbKind::MySql if mysqlsh_available => Ok(ShellCommandSpec {
-            program: "mysqlsh".to_string(),
-            args: ["--sql".to_string(), "--uri".to_string(), url.to_string()]
-                .into_iter()
-                .chain(mysql_args)
-                .collect(),
-            envs: password_env("MYSQL_PWD"),
-        }),
-        // The classic `mysql` client does not accept a URI, or the brackets that
-        // an IPv6 address has in one.
-        DbKind::MySql => Ok(ShellCommandSpec {
-            program: "mysql".to_string(),
-            args: [
-                "-h".to_string(),
-                decode(
-                    url.host_str()
-                        .unwrap_or("localhost")
-                        .trim_matches(['[', ']']),
-                )?,
-                "-P".to_string(),
-                url.port().unwrap_or(3306).to_string(),
-                "-u".to_string(),
-                decode(url.username())?,
-                "-D".to_string(),
-                decode(url.path().trim_start_matches('/'))?,
-            ]
-            .into_iter()
-            .chain(mysql_args)
-            .collect(),
-            envs: password_env("MYSQL_PWD"),
-        }),
+        DbKind::MySql => {
+            let client = mysql_client();
+            let mut options = mysql_tls_args(client, ssl_mode.as_deref(), ssl_cert_file.as_deref());
+            // The parameters are the driver's. `mysqlsh` fails on one it doesn't
+            // know, and the ssl mode is an argument already.
+            url.set_query(None);
+            let mut params = config.settings().database_params();
+            if let Some((_, socket)) = params.find(|(key, _)| *key == "socket") {
+                // The clients only use a socket for this host.
+                url.set_host(Some("localhost"))?;
+                url.set_port(None)
+                    .map_err(|_| "Unable to strip port from database connection string")?;
+                options.push(format!("--socket={}", socket));
+            }
+            let program = match client {
+                MySqlClient::Shell => "mysqlsh",
+                MySqlClient::Classic => "mysql",
+                MySqlClient::MariaDb(program) => program,
+            };
+            let mut args = if client == MySqlClient::Shell {
+                vec!["--sql".to_string(), "--uri".to_string(), url.to_string()]
+            } else {
+                // The others don't accept a URI, or the brackets that an IPv6
+                // address has in one.
+                let host = url.host_str().unwrap_or("localhost");
+                vec![
+                    "-h".to_string(),
+                    decode(host.trim_matches(['[', ']']))?,
+                    "-P".to_string(),
+                    url.port().unwrap_or(3306).to_string(),
+                    "-u".to_string(),
+                    decode(url.username())?,
+                    "-D".to_string(),
+                    decode(url.path().trim_start_matches('/'))?,
+                ]
+            };
+            args.append(&mut options);
+            let (envs, option_file) = match client {
+                MySqlClient::Shell if password.is_empty() => (vec![], None),
+                MySqlClient::Shell => (vec![], Some(mysql_option_file(&password))),
+                _ => (password_env("MYSQL_PWD"), None),
+            };
+            Ok(ShellCommandSpec {
+                program: program.to_string(),
+                args,
+                envs,
+                option_file,
+                may_lack_tls: matches!(client, MySqlClient::MariaDb(_))
+                    && ssl_cert_file.is_none()
+                    && ssl_mode.is_some_and(|mode| mode.eq_ignore_ascii_case("required")),
+            })
+        }
         other => Err(format!("shell is not supported for {}", other).into()),
     }
 }
@@ -997,6 +1108,11 @@ mod tests {
             .build()
             .unwrap();
         Config::with_settings(settings)
+    }
+
+    /// Finding a client can run it, so other databases don't look for one.
+    fn no_client() -> MySqlClient {
+        panic!("only mysql needs one of its clients")
     }
 
     fn assert_no_password_in_args(args: &[String]) {
@@ -1077,7 +1193,7 @@ mod tests {
 
     #[test]
     fn postgres_shell_keeps_password_out_of_argv() {
-        let spec = build_shell_command(&postgres_config(), true).unwrap();
+        let spec = build_shell_command(&postgres_config(), no_client).unwrap();
         assert_eq!(spec.program, "psql");
         assert_no_password_in_args(&spec.args);
         assert!(spec.args.iter().any(|a| a.starts_with("postgres://")));
@@ -1086,14 +1202,27 @@ mod tests {
 
     #[test]
     fn shell_without_a_password_leaves_the_client_to_find_one() {
-        for (url, mysqlsh) in [
-            ("postgres://me@localhost/app", false),
-            ("mysql://me@localhost/app", false),
-            ("mysql://me@localhost/app", true),
+        for (url, client) in [
+            ("postgres://me@localhost/app", MySqlClient::Classic),
+            ("mysql://me@localhost/app", MySqlClient::Classic),
+            ("mysql://me@localhost/app", MySqlClient::Shell),
         ] {
             let config = Config::with_settings(Settings::from_url(url).unwrap());
-            let spec = build_shell_command(&config, mysqlsh).unwrap();
+            let spec = build_shell_command(&config, || client).unwrap();
             assert!(spec.envs.is_empty(), "{:?}", spec.envs);
+            assert_eq!(spec.option_file, None);
+        }
+    }
+
+    // SHELL-1
+    #[test]
+    fn an_option_file_has_any_password() {
+        for (password, line) in [
+            ("secret", r#"password="secret""#),
+            (r#"a#b "c\d'e"#, r#"password="a#b \"c\\d'e""#),
+            ("a\nb\\", r#"password="a\nb\\""#),
+        ] {
+            assert_eq!(mysql_option_file(password), format!("[client]\n{line}\n"));
         }
     }
 
@@ -1110,47 +1239,89 @@ mod tests {
                 .ssl_cert_file(&ca)
                 .build()
                 .unwrap();
-            build_shell_command(&Config::with_settings(settings), false).unwrap()
+            build_shell_command(&Config::with_settings(settings), no_client).unwrap()
         };
         let cert_env = ("PGSSLROOTCERT".to_string(), ca.display().to_string());
         let mode_env = ("PGSSLMODE".to_string(), "verify-full".to_string());
         assert_eq!(postgres(&[]).envs, [cert_env.clone(), mode_env]);
         assert_eq!(postgres(&[("sslmode", "verify-ca")]).envs, [cert_env]);
 
-        let mysql = |mode: &str, with_ca: bool, mysqlsh: bool| {
+        let envs = |params: &str| {
+            let url = format!("postgres://me@localhost/app?{params}");
+            let config = Config::with_settings(Settings::from_url(&url).unwrap());
+            build_shell_command(&config, no_client).unwrap().envs
+        };
+        let system = [("PGSSLROOTCERT".to_string(), "system".to_string())];
+        assert_eq!(envs("sslmode=verify-full"), system);
+        assert_eq!(envs("sslrootcert=system"), system);
+        assert_eq!(envs("sslmode=require"), []);
+
+        let mysql = |mode: &str, with_ca: bool, client: MySqlClient| {
             let mut settings =
                 Settings::configure_mysql().database_url(format!("mysql://me@localhost/app{mode}"));
             if with_ca {
                 settings = settings.ssl_cert_file(&ca);
             }
             let config = Config::with_settings(settings.build().unwrap());
-            build_shell_command(&config, mysqlsh).unwrap().args
+            build_shell_command(&config, || client).unwrap()
         };
-        for mysqlsh in [false, true] {
-            let args = mysql("?ssl-mode=required", false, mysqlsh);
+        for client in [MySqlClient::Classic, MySqlClient::Shell] {
+            let args = mysql("?ssl-mode=required", false, client).args;
             assert_eq!(args.last().unwrap(), "--ssl-mode=REQUIRED");
-            let args = mysql("", true, mysqlsh);
+            let args = mysql("", true, client).args;
             assert!(
                 args.ends_with(&["--ssl-mode=VERIFY_IDENTITY".into(), ca_arg.clone()]),
                 "{args:?}"
             );
-            let args = mysql("", false, mysqlsh);
+            let args = mysql("", false, client).args;
             assert!(!args.iter().any(|a| a.contains("ssl")), "{args:?}");
+        }
+
+        // SHELL-5
+        let mariadb = |mode: &str, with_ca: bool| {
+            let spec = mysql(mode, with_ca, MySqlClient::MariaDb("mariadb"));
+            assert_eq!(spec.program, "mariadb");
+            (spec.args[8..].to_vec(), spec.may_lack_tls)
+        };
+        let any = "--skip-ssl-verify-server-cert".to_string();
+        let verify = "--ssl-verify-server-cert".to_string();
+        assert_eq!(mariadb("", false), (vec![any.clone()], false));
+        assert_eq!(
+            mariadb("?ssl-mode=preferred", true),
+            (vec![any.clone()], false)
+        );
+        assert_eq!(mariadb("?ssl-mode=required", false), (vec![any], true));
+        assert_eq!(
+            mariadb("?ssl-mode=disabled", false),
+            (vec!["--skip-ssl".to_string()], false)
+        );
+        assert_eq!(
+            mariadb("?ssl-mode=VERIFY_IDENTITY", false),
+            (vec![verify.clone()], false)
+        );
+        for mode in ["", "?ssl-mode=required", "?ssl-mode=verify_ca"] {
+            assert_eq!(
+                mariadb(mode, true),
+                (vec![verify.clone(), ca_arg.clone()], false),
+                "{mode}"
+            );
         }
     }
 
     #[test]
     fn mysqlsh_shell_keeps_password_out_of_argv() {
-        let spec = build_shell_command(&mysql_config(), true).unwrap();
+        let spec = build_shell_command(&mysql_config(), || MySqlClient::Shell).unwrap();
         assert_eq!(spec.program, "mysqlsh");
         assert_no_password_in_args(&spec.args);
         assert!(spec.args.iter().any(|a| a.starts_with("mysql://")));
-        assert!(has_env(&spec, "MYSQL_PWD"), "{:?}", spec.envs);
+        // It ignores `MYSQL_PWD`.
+        assert_eq!(spec.envs, []);
+        assert_eq!(spec.option_file, Some(mysql_option_file(RAW_PASSWORD)));
     }
 
     #[test]
     fn mysql_classic_shell_fallback_keeps_password_out_of_argv() {
-        let spec = build_shell_command(&mysql_config(), false).unwrap();
+        let spec = build_shell_command(&mysql_config(), || MySqlClient::Classic).unwrap();
         assert_eq!(spec.program, "mysql");
         assert_no_password_in_args(&spec.args);
         assert_eq!(
@@ -1179,7 +1350,8 @@ mod tests {
             .database_port(3307)
             .build()
             .unwrap();
-        let spec = build_shell_command(&Config::with_settings(settings), false).unwrap();
+        let config = Config::with_settings(settings);
+        let spec = build_shell_command(&config, || MySqlClient::Classic).unwrap();
         assert_eq!(
             spec.args,
             vec!["-h", "db.local", "-P", "3307", "-u", "my user", "-D", "my db"]
@@ -1187,23 +1359,23 @@ mod tests {
 
         let settings = Settings::from_url("mysql://me@[::1]/app").unwrap();
         let config = Config::with_settings(settings);
-        let spec = build_shell_command(&config, false).unwrap();
+        let spec = build_shell_command(&config, || MySqlClient::Classic).unwrap();
         assert_eq!(spec.args[..2], ["-h", "::1"]);
-        let spec = build_shell_command(&config, true).unwrap();
+        let spec = build_shell_command(&config, || MySqlClient::Shell).unwrap();
         assert_eq!(spec.args[2], "mysql://me@[::1]:3306/app");
     }
 
     // SHELL-3
     #[test]
     fn mysql_shells_get_the_socket_and_no_driver_parameters() {
-        let args = |params: &str, mysqlsh: bool| {
+        let args = |params: &str, client: MySqlClient| {
             let url = format!("mysql://me@db:3307/app?{params}");
             let config = Config::with_settings(Settings::from_url(&url).unwrap());
-            build_shell_command(&config, mysqlsh).unwrap().args
+            build_shell_command(&config, || client).unwrap().args
         };
         let params = "sslmode=required&tcp_connect_timeout_ms=1000";
         assert_eq!(
-            args(params, true),
+            args(params, MySqlClient::Shell),
             [
                 "--sql",
                 "--uri",
@@ -1213,10 +1385,10 @@ mod tests {
         );
         let params = "socket=%2Ftmp%2Fmy%20sql.sock";
         assert_eq!(
-            args(params, true)[2..],
+            args(params, MySqlClient::Shell)[2..],
             ["mysql://me@localhost/app", "--socket=/tmp/my sql.sock"]
         );
-        let classic = args(params, false);
+        let classic = args(params, MySqlClient::Classic);
         assert_eq!(classic[..2], ["-h", "localhost"]);
         assert_eq!(classic.last().unwrap(), "--socket=/tmp/my sql.sock");
     }
@@ -1230,7 +1402,7 @@ mod tests {
             .database_path(&db)
             .build()
             .unwrap();
-        let spec = build_shell_command(&Config::with_settings(settings), false).unwrap();
+        let spec = build_shell_command(&Config::with_settings(settings), no_client).unwrap();
         assert_eq!(spec.program, "sqlite3");
         assert_eq!(spec.args, vec![db.to_str().unwrap()]);
         assert!(spec.envs.is_empty());
@@ -1239,7 +1411,7 @@ mod tests {
     #[test]
     fn in_memory_sqlite_shell_errors() {
         let settings = Settings::configure_sqlite().memory().build().unwrap();
-        let res = build_shell_command(&Config::with_settings(settings), true);
+        let res = build_shell_command(&Config::with_settings(settings), no_client);
         assert!(res.is_err(), "expected an error, got {:?}", res);
     }
 }

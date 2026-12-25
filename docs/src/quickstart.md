@@ -83,7 +83,9 @@ echo 'DATABASE_URL=mysql://me:secret@localhost/app' >> .env
 migrant init --type mysql --url env:DATABASE_URL
 ```
 
-Everything after that is the same. `migrant shell` opens `psql`, `mysqlsh`, or
+To run the database in a container, see [Docker Compose](recipes.md#docker-compose).
+
+Everything after that is the same. `migrant shell` opens `psql`, `mysql`, or
 `sqlite3` on the database, and `migrant tui` is an interactive view of the
 migrations.
 

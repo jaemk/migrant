@@ -143,11 +143,12 @@ See [Troubleshooting](troubleshooting.md) for what to do about each one.
 ## Inspect and connect
 
 `migrant shell`
-: Open a database repl. Requires the matching client on your `PATH`: `sqlite3`
-  for SQLite, `psql` for PostgreSQL, and for MySQL `mysqlsh` when installed,
-  falling back to the classic `mysql` client. The password is passed out of band
-  (`PGPASSWORD`/`MYSQL_PWD`), never on the command line. It exits with the
-  client's status.
+: Open a database repl with the project's settings. It needs the client on your `PATH`:
+  `sqlite3` for SQLite, `psql` for PostgreSQL, and the first one found of `mysqlsh`, `mysql`,
+  and `mariadb` for MySQL and MariaDB. The password is never on the command line (on Windows,
+  `mysqlsh` asks for it). To verify the server, MySQL's clients need an `ssl_cert_file`.
+  MariaDB's client can't require TLS without verifying the server, so for `ssl-mode=REQUIRED`
+  it connects without TLS when the server has none, after a warning.
 
 `migrant tui`
 : Interactive terminal UI for viewing and applying migrations. It lists them like

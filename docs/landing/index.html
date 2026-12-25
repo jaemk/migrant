@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>migrant -- database migration management</title>
-  <meta name="description" content="migrant manages up/down SQL migrations for SQLite, PostgreSQL, and MySQL, from a CLI or embedded in your Rust application." />
+  <meta name="description" content="migrant manages up/down SQL migrations for SQLite, PostgreSQL, MySQL, and MariaDB, from a CLI or embedded in your Rust application." />
   <link rel="icon" href="favicon.svg" type="image/svg+xml" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -168,7 +168,7 @@
       <h1 class="title">migrant</h1>
       <p class="tagline">
         <strong>up</strong>/<strong>down</strong> SQL migrations for SQLite,
-        PostgreSQL, and MySQL. Each migration is <strong>atomic</strong> and
+        PostgreSQL, MySQL, and MariaDB. Each migration is <strong>atomic</strong> and
         concurrent runs <strong>serialize</strong> behind an advisory lock. Use
         the CLI, or embed it in your Rust app.
       </p>
@@ -243,7 +243,7 @@
       <h3>Track</h3>
       <p>Plain <code>up.sql</code>/<code>down.sql</code> files under version
          control, applied in order and recorded in a
-         <code>__migrant_migrations</code> table. SQLite, PostgreSQL, and MySQL,
+         <code>__migrant_migrations</code> table. SQLite, PostgreSQL, MySQL, and MariaDB,
          from the CLI or embedded in your Rust app.</p>
     </article>
     <article class="card">

@@ -50,8 +50,8 @@ migration_location = "migrations"
 sslmode = "require"
 ```
 
-MySQL uses the same server keys with `database_type = "mysql"`. `database_port`
-accepts a TOML integer or a string.
+MySQL and MariaDB use the same server keys with `database_type = "mysql"`.
+`database_port` accepts a TOML integer or a string.
 
 ### database_url
 
@@ -64,17 +64,22 @@ migration_location = "migrations"
 ```
 
 - `postgres://user:password@host:port/database?sslmode=require` (or
-  `postgresql://`). A `sslrootcert` parameter sets `ssl_cert_file`.
-- `mysql://user:password@host:port/database?ssl-mode=REQUIRED`. An `ssl-ca`
-  parameter sets `ssl_cert_file`.
+  `postgresql://`). A `sslrootcert` parameter sets `ssl_cert_file`, or with the value
+  `system` asks for `sslmode=verify-full` with the system roots.
+- `mysql://user:password@host:port/database?ssl-mode=REQUIRED` (or `mariadb://`). An
+  `ssl-ca` parameter sets `ssl_cert_file`.
 - `sqlite:db/app.db`, `sqlite:///absolute/app.db` (`sqlite:///C:/app.db` on
   Windows), or `sqlite::memory:`
 
 The user, password, and database name are percent-decoded, so write a `/`, `?`, `#`, or
-`%` in one as `%2F`, `%3F`, `%23`, or `%25`. Other query
-parameters become `database_params`. Only `migration_location`,
+`%` in one as `%2F`, `%3F`, `%23`, or `%25`. Only `migration_location`,
 `ssl_cert_file`, `migrations_table`, and a matching `database_type` may be set
 alongside it.
+
+Other query parameters become `database_params`, which are those of the driver for
+[PostgreSQL](backends.md#postgresql) or [MySQL](backends.md#mysql--mariadb). One that it
+doesn't know is an error. When the application's URL has one for its own client, e.g.
+Prisma's `schema=public`, give migrant a URL without it in another variable.
 
 ## Environment variables
 

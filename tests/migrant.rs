@@ -3364,6 +3364,116 @@ fn shell_exits_with_the_status_of_the_client() {
     }
 }
 
+// SHELL-6
+#[cfg(unix)]
+#[test]
+fn shell_becomes_the_client() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = sqlite_project();
+    let client = dir.path().join("sqlite3");
+    std::fs::write(&client, "#!/bin/sh\necho $$\n").expect("write client");
+    std::fs::set_permissions(&client, PermissionsExt::from_mode(0o755)).expect("chmod");
+    let child = std::process::Command::new(env!("CARGO_BIN_EXE_migrant"))
+        .current_dir(dir.path())
+        .env("PATH", dir.path())
+        .arg("shell")
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("run migrant");
+    let process = child.id();
+    let output = child.wait_with_output().expect("wait for migrant");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!("{process}\n")
+    );
+
+    std::fs::remove_file(&client).expect("remove client");
+    migrant()
+        .current_dir(dir.path())
+        .env("PATH", dir.path())
+        .arg("shell")
+        .assert()
+        .code(1)
+        .stderr(contains("Can't find `sqlite3`, which `shell` opens"));
+}
+
+// SHELL-1
+#[cfg(unix)]
+#[test]
+fn shell_gives_mysqlsh_the_password() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let settings = "database_url = \"mysql://me:pa%23s%20%22w%5C1@db/app\"";
+    std::fs::write(dir.path().join("Migrant.toml"), settings).expect("write settings");
+    let client = dir.path().join("mysqlsh");
+    let script = r#"#!/bin/sh
+while IFS= read -r line; do printf '%s\n' "$line"; done < "${1#--defaults-extra-file=}"
+shift
+echo "$@"
+"#;
+    std::fs::write(&client, script).expect("write client");
+    std::fs::set_permissions(&client, PermissionsExt::from_mode(0o755)).expect("chmod");
+    migrant()
+        .current_dir(dir.path())
+        .env("PATH", dir.path())
+        .arg("shell")
+        .assert()
+        .success()
+        .stdout(concat!(
+            "[client]\n",
+            r#"password="pa#s \"w\\1""#,
+            "\n--sql --uri mysql://me@db:3306/app\n"
+        ))
+        .stderr("");
+}
+
+// SHELL-5
+#[cfg(unix)]
+#[test]
+fn shell_finds_the_mariadb_client() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let settings = "database_url = \"mysql://me@db/app?ssl-mode=REQUIRED\"";
+    std::fs::write(dir.path().join("Migrant.toml"), settings).expect("write settings");
+    let shell = |bin: &str| {
+        let mut command = migrant();
+        command
+            .current_dir(dir.path())
+            .env("PATH", dir.path().join(bin))
+            .arg("shell");
+        command.assert().success()
+    };
+    let install = |bin: &str, name: &str, version: &str| {
+        let bin = dir.path().join(bin);
+        std::fs::create_dir_all(&bin).expect("create directory");
+        let script = format!(
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo \"{version}\"; else echo {name} \"$@\"; fi\n"
+        );
+        std::fs::write(bin.join(name), script).expect("write client");
+        std::fs::set_permissions(bin.join(name), PermissionsExt::from_mode(0o755)).expect("chmod");
+    };
+
+    install("mysql", "mysql", "mysql  Ver 8.4.10 for Linux on x86_64");
+    install("mysql", "mariadb", "unused");
+    shell("mysql")
+        .stdout("mysql -h db -P 3306 -u me -D app --ssl-mode=REQUIRED\n")
+        .stderr("");
+
+    install(
+        "debian",
+        "mysql",
+        "mysql  Ver 15.1 Distrib 10.11.20-MariaDB",
+    );
+    install("mariadb", "mariadb", "mariadb from 12.3.4-MariaDB");
+    for (bin, name) in [("debian", "mysql"), ("mariadb", "mariadb")] {
+        shell(bin)
+            .stdout(format!(
+                "{name} -h db -P 3306 -u me -D app --skip-ssl-verify-server-cert\n"
+            ))
+            .stderr(contains("can't require TLS"));
+    }
+}
+
 // CLIMIG-1
 #[test]
 fn new_warns_about_a_name_already_in_use() {

@@ -58,7 +58,7 @@ cannot silently migrate over a different connection than the one it locked.
 
 ## LOCK-7
 
-The `migrant` CLI exposes a `--no-sync` flag on the `apply` and `redo`
+The `migrant` CLI exposes a `--no-sync` flag on the `apply`, `redo`, and `repair`
 subcommands that disables the cross-process advisory lock by calling
 `Migrator::synchronized(false)`, for use when migrations are already
 serialized by an external mechanism. On `redo` it applies to both the `down`
@@ -91,6 +91,24 @@ same thread, from a migration or a progress callback, is `Error::Config`. An asy
 the connection at its end (MIGRATOR-9) while a run on another clone uses it. Coverage:
 `runs_on_clones_of_a_config_take_turns` and `a_run_inside_a_run_is_an_error` in
 `migrant_lib/tests/sqlite.rs`, and `postgres_applies_from_a_runtime_thread` in `async_apply.rs`.
+
+## LOCK-11
+
+The session that takes the Postgres lock is remembered by its process id, and each transaction that
+begins while it is held must be on that session. Through a pooler that assigns a server connection per
+transaction it may not be, and the run is `Error::Config` before the migration's SQL runs. A migration
+without a transaction is not checked. The lock is only released by the session that has it. Through
+such a pooler the release is tried for up to a second, and if it doesn't reach the session, a warning
+names the process id. With `synchronized(false)` nothing is checked. The CLI's hint names `--no-sync`.
+Coverage: `transactions_need_the_session_of_the_lock` in `pg.rs`.
+
+## LOCK-12
+
+A mysql cluster can prohibit `GET_LOCK`, as Percona XtraDB Cluster does with its default
+`pxc_strict_mode`. A synchronized run fails there with the server's error, and the CLI's hint names
+`--no-sync`. Creating or upgrading the migrations table (BACKEND-7) goes on without its lock, so
+`Config::setup` and a run with `synchronized(false)` work. Coverage: `a_cluster_can_prohibit_locks` in
+`mysql.rs`, and `database_errors_have_hints`.
 
 Coverage: LOCK-4: `concurrent_runs_on_one_file_apply_each_migration_once`,
 `a_down_run_stops_at_its_target_when_another_run_reverts_past_it`, and

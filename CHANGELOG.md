@@ -6,8 +6,11 @@
   editor. A blank URL still opens it
 - A command named as in other tools, e.g. `up`, `migrate`, `rollback`, or `create`, is an error that
   names the one that does it
-- A hint for a database server that can't be reached
+- A hint for a database server that can't be reached, or is still starting
 - `cargo binstall migrant` installs the binary of the GitHub release
+- `shell` opens `mariadb` when there is no `mysqlsh` or `mysql`
+- Hints for a `database_url` of a postgres connection pooler, or with a parameter of another client,
+  e.g. Prisma's `schema`, and for a mysql cluster that prohibits the lock
 
 ### Changed
 - `init` looks for an existing `Migrant.toml` before it asks anything, asks again for an answer that
@@ -24,6 +27,18 @@
 
 ### Fixed
 - `init --quiet` prints only errors
+- Ctrl-c in `shell` goes to the client, e.g. to cancel a query. It also ended migrant, which left the
+  client without the terminal
+- Ctrl-c and `docker stop` end a container that runs `migrant`. They did nothing, so stopping it took
+  until it was killed
+- `shell` gives `mysqlsh` the password. It asked for it, since it ignores `MYSQL_PWD`
+- `shell` works with MariaDB's client, installed as `mysql` or `mariadb`, when there is an `ssl-mode` or
+  `ssl_cert_file`. It got an option that only MySQL's has
+- `shell` has `psql` verify with the system's root certificates for `sslmode=verify-full`, as migrant
+  does. It looked for a file in the home directory
+- `--no-sync` works on a Percona XtraDB Cluster, which prohibits `GET_LOCK`. Creating the migrations
+  table took a lock anyway
+- Connecting to a hosted postgres. See the migrant_lib changelog
 - `tui` quits after a run during which `q`, Esc, or ctrl-c was pressed. It ignored them
 - The hint for a missing database feature installs this version. Without a `--version`, cargo installs
   0.x

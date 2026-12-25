@@ -67,6 +67,16 @@ mod tls {
         sslmode: Option<&str>,
         with_ca: bool,
     ) -> migrant_lib::Result<bool> {
+        let params: Vec<_> = sslmode.map(|mode| ("sslmode", mode)).into_iter().collect();
+        connect_with(server, host, &params, with_ca)
+    }
+
+    fn connect_with(
+        server: &Server,
+        host: &str,
+        params: &[(&str, &str)],
+        with_ca: bool,
+    ) -> migrant_lib::Result<bool> {
         // Each user owns its bookkeeping table.
         let mut settings = Settings::configure_postgres()
             .migrations_table(format!("tls_{}", server.user))
@@ -75,8 +85,8 @@ mod tls {
             .database_password(server.password.as_str())
             .database_host(host)
             .database_port(server.port);
-        if let Some(sslmode) = sslmode {
-            settings = settings.database_params(&[("sslmode", sslmode)]);
+        if !params.is_empty() {
+            settings = settings.database_params(params);
         }
         if with_ca {
             settings = settings.ssl_cert_file(&server.ca);
@@ -149,6 +159,10 @@ mod tls {
         // A root cert alone means `verify-full`.
         assert!(ok("localhost", None, true));
         rejected("127.0.0.1", None, true);
+
+        // TLS from the first byte, which the server only takes with ALPN.
+        let direct = [("sslmode", "verify-full"), ("sslnegotiation", "direct")];
+        assert!(connect_with(&server, "localhost", &direct, true).unwrap());
 
         // A user that `pg_hba.conf` rejects over TLS connects without it.
         let plain_only = Server {

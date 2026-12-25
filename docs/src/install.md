@@ -37,7 +37,7 @@ cargo install migrant --version 1.0.0-rc.12 --features 'postgres sqlite mysql up
 | feature | |
 | --- | --- |
 | `sqlite` | SQLite, bundled |
-| `postgres`, `mysql` | need the OpenSSL headers on Linux (`libssl-dev`), unless `vendored-openssl` is enabled too, which builds OpenSSL and links it statically |
+| `postgres`, `mysql` | PostgreSQL, and MySQL or MariaDB. They need the OpenSSL headers on Linux (`libssl-dev`), unless `vendored-openssl` is enabled too, which builds OpenSSL and links it statically |
 | `postgres-rustls`, `mysql-rustls` | in place of those two, with rustls for TLS |
 | `update` | `migrant self update` |
 

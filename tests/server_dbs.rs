@@ -102,6 +102,49 @@ fn connection_errors_have_hints(kind: &str, url: &str) {
         .stderr(contains("hint: check the user and password"));
 }
 
+// CLIMIG-7: with the messages of the drivers. This needs no server.
+#[test]
+fn a_server_that_is_not_up_has_a_hint() {
+    // Docker accepts and closes connections like this while a container starts.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let starting = listener.local_addr().expect("local address").port();
+    std::thread::spawn(move || listener.incoming().for_each(drop));
+
+    for kind in [
+        #[cfg(any(feature = "postgres", feature = "postgres-rustls"))]
+        "postgres",
+        #[cfg(any(feature = "mysql", feature = "mysql-rustls"))]
+        "mysql",
+    ] {
+        for (port, hint) in [
+            (1, "hint: check that the database server is running"),
+            (starting, "hint: the server may still be starting"),
+        ] {
+            Project::new(kind, &format!("{kind}://me:secret@127.0.0.1:{port}/app"))
+                .run(&["status"])
+                .code(1)
+                .stderr(contains(hint).and(contains("secret").not()));
+        }
+    }
+}
+
+// CLIMIG-7: Prisma's `DATABASE_URL` has a parameter that the drivers don't know.
+#[test]
+fn a_url_for_another_client_has_a_hint() {
+    for kind in [
+        #[cfg(any(feature = "postgres", feature = "postgres-rustls"))]
+        "postgres",
+        #[cfg(any(feature = "mysql", feature = "mysql-rustls"))]
+        "mysql",
+    ] {
+        let url = format!("{kind}://me:secret@127.0.0.1:1/app?schema=public");
+        Project::new(kind, &url)
+            .run(&["status"])
+            .code(1)
+            .stderr(contains("schema").and(contains("hint: it is not a parameter of the driver")));
+    }
+}
+
 /// `failure` is what the database says about inserting into a missing column.
 fn end_to_end(kind: &str, url: &str, failure: &[&str]) {
     let project = Project::new(kind, url);

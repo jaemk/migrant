@@ -48,9 +48,24 @@ changes in place. Write it, or a comment if there is nothing to undo.
 
 "Connection refused" means that nothing listens at the host and port, and "failed to
 lookup address information" that the host name is wrong. Check that the server runs,
-and the host and port in what `migrant connect-string` prints. In a container `localhost` is the container
-itself: use the name of the database's service, or `host.docker.internal` for one on
-the host.
+and the host and port in what `migrant connect-string` prints. In a container
+`localhost` is the container itself: use the name of the database's service, or
+`host.docker.internal` for one on the host.
+
+"early eof", "Connection reset by peer", or "server disconnected" is what connecting to a
+container looks like until its server has started, which takes MySQL some 20 seconds for a
+new database. [Docker Compose](recipes.md#docker-compose) and
+[CI](recipes.md#check-migrations-in-ci) can wait for it.
+
+## The URL is a connection pooler's
+
+"The migration lock is held by another server connection", and "prepared statement
+"s0" already exists" or "does not exist", come from a pooler that assigns a server
+connection per transaction. Use the database's
+[direct URL](backends.md#connection-poolers).
+
+If later runs wait, such a run has left the lock on a connection that the pooler keeps
+open. [End that session](#a-second-migrator-seems-to-hang).
 
 ## The database does not exist
 
@@ -159,10 +174,11 @@ process blocks until the first releases it. This is expected: it prevents
 concurrent runs from racing. See [Concurrency and locking](concurrency.md). If a
 process truly died holding the lock, the database releases it when that session
 ends. PostgreSQL only notices that once the statement that was running finishes. To
-find the session, and end it with `select pg_terminate_backend(<pid>)`:
+find the session that has a lock, and end it with `select pg_terminate_backend(<pid>)`:
 
 ```sql
-select pid, state, query from pg_stat_activity where application_name = 'migrant';
+select pid, application_name, state, query from pg_stat_activity
+where pid in (select pid from pg_locks where locktype = 'advisory' and granted);
 ```
 
 Against SQLite, a run waits while any other connection has the database locked,
@@ -183,9 +199,9 @@ hand once.
 
 ## `migrant shell` cannot find the client
 
-`shell` runs the database's own client: `sqlite3`, `psql`, or for mysql
-`mysqlsh` when installed and the classic `mysql` client otherwise. Install a
-matching client and make sure it is on your `PATH`.
+`shell` runs the database's own client: `sqlite3`, `psql`, or for MySQL and MariaDB
+`mysqlsh`, `mysql`, or `mariadb`. Install a matching client and make sure it is on your
+`PATH`. The Docker image has none of them.
 
 ## Wrong config is picked up
 

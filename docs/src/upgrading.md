@@ -46,6 +46,10 @@ added with a new migration.
 - A migration whose SQL has its own `commit` or `rollback` fails on SQLite and
   PostgreSQL. Remove it, or add a `-- migrant:no-transaction` comment line. This
   applies to pending migrations only.
+- A run on PostgreSQL or MySQL takes an [advisory lock](concurrency.md). It fails through a
+  PostgreSQL pooler that assigns a connection per transaction, so give migrant the
+  [direct URL](backends.md#connection-poolers).
+- CockroachDB is [not supported](backends.md#postgresql). 0.x didn't check for it.
 - Migrations must be directly in the migrations directory. A nested one (e.g.
   `migrations/archive/<timestamp>_<tag>/`) was found before and is now an error.
   Move it up a level, or out of the migrations directory if it was never applied.
@@ -259,6 +263,14 @@ migration's transaction. `with_sqlite_connection`, `with_postgres_client`, and
 - An unknown `-- migrant:` directive fails the migration since rc.11, instead of being
   ignored. If the migration has already been applied somewhere, run `migrant repair`
   there after correcting its `up.sql`.
+- `with_sqlite_connection`, `with_postgres_client`, and `with_mysql_conn` return
+  `migrant_lib::Error` instead of `BoxError` after rc.12. A function migration that ends with
+  one of them returns `migrant_lib::Result<()>`.
+- A run through a PostgreSQL pooler that assigns a connection per transaction fails after
+  rc.12, instead of leaving the lock held. Use the
+  [direct URL](backends.md#connection-poolers).
+- `sslnegotiation=direct` without an `sslmode` that requires TLS is an error after rc.12. It
+  connected without TLS.
 - A custom `Migratable` takes a `ConnConfig` instead of a `&Config` since rc.6.
 
 Renamed since rc.5:
