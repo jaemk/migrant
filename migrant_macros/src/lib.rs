@@ -27,7 +27,7 @@ use syn::{parse_macro_input, LitStr};
 ///
 /// ```rust,ignore
 /// let config = migrant_lib::Config::with_settings(settings)
-///     .use_migrations(&migrant_lib::embed_migrations!("migrations"))?;
+///     .use_migrations(migrant_lib::embed_migrations!("migrations"))?;
 /// ```
 ///
 /// Editing an embedded file rebuilds the crate, but adding a migration

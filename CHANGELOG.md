@@ -1,5 +1,49 @@
 # Changelog
 
+## [Unreleased]
+### Added
+- `init` asks for the SQLite file, or the URL of the server, in place of opening the template in the
+  editor. A blank URL still opens it
+- A command named as in other tools, e.g. `up`, `migrate`, `rollback`, or `create`, is an error that
+  names the one that does it
+- A hint for a database server that can't be reached, or is still starting
+- `cargo binstall migrant` installs the binary of the GitHub release
+- `shell` opens `mariadb` when there is no `mysqlsh` or `mysql`
+- Hints for a `database_url` of a postgres connection pooler, or with a parameter of another client,
+  e.g. Prisma's `schema`, and for a mysql cluster that prohibits the lock
+
+### Changed
+- `init` looks for an existing `Migrant.toml` before it asks anything, asks again for an answer that
+  isn't valid, and asks for another directory when the current one is declined
+- `apply` prints `Nothing to apply` or `Nothing to revert` when there was nothing to run
+- `redo` prints the list once, after both halves
+- `check` says how many migrations it found no problems in, or that there are none
+- The error for a `--config` that is a directory says so
+- `--help` groups the options that bypass a check, and the global ones
+- `self completions --path` creates the directory of the file
+- `tui` asks before `d` reverts a migration, starts at the next one to apply, wraps long lines of SQL,
+  and has `g`/`G` and Home/End to select the first and last
+- `new CreateUsers` suggests `create-users`
+
+### Fixed
+- `init --quiet` prints only errors
+- Ctrl-c in `shell` goes to the client, e.g. to cancel a query. It also ended migrant, which left the
+  client without the terminal
+- Ctrl-c and `docker stop` end a container that runs `migrant`. They did nothing, so stopping it took
+  until it was killed
+- `shell` gives `mysqlsh` the password. It asked for it, since it ignores `MYSQL_PWD`
+- `shell` works with MariaDB's client, installed as `mysql` or `mariadb`, when there is an `ssl-mode` or
+  `ssl_cert_file`. It got an option that only MySQL's has
+- `shell` has `psql` verify with the system's root certificates for `sslmode=verify-full`, as migrant
+  does. It looked for a file in the home directory
+- `--no-sync` works on a Percona XtraDB Cluster, which prohibits `GET_LOCK`. Creating the migrations
+  table took a lock anyway
+- Connecting to a hosted postgres. See the migrant_lib changelog
+- `tui` quits after a run during which `q`, Esc, or ctrl-c was pressed. It ignored them
+- The hint for a missing database feature installs this version. Without a `--version`, cargo installs
+  0.x
+- `self update` in a binary built without it has that hint too
+
 ## [1.0.0-rc.12]
 ### Added
 - `redo --step N` reverts the latest N migrations and applies them again

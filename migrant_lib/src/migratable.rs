@@ -115,8 +115,8 @@ pub trait Migratable: MigratableClone + Send + Sync {
     /// transaction on its own connection -- for example a migration that opens
     /// its own connection (an [`FnMigration`](crate::FnMigration) returns `false`
     /// unless built with `in_transaction()`), or statements a backend refuses to
-    /// run inside a transaction block (e.g. Postgres `CREATE INDEX CONCURRENTLY`
-    /// or `ALTER TYPE ... ADD VALUE`). See `no_transaction` and the
+    /// run inside a transaction block (e.g. `VACUUM`, or Postgres `CREATE INDEX
+    /// CONCURRENTLY`). See `no_transaction` and the
     /// `-- migrant:no-transaction` file directive on
     /// [`EmbeddedMigration`](crate::EmbeddedMigration) and
     /// [`FileMigration`](crate::FileMigration).

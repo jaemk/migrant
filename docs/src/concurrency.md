@@ -11,7 +11,8 @@ For a run against PostgreSQL, MySQL, or MariaDB, migrant takes a session-level
 advisory lock that it holds for the whole run:
 
 - PostgreSQL: `pg_try_advisory_lock`.
-- MySQL and MariaDB: `GET_LOCK`.
+- MySQL and MariaDB: `GET_LOCK`. In a [cluster](backends.md#clusters) it only locks one
+  node.
 
 The lock covers one migrations table in one database, so projects on the same
 server don't wait for each other unless they share a table. Processes that share
@@ -22,7 +23,8 @@ A second migrator logs that it is waiting, tries again at least once a second un
 first finishes, and then proceeds. A limit such as `statement_timeout` applies to the
 migrations, not to this wait. The lock is released when the run ends, and automatically
 by the database if the connection (session) drops, so a crashed migrator cannot leave a
-stuck lock.
+stuck lock. A [connection pooler](backends.md#connection-poolers) can keep the session open,
+so connect directly.
 
 After taking the lock, migrant re-reads the applied migrations. A run that waited
 for a peer therefore observes the migrations that peer committed and does not
@@ -69,14 +71,12 @@ toggles it, for example when an outer mechanism already serializes migrations:
 # fn run(config: &migrant_lib::Config) -> migrant_lib::Result<()> {
 Migrator::with_config(&config)
     .synchronized(false) // opt out of the advisory lock
-    .all()
     .apply()?;
 # Ok(())
 # }
 ```
 
-The `migrant` CLI exposes the same toggle as `--no-sync` on `apply` and `redo`,
-for callers that serialize migrations externally; see [The CLI](cli.md).
+The CLI has it as `--no-sync`, for `apply`, `redo`, and `repair`.
 
 A run waits as long as another run holds the lock. `lock_timeout` bounds the
 wait; once it passes the run fails with `Error::LockTimeout` before applying
@@ -92,7 +92,7 @@ Migrator::with_config(&config)
 # }
 ```
 
-The CLI equivalent is `--lock-timeout SECS`.
+The CLI has it as `--lock-timeout SECS`.
 
 On SQLite, `synchronized` has no effect. `lock_timeout` bounds each wait for
 another connection's lock on the database, so a run can time out after applying

@@ -23,7 +23,7 @@ use crate::util::read_from_path;
 ///
 /// ```sql
 /// -- migrant:no-transaction
-/// alter type mood add value 'excited';
+/// create index concurrently users_email on users (email);
 /// ```
 pub(crate) const NO_TRANSACTION_DIRECTIVE: &str = "migrant:no-transaction";
 
@@ -175,8 +175,8 @@ fn file_declares(path: &Option<PathBuf>, directive: &str) -> bool {
 /// *Note:* By default the migrator wraps this migration's SQL and its
 /// bookkeeping row in a single transaction, so do **not** add your own
 /// `begin`/`commit` to the SQL. To opt a direction out (for statements a backend
-/// refuses to run in a transaction block, e.g. a Postgres `CREATE INDEX
-/// CONCURRENTLY` or `ALTER TYPE ... ADD VALUE`), put the directive
+/// refuses to run in a transaction block, e.g. `VACUUM` or a Postgres `CREATE
+/// INDEX CONCURRENTLY`), put the directive
 /// `-- migrant:no-transaction` on a comment line in that direction's SQL file,
 /// or call [`no_transaction`](FileMigration::no_transaction) to opt out both
 /// directions. A file directive takes precedence over the builder flag, so it
@@ -373,8 +373,8 @@ impl Migratable for FileMigration {
 /// *Note:* By default the migrator wraps this migration's SQL and its
 /// bookkeeping row in a single transaction, so do **not** add your own
 /// `begin`/`commit` to the SQL. To opt a direction out (for statements a backend
-/// refuses to run in a transaction block, e.g. a Postgres `CREATE INDEX
-/// CONCURRENTLY` or `ALTER TYPE ... ADD VALUE`), put the directive
+/// refuses to run in a transaction block, e.g. `VACUUM` or a Postgres `CREATE
+/// INDEX CONCURRENTLY`), put the directive
 /// `-- migrant:no-transaction` on a comment line in that direction's SQL (it
 /// travels with an `include_str!`ed file), or call
 /// [`no_transaction`](EmbeddedMigration::no_transaction) to opt out both
@@ -776,7 +776,7 @@ mod tests {
         assert!(sql_opts_out_of_transaction("-- MIGRANT:No-Transaction"));
         // a trailing explanation is allowed
         assert!(sql_opts_out_of_transaction(
-            "-- migrant:no-transaction (enum add)\nalter type mood add value 'x';"
+            "-- migrant:no-transaction (builds an index)\ncreate index concurrently i on t (x);"
         ));
         // not required to be the first line
         assert!(sql_opts_out_of_transaction(
@@ -1143,7 +1143,7 @@ mod tests {
         // `up` opts out via directive, `down` does not: transactionality differs
         // by direction, and the directive overrides the (unset) builder flag.
         let m = EmbeddedMigration::with_tag("m")
-            .up("-- migrant:no-transaction\nalter type mood add value 'x';")
+            .up("-- migrant:no-transaction\ncreate index concurrently i on t (x);")
             .down("drop type mood;");
         assert!(!m.use_transaction(Direction::Up));
         assert!(m.use_transaction(Direction::Down));

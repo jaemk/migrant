@@ -2,7 +2,8 @@
 
 A project is configured by a `Migrant.toml` file. The active config is found by
 searching upward from the current directory, so commands work from any
-subdirectory. `migrant which-config` prints the path in use.
+subdirectory. `--config <path>` or the `MIGRANT_CONFIG` variable names one instead.
+`migrant which-config` prints the path in use.
 
 ## Migrant.toml
 
@@ -49,8 +50,8 @@ migration_location = "migrations"
 sslmode = "require"
 ```
 
-MySQL uses the same server keys with `database_type = "mysql"`. `database_port`
-accepts a TOML integer or a string.
+MySQL and MariaDB use the same server keys with `database_type = "mysql"`.
+`database_port` accepts a TOML integer or a string.
 
 ### database_url
 
@@ -63,21 +64,27 @@ migration_location = "migrations"
 ```
 
 - `postgres://user:password@host:port/database?sslmode=require` (or
-  `postgresql://`). A `sslrootcert` parameter sets `ssl_cert_file`.
-- `mysql://user:password@host:port/database?ssl-mode=REQUIRED`. An `ssl-ca`
-  parameter sets `ssl_cert_file`.
+  `postgresql://`). A `sslrootcert` parameter sets `ssl_cert_file`, or with the value
+  `system` asks for `sslmode=verify-full` with the system roots.
+- `mysql://user:password@host:port/database?ssl-mode=REQUIRED` (or `mariadb://`). An
+  `ssl-ca` parameter sets `ssl_cert_file`.
 - `sqlite:db/app.db`, `sqlite:///absolute/app.db` (`sqlite:///C:/app.db` on
   Windows), or `sqlite::memory:`
 
-The user, password, and database name are percent-decoded; other query
-parameters become `database_params`. Only `migration_location`,
+The user, password, and database name are percent-decoded, so write a `/`, `?`, `#`, or
+`%` in one as `%2F`, `%3F`, `%23`, or `%25`. Only `migration_location`,
 `ssl_cert_file`, `migrations_table`, and a matching `database_type` may be set
 alongside it.
+
+Other query parameters become `database_params`, which are those of the driver for
+[PostgreSQL](backends.md#postgresql) or [MySQL](backends.md#mysql--mariadb). One that it
+doesn't know is an error. When the application's URL has one for its own client, e.g.
+Prisma's `schema=public`, give migrant a URL without it in another variable.
 
 ## Environment variables
 
 Any value written as `env:VAR_NAME` is resolved from the environment when the
-config loads. Keep secrets out of the file:
+config loads. A variable that isn't set is an error. Keep secrets out of the file:
 
 ```toml
 database_password = "env:DB_PASSWORD"
@@ -89,6 +96,9 @@ The `migrant` CLI loads a `.env` file from the current directory or its closest
 parent with one (via dotenvy) before values are resolved, so `env:` references
 can come from `.env` during local development. A variable that is already set
 keeps its value. A line that can't be read ends the file early, with a warning.
+`$NAME` in a value is replaced by that variable, or by nothing when it isn't set, so put a
+password with a `$` in single quotes: `DB_PASSWORD='pa$word'`.
+
 The library does not load `.env`: `Config::from_settings_file` resolves `env:`
 references from the process environment as-is, so load any `.env` file yourself
 before creating the config.

@@ -77,6 +77,7 @@ fn kitchen_sink() {
         .args(["apply", "-d", "--step", "100"])
         .assert()
         .success()
+        .stdout(contains("Nothing to revert"))
         .stdout(contains("[ ] 20170812145327_initial"))
         .stdout(contains("[ ] 20171126194042_second"));
 
@@ -107,11 +108,18 @@ fn kitchen_sink() {
         .stdout(contains("[✓] 20171126194042_second"));
 
     migrant()
+        .arg("apply")
+        .assert()
+        .success()
+        .stdout(contains("Nothing to apply"));
+
+    // The list is printed once, after both halves.
+    migrant()
         .arg("redo")
         .assert()
         .success()
         .stdout(contains("Reverting: "))
-        .stdout(contains("[ ] 20171126194042_second"))
+        .stdout(contains("[ ]").not())
         .stdout(contains("Applying: "))
         .stdout(contains("[✓] 20171126194042_second"));
 
@@ -119,9 +127,8 @@ fn kitchen_sink() {
         .args(["redo", "--all"])
         .assert()
         .success()
-        .stdout(contains("Reverting: "))
-        .stdout(contains("[ ] 20170812145327_initial"))
-        .stdout(contains("[ ] 20171126194042_second"))
+        .stdout(contains("Reverting: 20170812145327_initial"))
+        .stdout(contains("Reverting: 20171126194042_second"))
         .stdout(contains("Applying: "))
         .stdout(contains("[✓] 20170812145327_initial"))
         .stdout(contains("[✓] 20171126194042_second"));
@@ -1375,30 +1382,79 @@ fn init_non_interactive_creates_config() {
     assert!(dir.path().join("app.db").exists());
 }
 
-// CLIPRO-1: interactively, the template opens in the editor and `setup` runs. A
-// file that can't be used yet says what to do next.
+// CLIPRO-1: interactively, `init` asks for what it needs and runs `setup`. The
+// template of a server opens in the editor, and a file that can't be used yet
+// says what to do next.
 #[cfg(unix)]
 #[test]
-fn init_opens_the_template_and_runs_setup() {
-    let init = |dir: &std::path::Path, db_type: &str| {
+fn init_prompts_for_the_database_and_runs_setup() {
+    let init = |dir: &std::path::Path, args: &[&str], stdin: &str| {
         migrant()
             .current_dir(dir)
             .env("VISUAL", "true")
-            .args(["init", "--type", db_type])
-            .write_stdin("y\n\n")
+            .arg("init")
+            .args(args)
+            .write_stdin(stdin)
             .assert()
     };
+    let read = |path: std::path::PathBuf| std::fs::read_to_string(path).expect("read Migrant.toml");
+
+    // A wrong type is asked for again, and the file of the database has a default.
     let dir = tempfile::tempdir().expect("create tempdir");
-    init(dir.path(), "sqlite")
+    init(dir.path(), &[], "y\npostgresql\nsqlite\n\n")
         .success()
-        .stdout(contains("Running: `true ").and(contains("Setup complete")));
+        .stdout(contains("Enter one of sqlite, postgres, or mysql"))
+        .stdout(contains("Setup complete"))
+        .stdout(contains("migrant new <NAME>"))
+        .stdout(contains("Running: ").not());
+    assert!(dir.path().join("app.db").is_file());
+
+    // Declining the directory asks for another.
+    let dir = tempfile::tempdir().expect("create tempdir");
+    init(dir.path(), &[], "n\nsub/dir\nsqlite\ndata/my.db\n").success();
+    assert!(!dir.path().join("Migrant.toml").exists());
+    let settings = read(dir.path().join("sub/dir/Migrant.toml"));
+    assert!(settings.contains("database_path = \"data/my.db\""));
+    assert!(dir.path().join("sub/dir/data/my.db").is_file());
 
     let dir = tempfile::tempdir().expect("create tempdir");
-    init(dir.path(), "postgres").code(1).stderr(
-        contains("Migrant.toml` was written. Edit it, then run `migrant setup`")
-            .and(contains("`database_name` is empty (in "))
-            .and(contains("Migrant.toml)")),
-    );
+    init(dir.path(), &[], "n\n\n")
+        .code(1)
+        .stderr(contains("Cancelled. Nothing was created"));
+    // Input that ends early creates nothing either.
+    init(dir.path(), &[], "y\n")
+        .code(1)
+        .stderr(contains("stdin is closed"));
+    assert!(!dir.path().join("Migrant.toml").exists());
+
+    // The URL of a server is asked for until it is one of that database, and
+    // without it the template opens.
+    init(
+        dir.path(),
+        &["--type", "postgres"],
+        "y\nmysql://me@db/app\nlocalhost/app\n\n",
+    )
+    .code(1)
+    .stdout(contains("That is a mysql URL"))
+    .stdout(contains("missing a scheme"))
+    .stdout(contains("Running: `true "))
+    .stderr(contains(
+        "Migrant.toml` was written, but not set up. Fix the problem below, then run \
+         `migrant setup`",
+    ))
+    .stderr(contains("`database_name` is empty (in ").and(contains("Migrant.toml)")));
+
+    let dir = tempfile::tempdir().expect("create tempdir");
+    init(
+        dir.path(),
+        &["--type", "postgres"],
+        "y\nenv:MIGRANT_TEST_UNSET\n",
+    )
+    .code(1)
+    .stdout(contains("Running: ").not())
+    .stderr(contains("`MIGRANT_TEST_UNSET` referenced in settings"));
+    let settings = read(dir.path().join("Migrant.toml"));
+    assert!(settings.contains("database_url = \"env:MIGRANT_TEST_UNSET\""));
 }
 
 // CLIPRO-3: `which-config` helps to find out why a file can't be used.
@@ -1457,6 +1513,7 @@ fn init_does_not_overwrite_a_settings_file() {
             .write_stdin("y\n")
             .assert()
             .code(1)
+            .stdout("")
             .stderr(contains("Migrant.toml` already exists"));
         let after = std::fs::read_to_string(&path).expect("read Migrant.toml");
         assert_eq!(before, after);
@@ -1549,6 +1606,30 @@ fn no_command_prints_the_help() {
         .code(2);
 }
 
+// CLIPRO-9: a command named as in other tools names the one that does it.
+#[test]
+fn commands_of_other_tools_have_a_tip() {
+    for (args, tip) in [
+        (&["up"][..], "`migrant apply` applies"),
+        (&["migrate"], "`migrant apply` applies"),
+        (&["rollback"], "`migrant apply --down` reverts"),
+        (&["--quiet", "down", "2"], "`migrant apply --down` reverts"),
+        (&["create", "users"], "`migrant new <NAME>`"),
+        (&["aply"], "a similar subcommand exists: 'apply'"),
+    ] {
+        migrant()
+            .args(args)
+            .assert()
+            .code(2)
+            .stderr(contains("tip: ").and(contains(tip)));
+    }
+    migrant()
+        .arg("frobnicate")
+        .assert()
+        .code(2)
+        .stderr(contains("tip: ").not());
+}
+
 // BACKEND: a database this binary has no driver for.
 #[cfg(not(any(feature = "postgres", feature = "postgres-rustls")))]
 #[test]
@@ -1566,7 +1647,10 @@ fn a_missing_database_feature_says_how_to_get_it() {
         .code(1)
         .stderr(contains("requires the `postgres` cargo feature"))
         .stderr(contains("hint: this `migrant` was built with only: sqlite"))
-        .stderr(contains("cargo install migrant --features 'sqlite"));
+        .stderr(contains(format!(
+            "cargo install migrant --version {} --features 'sqlite",
+            env!("CARGO_PKG_VERSION")
+        )));
 }
 
 // CLIMIG-2: `edit` runs `$VISUAL` or `$EDITOR`, with any arguments in it.
@@ -2099,7 +2183,14 @@ fn self_completions_cover_each_shell() {
             .stdout(predicates::str::contains("lock-timeout"));
     }
     let dir = tempfile::tempdir().expect("create tempdir");
-    let path = dir.path().join("_migrant");
+    // The directory needn't exist, and neither does one in a bare file name.
+    migrant()
+        .current_dir(dir.path())
+        .args(["self", "completions", "zsh", "--path", "_migrant"])
+        .assert()
+        .success();
+    assert!(dir.path().join("_migrant").is_file());
+    let path = dir.path().join("zsh/functions/_migrant");
     migrant()
         .args(["self", "completions", "zsh", "--path"])
         .arg(&path)
@@ -2510,6 +2601,8 @@ fn check_validates_migration_files_without_a_database() {
             .assert()
     };
     check(&[]).code(1).stderr(contains("does not exist"));
+    std::fs::create_dir(&root).expect("create migrations");
+    check(&[]).success().stdout(contains("No migrations in "));
 
     raw_migration(
         dir.path(),
@@ -2520,7 +2613,7 @@ fn check_validates_migration_files_without_a_database() {
     );
     check(&[])
         .success()
-        .stdout(contains("No problems in the 1 migrations"))
+        .stdout(contains("No problems in the migration in "))
         .stderr("");
     check(&["-q"]).success().stdout("").stderr("");
     assert!(!dir.path().join("db.db").exists(), "it connected");
@@ -2529,6 +2622,7 @@ fn check_validates_migration_files_without_a_database() {
     raw_migration(dir.path(), "20200102000000", "b", "select 1;", "\n");
     check(&[])
         .success()
+        .stdout(contains("No problems in the 2 migrations in "))
         .stderr(predicates::str::starts_with("Warning: ").and(contains("--allow-empty-down")));
 
     // Every problem is listed.
@@ -3270,6 +3364,116 @@ fn shell_exits_with_the_status_of_the_client() {
     }
 }
 
+// SHELL-6
+#[cfg(unix)]
+#[test]
+fn shell_becomes_the_client() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = sqlite_project();
+    let client = dir.path().join("sqlite3");
+    std::fs::write(&client, "#!/bin/sh\necho $$\n").expect("write client");
+    std::fs::set_permissions(&client, PermissionsExt::from_mode(0o755)).expect("chmod");
+    let child = std::process::Command::new(env!("CARGO_BIN_EXE_migrant"))
+        .current_dir(dir.path())
+        .env("PATH", dir.path())
+        .arg("shell")
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("run migrant");
+    let process = child.id();
+    let output = child.wait_with_output().expect("wait for migrant");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!("{process}\n")
+    );
+
+    std::fs::remove_file(&client).expect("remove client");
+    migrant()
+        .current_dir(dir.path())
+        .env("PATH", dir.path())
+        .arg("shell")
+        .assert()
+        .code(1)
+        .stderr(contains("Can't find `sqlite3`, which `shell` opens"));
+}
+
+// SHELL-1
+#[cfg(unix)]
+#[test]
+fn shell_gives_mysqlsh_the_password() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let settings = "database_url = \"mysql://me:pa%23s%20%22w%5C1@db/app\"";
+    std::fs::write(dir.path().join("Migrant.toml"), settings).expect("write settings");
+    let client = dir.path().join("mysqlsh");
+    let script = r#"#!/bin/sh
+while IFS= read -r line; do printf '%s\n' "$line"; done < "${1#--defaults-extra-file=}"
+shift
+echo "$@"
+"#;
+    std::fs::write(&client, script).expect("write client");
+    std::fs::set_permissions(&client, PermissionsExt::from_mode(0o755)).expect("chmod");
+    migrant()
+        .current_dir(dir.path())
+        .env("PATH", dir.path())
+        .arg("shell")
+        .assert()
+        .success()
+        .stdout(concat!(
+            "[client]\n",
+            r#"password="pa#s \"w\\1""#,
+            "\n--sql --uri mysql://me@db:3306/app\n"
+        ))
+        .stderr("");
+}
+
+// SHELL-5
+#[cfg(unix)]
+#[test]
+fn shell_finds_the_mariadb_client() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let settings = "database_url = \"mysql://me@db/app?ssl-mode=REQUIRED\"";
+    std::fs::write(dir.path().join("Migrant.toml"), settings).expect("write settings");
+    let shell = |bin: &str| {
+        let mut command = migrant();
+        command
+            .current_dir(dir.path())
+            .env("PATH", dir.path().join(bin))
+            .arg("shell");
+        command.assert().success()
+    };
+    let install = |bin: &str, name: &str, version: &str| {
+        let bin = dir.path().join(bin);
+        std::fs::create_dir_all(&bin).expect("create directory");
+        let script = format!(
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo \"{version}\"; else echo {name} \"$@\"; fi\n"
+        );
+        std::fs::write(bin.join(name), script).expect("write client");
+        std::fs::set_permissions(bin.join(name), PermissionsExt::from_mode(0o755)).expect("chmod");
+    };
+
+    install("mysql", "mysql", "mysql  Ver 8.4.10 for Linux on x86_64");
+    install("mysql", "mariadb", "unused");
+    shell("mysql")
+        .stdout("mysql -h db -P 3306 -u me -D app --ssl-mode=REQUIRED\n")
+        .stderr("");
+
+    install(
+        "debian",
+        "mysql",
+        "mysql  Ver 15.1 Distrib 10.11.20-MariaDB",
+    );
+    install("mariadb", "mariadb", "mariadb from 12.3.4-MariaDB");
+    for (bin, name) in [("debian", "mysql"), ("mariadb", "mariadb")] {
+        shell(bin)
+            .stdout(format!(
+                "{name} -h db -P 3306 -u me -D app --skip-ssl-verify-server-cert\n"
+            ))
+            .stderr(contains("can't require TLS"));
+    }
+}
+
 // CLIMIG-1
 #[test]
 fn new_warns_about_a_name_already_in_use() {
@@ -3337,7 +3541,13 @@ fn config_flag_and_env_select_the_settings_file() {
         .args(["--config", "missing.toml", "list"])
         .assert()
         .failure()
-        .stderr(contains("missing.toml"));
+        .stderr(contains("missing.toml` does not exist"));
+    migrant()
+        .current_dir(project.path())
+        .args(["--config", ".", "list"])
+        .assert()
+        .failure()
+        .stderr(contains("` is a directory"));
     migrant()
         .current_dir(elsewhere.path())
         .args([

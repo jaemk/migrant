@@ -186,6 +186,9 @@ jobs:
       contents: write
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
+      - name: Write the notes
+        run: python3 .github/release_notes.py "${GITHUB_REF_NAME#cli-v}" > notes.md
       - name: Download build artifacts
         uses: actions/download-artifact@v8
         with:
@@ -208,6 +211,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           prerelease: ${{ steps.kind.outputs.prerelease }}
+          body_path: notes.md
           files: |
             dist/migrant-*.tar.gz
             dist/migrant-*.zip
@@ -238,6 +242,11 @@ jobs:
           docker run --rm migrant --version
           test "$(docker run --rm --entrypoint id migrant -u)" = 10001
           docker run --rm -v "$PWD/migrant_lib/migrations/managed:/project:ro" migrant check .
+          # `docker stop` ends it while it waits for an answer
+          docker run -d -i --name waiting migrant init
+          timeout 60 bash -c 'until docker logs waiting | grep -q .; do sleep 1; done'
+          docker stop waiting
+          test "$(docker inspect -f '{{.State.ExitCode}}' waiting)" = 143
 
   # Build and push the Docker image from the released musl binaries. Reversible.
   docker-publish:

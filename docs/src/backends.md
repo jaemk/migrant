@@ -15,7 +15,9 @@ The library also has `all` to enable `sqlite`, `postgres-native-tls`, and
 default; invoking an operation whose feature is disabled returns
 `Error::FeatureRequired` rather than panicking.
 
-CI tests PostgreSQL 13 and 18, MySQL 8, MariaDB 12, and the bundled SQLite.
+CI tests PostgreSQL 13 and 18, MySQL 8, MariaDB 12, and the bundled SQLite. TiDB,
+Vitess, and YugabyteDB work too, but are only tried by hand. CockroachDB is
+[not supported](#postgresql).
 
 ## SQLite
 
@@ -61,8 +63,8 @@ migrations and later queries see the same database. See
 ## PostgreSQL
 
 DDL is transactional except for a handful of statements that cannot run in a
-transaction block (`CREATE INDEX CONCURRENTLY`, `ALTER TYPE ... ADD VALUE`,
-`VACUUM`, and similar). Opt those migrations out with the
+transaction block (`CREATE INDEX CONCURRENTLY`, `VACUUM`, and similar, and
+`ALTER TYPE ... ADD VALUE` before version 12). Opt those migrations out with the
 `-- migrant:no-transaction` directive; see [Transactions](transactions.md).
 
 The library's `postgres` feature has no TLS. Add a TLS backend with
@@ -90,9 +92,13 @@ Any other `sslmode` is an `Error::Config`. Without a TLS backend, an absent
 `sslmode` connects without TLS, and one that asks for TLS is
 `Error::FeatureRequired`.
 
+As with libpq, `sslrootcert=system` in a `database_url` means `verify-full` with the
+system roots, and `sslnegotiation=direct` needs one of the modes that require TLS.
+
 Connections have the `application_name` `migrant`, which `pg_stat_activity` shows,
-unless `database_params` or the `database_url` sets another. `connect_timeout`, in
-seconds, is another parameter the driver takes; there is none by default.
+unless `database_params` or the `database_url` sets another. The other parameters are
+[the driver's](https://docs.rs/postgres/latest/postgres/config/struct.Config.html#keys),
+e.g. `connect_timeout` in seconds (there is none by default) and `channel_binding`.
 
 To connect over a unix socket, set `database_host` to the socket's directory, e.g.
 `/var/run/postgresql`, percent-encoded in a `database_url`:
@@ -101,10 +107,26 @@ To connect over a unix socket, set `database_host` to the socket's directory, e.
 The driver doesn't support client certificates (`sslcert`, `sslkey`), or reading
 `.pgpass` and the `PG*` environment variables.
 
-Connect directly, not through a pooler that assigns a connection per transaction
-(pgbouncer's `pool_mode = transaction`). The [advisory lock](concurrency.md) belongs
-to a connection, so it would not be held for the run, and could stay locked after
-it.
+CockroachDB speaks the same protocol but is an `Error::Config`. Its advisory locks do
+nothing, so runs at the same time would overlap, and it commits a migration's
+transaction at each schema change. YugabyteDB doesn't roll back DDL, so a migration
+that fails there can be half applied, as with MySQL.
+
+### Connection poolers
+
+Connect directly, not through a pooler that assigns a server connection per transaction,
+such as pgbouncer with `pool_mode = transaction`. The [advisory lock](concurrency.md)
+belongs to a server connection, and a run fails when its transaction is on another one.
+
+Hosted databases often have such a pooler, and the application may need its URL. Give
+migrant the direct one in a variable of its own, e.g. `database_url = "env:DIRECT_URL"`:
+
+- Neon: the host without `-pooler`
+- PlanetScale: port 5432, not 6432
+- Supabase: port 5432, not 6543
+
+`--no-sync` (`Migrator::synchronized(false)`) runs without the lock, if nothing else
+migrates the database at the same time.
 
 ## MySQL / MariaDB
 
@@ -144,7 +166,17 @@ which accepts any certificate from a public CA.
 A client certificate is set with the driver's parameters: `pkcs12_path` and
 `pkcs12_pass` with `mysql-native-tls`, or `cert_chain_path` and `priv_key_path`
 with `mysql-rustls`. `tcp_connect_timeout_ms` bounds the wait for a connection.
-`socket` is the path of a unix socket to connect to.
+`socket` is the path of a unix socket to connect to. The rest are
+[the driver's](https://docs.rs/mysql/latest/mysql/#url-based-connection-string) too.
+
+### Clusters
+
+`GET_LOCK` only locks one node. On a Galera cluster, runs that connect to different nodes
+don't wait for each other, so give migrant the address of one node, not of a load balancer.
+
+Percona XtraDB Cluster prohibits `GET_LOCK` with its default `pxc_strict_mode`, and the run
+fails. `--no-sync` (`Migrator::synchronized(false)`) runs without it, if nothing else
+migrates the database at the same time.
 
 ## Static builds
 

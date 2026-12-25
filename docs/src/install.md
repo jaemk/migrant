@@ -3,41 +3,43 @@
 1.0 is a release candidate, and these pages describe it. `cargo install migrant`
 without a `--version`, and the `jaemk/migrant:latest` image, are still 0.x.
 
-The `migrant` CLI builds without any database features by default, so pick at
-least one of `postgres` / `sqlite` / `mysql`. The `update` feature enables
-`migrant self update`, and `vendored-openssl` statically links OpenSSL for
-portable (musl) builds.
-
 ## Binary releases
 
-Pre-built binaries for Linux (gnu and musl) and macOS, each for x86_64 and
-aarch64, and for Windows are attached to each
-[GitHub release](https://github.com/jaemk/migrant/releases), with their sha256
-checksums in `SHA256SUMS`. The musl binaries are static.
-Release binaries are built with all three database backends and the `update`
-feature, so they can self-update:
+Each [GitHub release](https://github.com/jaemk/migrant/releases) has binaries for Linux
+and macOS, for x86_64 and aarch64, and for Windows, built with every database and
+`migrant self update`. For Linux take the `musl` one, which is static. e.g.
 
 ```sh
-migrant self update
+curl -LO https://github.com/jaemk/migrant/releases/download/cli-v1.0.0-rc.12/migrant-cli-v1.0.0-rc.12-x86_64-unknown-linux-musl.tar.gz
+tar xzf migrant-cli-v1.0.0-rc.12-x86_64-unknown-linux-musl.tar.gz
+install migrant-cli-v1.0.0-rc.12-x86_64-unknown-linux-musl/migrant ~/.local/bin/
 ```
+
+On an Apple silicon Mac it is `aarch64-apple-darwin` in place of
+`x86_64-unknown-linux-musl`. `SHA256SUMS` in the release has the checksums. After that,
+`migrant self update` replaces the binary with the latest release.
 
 ## cargo
 
-```sh
-# with postgres
-cargo install migrant --version 1.0.0-rc.12 --features postgres
+No database is enabled by default, so name at least one:
 
+```sh
 # with bundled sqlite
 cargo install migrant --version 1.0.0-rc.12 --features sqlite
+
+# with postgres
+cargo install migrant --version 1.0.0-rc.12 --features postgres
 
 # everything, including self-update
 cargo install migrant --version 1.0.0-rc.12 --features 'postgres sqlite mysql update'
 ```
 
-Note that a `cargo install` without the `update` feature cannot self-update. On
-Linux the `postgres` and `mysql` features need the OpenSSL headers (`libssl-dev`)
-unless `vendored-openssl` is enabled too. `postgres-rustls` and `mysql-rustls`, in
-place of them, use rustls instead of OpenSSL. The `sqlite` feature bundles SQLite.
+| feature | |
+| --- | --- |
+| `sqlite` | SQLite, bundled |
+| `postgres`, `mysql` | PostgreSQL, and MySQL or MariaDB. They need the OpenSSL headers on Linux (`libssl-dev`), unless `vendored-openssl` is enabled too, which builds OpenSSL and links it statically |
+| `postgres-rustls`, `mysql-rustls` | in place of those two, with rustls for TLS |
+| `update` | `migrant self update` |
 
 ## Docker
 
@@ -63,6 +65,15 @@ Add `migrant_lib` to your project and enable a backend feature. See
 ```toml
 [dependencies]
 migrant_lib = { version = "1.0.0-rc.12", features = ["postgres-native-tls"] }
+```
+
+## Shell completions
+
+`migrant self completions <bash|zsh|fish|elvish|powershell>` prints a completion script,
+e.g. for bash:
+
+```sh
+migrant self completions bash --path ~/.local/share/bash-completion/completions/migrant
 ```
 
 Next: the [Quickstart](quickstart.md).

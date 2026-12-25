@@ -46,6 +46,10 @@ added with a new migration.
 - A migration whose SQL has its own `commit` or `rollback` fails on SQLite and
   PostgreSQL. Remove it, or add a `-- migrant:no-transaction` comment line. This
   applies to pending migrations only.
+- A run on PostgreSQL or MySQL takes an [advisory lock](concurrency.md). It fails through a
+  PostgreSQL pooler that assigns a connection per transaction, so give migrant the
+  [direct URL](backends.md#connection-poolers).
+- CockroachDB is [not supported](backends.md#postgresql). 0.x didn't check for it.
 - Migrations must be directly in the migrations directory. A nested one (e.g.
   `migrations/archive/<timestamp>_<tag>/`) was found before and is now an error.
   Move it up a level, or out of the migrations directory if it was never applied.
@@ -59,6 +63,7 @@ added with a new migration.
   `skip-failures`, which also needs `--allow-out-of-order`. A run that continued
   past a failure exits with status 4.
 - An up-to-date database is no longer an error.
+- `self bash-completions` is now `self completions bash`, which also has other shells.
 - An unknown key in `Migrant.toml`, or one for a different database, is an error.
 - Commands other than `init` error when no `Migrant.toml` is found, instead of
   starting interactive setup.
@@ -232,6 +237,11 @@ migration's transaction. `with_sqlite_connection`, `with_postgres_client`, and
   applied from a file with `\r\n` line endings or a byte-order mark reports a
   checksum mismatch. Run `migrant repair` to record the new checksum. A
   repeatable migration runs once more instead.
+- Exit statuses changed in rc.7: `status --check` exits with 3 instead of 2 for a
+  database that isn't up to date, and a run that `--force` continued with 4 instead
+  of 0. The [CLI](#cli) changes for an empty `down.sql`, `skip-failures`, unknown
+  keys, a `commit` in a migration, nested migrations, and the Docker image are from
+  rc.7 too.
 - The advisory lock's name changed after rc.6 on MySQL, and on PostgreSQL with a
   custom `migrations_table`. Don't run rc.6 or earlier at the same time as a later
   version against one database there.
@@ -253,6 +263,14 @@ migration's transaction. `with_sqlite_connection`, `with_postgres_client`, and
 - An unknown `-- migrant:` directive fails the migration since rc.11, instead of being
   ignored. If the migration has already been applied somewhere, run `migrant repair`
   there after correcting its `up.sql`.
+- `with_sqlite_connection`, `with_postgres_client`, and `with_mysql_conn` return
+  `migrant_lib::Error` instead of `BoxError` after rc.12. A function migration that ends with
+  one of them returns `migrant_lib::Result<()>`.
+- A run through a PostgreSQL pooler that assigns a connection per transaction fails after
+  rc.12, instead of leaving the lock held. Use the
+  [direct URL](backends.md#connection-poolers).
+- `sslnegotiation=direct` without an `sslmode` that requires TLS is an error after rc.12. It
+  connected without TLS.
 - A custom `Migratable` takes a `ConnConfig` instead of a `&Config` since rc.6.
 
 Renamed since rc.5:

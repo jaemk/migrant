@@ -1,6 +1,6 @@
 # Introduction
 
-`migrant` is database migration management for SQLite, PostgreSQL, and MySQL. It
+`migrant` is database migration management for SQLite, PostgreSQL, MySQL, and MariaDB. It
 is two things that share one engine (`migrant_lib`):
 
 - A **CLI** (`migrant`) that manages plain `up.sql`/`down.sql` files under a

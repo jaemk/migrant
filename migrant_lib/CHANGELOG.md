@@ -1,5 +1,38 @@
 # Changelog
 
+## [Unreleased]
+### Added
+- `Error::Callback`, an error of the application's own from a function that was lent the connection
+- `sslrootcert=system` in a postgres `database_url`, which asks for `sslmode=verify-full` with the
+  system's root certificates, as in libpq
+- Accept a `mariadb://` `database_url`, the same as a `mysql://` one
+
+### Changed
+- `with_sqlite_connection`, `with_postgres_client`, and `with_mysql_conn` of `Config` and `ConnConfig`
+  return `migrant_lib::Error` instead of `BoxError`, which `?` can't convert into `Box<dyn Error>` or
+  `anyhow::Error`. The closure still returns any error. A function migration that ends with one of
+  them returns `migrant_lib::Result<()>`, or `Ok(conn.with_...?)`
+- The error for a tag like `CreateUsers` suggests `create-users`
+- The error for a `database_url` without a scheme has examples, and the one for a `/`, `?`, or `#` in
+  its password says to percent-encode it
+- A run through a postgres pooler that assigns a server connection per transaction is
+  `Error::Config`. It ran without holding the lock, and could leave it held, so that later runs waited
+- `sslnegotiation=direct` without an `sslmode` that requires TLS is `Error::Config`, as in libpq. It
+  connected without TLS
+- An unknown parameter in a postgres connection string is `Error::Config`, as with mysql, instead of
+  `Error::Driver`
+- CockroachDB is `Error::Config`. Runs failed on its missing `txid_current()`
+- Rewrite the crate documentation and the examples. `async_startup` is new, and
+  `settings_file_programmable` is gone
+
+### Fixed
+- `Error::driver_error()` finds the driver error that a function migration returned
+- `Config::setup`, and a run with `synchronized(false)`, work on a mysql cluster that prohibits
+  `GET_LOCK`, as Percona XtraDB Cluster does by default
+- `sslnegotiation=direct` works. The server closed the connection
+- The error for a postgres host name with several addresses is what the server said, not that the last
+  address is unreachable, as on a machine without IPv6
+
 ## [1.0.0-rc.12]
 ### Added
 - `Config::connect_sqlite_with`, `connect_postgres_with`, and `connect_mysql_with` connect with a

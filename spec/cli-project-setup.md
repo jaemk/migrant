@@ -10,11 +10,19 @@ selects the database type, `--location <dir>` initializes in a specific director
 interactive prompts. When the directory already has a `Migrant.toml` it is left alone, and `init`
 is an error. A prompt with stdin closed is an error, here and in `edit`.
 
-The sqlite template is ready to use as written, with `database_path = "app.db"`. Interactively the
-template opens in the editor (CLIMIG-2) and then `setup` runs. When that fails, `init` says that the
-file was written and to run `setup` after editing it. Coverage:
-`init_does_not_overwrite_a_settings_file`, `init_non_interactive_creates_config`,
-`init_opens_the_template_and_runs_setup`.
+The sqlite template is ready to use as written, with `database_path = "app.db"`. Interactively
+`init` looks for an existing file before it asks anything, then prompts for:
+
+- the directory: any answer but yes asks for another, and a blank one cancels with status 1
+- the database type, unless `--type` or `--url` gives it, until the answer is one
+- for sqlite the database file, `app.db` when blank
+- for a server the URL or `env:VAR`, until it is one for that type (CLIPRO-7). A blank answer
+  writes the template and opens it in the editor (CLIMIG-2)
+
+The last two are skipped with `--url` and `--default-from-env`. Nothing is written before the
+prompts end. Then `setup` runs. When that fails, `init` says that the file was written, and to run
+`setup` once the problem is fixed. Coverage: `init_does_not_overwrite_a_settings_file`,
+`init_non_interactive_creates_config`, `init_prompts_for_the_database_and_runs_setup`.
 
 ## CLIPRO-7
 
@@ -27,6 +35,13 @@ skipped and `setup` runs. Coverage: `init_with_a_url`.
 
 `migrant` and `migrant self` without a command print their help to stderr and exit with status 2.
 Coverage: `no_command_prints_the_help`.
+
+## CLIPRO-9
+
+A command that doesn't exist but is what other migration tools call one, e.g. `up`, `migrate`,
+`rollback`, or `create`, is a usage error with a `tip:` naming the command that does it. Any other
+has the similar name that clap suggests, if there is one. Coverage:
+`commands_of_other_tools_have_a_tip`.
 
 ## CLIPRO-2
 
@@ -57,7 +72,7 @@ Coverage: `tests/migrant.rs` `config_flag_and_env_select_the_settings_file`.
 ## CLIPRO-6
 
 `migrant self completions <shell>` prints a completion script for `bash`, `zsh`, `fish`,
-`elvish`, or `powershell` to stdout, or with `--path <path>` writes it to that file. Any other
+`elvish`, or `powershell` to stdout, or with `--path <path>` writes it to that file, creating its directory. Any other
 shell is a usage error. It replaces `self bash-completions` ([bash-completions.md](bash-completions.md)).
 Coverage: `tests/migrant.rs` `self_completions_cover_each_shell`.
 

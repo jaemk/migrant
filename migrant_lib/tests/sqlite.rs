@@ -836,7 +836,8 @@ fn custom_migratable_applies_and_records_null_checksum() {
             conn.with_sqlite_connection(|conn| {
                 conn.execute_batch("create table custom_made (x integer);")?;
                 Ok(())
-            })
+            })?;
+            Ok(())
         }
         fn apply_down(&self, conn: ConnConfig) -> Result<(), BoxError> {
             conn.execute("drop table custom_made;")?;
@@ -2693,10 +2694,39 @@ fn a_config_lends_its_connection() {
         })
         .unwrap();
     assert_eq!(count, 1);
-    config
+    let err = config
         .with_sqlite_connection(|conn| Ok(conn.execute_batch("select nope")?))
         .unwrap_err();
+    assert!(err.is_driver(), "{err:?}");
     assert_eq!(1, user_count(&config));
+
+    // An error of the application's own, and `?` into its error type.
+    fn check(config: &Config) -> Result<(), Box<dyn std::error::Error>> {
+        config.with_sqlite_connection(|_| Err::<(), _>("no admin".into()))?;
+        Ok(())
+    }
+    assert_eq!(check(&config).unwrap_err().to_string(), "no admin");
+}
+
+/// The driver's error of a function migration, as it is or through a `with_*`
+/// method, is found by `driver_error`.
+#[test]
+fn a_function_migrations_driver_error_is_reachable() {
+    fn own_connection(_: ConnConfig) -> migrant_lib::rusqlite::Result<()> {
+        migrant_lib::rusqlite::Connection::open_in_memory()?.execute_batch("select nope")
+    }
+    fn lent_connection(conn: ConnConfig) -> migrant_lib::Result<()> {
+        conn.with_sqlite_connection(|c| Ok(c.execute_batch("select nope")?))
+    }
+    for migration in [
+        FnMigration::with_tag("own").up(own_connection),
+        FnMigration::with_tag("lent").up(lent_connection),
+    ] {
+        let config = memory_config(&[migration.boxed()]);
+        let err = Migrator::with_config(&config).apply().unwrap_err();
+        let driver = err.driver_error().expect("the driver's error");
+        assert!(driver.is::<migrant_lib::rusqlite::Error>(), "{err:?}");
+    }
 }
 
 // LIBRAR-20
@@ -3014,7 +3044,7 @@ fn a_migration_that_ends_its_transaction_fails() {
 fn a_panicking_migration_rolls_back_and_leaves_the_config_usable() {
     use std::panic::{catch_unwind, AssertUnwindSafe};
 
-    fn create_then_panic(conn: ConnConfig) -> Result<(), BoxError> {
+    fn create_then_panic(conn: ConnConfig) -> migrant_lib::Result<()> {
         conn.with_sqlite_connection(|c| {
             c.execute_batch("create table half_done (x integer);")?;
             panic!("boom")
@@ -3115,17 +3145,17 @@ fn a_failed_commit_fails_the_migration() {
 // MIGTYPE-11
 #[test]
 fn using_conn_config_inside_a_connection_closure_is_an_error() {
-    fn nested_execute(conn: ConnConfig) -> Result<(), BoxError> {
+    fn nested_execute(conn: ConnConfig) -> migrant_lib::Result<()> {
         conn.with_sqlite_connection(|_| Ok(conn.execute("create table t (x integer);")?))
     }
-    fn nested_handle(conn: ConnConfig) -> Result<(), BoxError> {
+    fn nested_handle(conn: ConnConfig) -> migrant_lib::Result<()> {
         conn.with_sqlite_connection(|_| {
             conn.sqlite_connection()?;
             Ok(())
         })
     }
-    fn nested_closure(conn: ConnConfig) -> Result<(), BoxError> {
-        conn.with_sqlite_connection(|_| conn.with_sqlite_connection(|_| Ok(())))
+    fn nested_closure(conn: ConnConfig) -> migrant_lib::Result<()> {
+        conn.with_sqlite_connection(|_| Ok(conn.with_sqlite_connection(|_| Ok(()))?))
     }
     // On another thread, so a deadlock fails the test instead of hanging it.
     let (tx, rx) = std::sync::mpsc::channel();

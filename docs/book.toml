@@ -1,6 +1,6 @@
 [book]
 title = "migrant"
-description = "Embeddable database migration management for SQLite, PostgreSQL, and MySQL, with a companion CLI."
+description = "Embeddable database migration management for SQLite, PostgreSQL, MySQL, and MariaDB, with a companion CLI."
 authors = ["James Kominick"]
 language = "en"
 src = "src"

@@ -25,6 +25,10 @@ use crate::{Config, DbKind, Direction};
 /// [`database_path`](ConnConfig::database_path) are still available for opening a
 /// separate connection, which runs outside the migrator's transaction.
 ///
+/// The closure of a `with_*` method returns any error. The method returns the
+/// driver's own as [`Error::Driver`], an [`Error`] as it is, and any other as
+/// [`Error::Callback`].
+///
 /// *Note:* the `with_*` methods hold the connection for the duration of the
 /// closure. Use the connection the closure is given: calling `execute` or another
 /// `with_*` method from inside it returns [`Error::Config`].
@@ -82,9 +86,8 @@ impl<'a> ConnConfig<'a> {
     /// UTF-8 byte-order mark is dropped.
     ///
     /// ```rust,no_run
-    /// fn add_index(conn: migrant_lib::ConnConfig) -> Result<(), migrant_lib::BoxError> {
-    ///     conn.execute("create index users_name on users (name);")?;
-    ///     Ok(())
+    /// fn add_index(conn: migrant_lib::ConnConfig) -> migrant_lib::Result<()> {
+    ///     conn.execute("create index users_name on users (name);")
     /// }
     /// ```
     pub fn execute(&self, sql: &str) -> Result<()> {
@@ -109,7 +112,7 @@ impl<'a> ConnConfig<'a> {
     /// Run `f` with the migrator's sqlite connection.
     ///
     /// ```rust,no_run
-    /// fn add_data(conn: migrant_lib::ConnConfig) -> Result<(), migrant_lib::BoxError> {
+    /// fn add_data(conn: migrant_lib::ConnConfig) -> migrant_lib::Result<()> {
     ///     conn.with_sqlite_connection(|conn| {
     ///         conn.execute("insert into users (name) values (?1)", ["me"])?;
     ///         Ok(())
@@ -120,14 +123,14 @@ impl<'a> ConnConfig<'a> {
     pub fn with_sqlite_connection<T>(
         &self,
         f: impl FnOnce(&rusqlite::Connection) -> std::result::Result<T, BoxError>,
-    ) -> std::result::Result<T, BoxError> {
+    ) -> Result<T> {
         self.config.lend_sqlite(f)
     }
 
     /// Run `f` with the migrator's postgres client.
     ///
     /// ```rust,no_run
-    /// fn backfill(conn: migrant_lib::ConnConfig) -> Result<(), migrant_lib::BoxError> {
+    /// fn backfill(conn: migrant_lib::ConnConfig) -> migrant_lib::Result<()> {
     ///     conn.with_postgres_client(|client| {
     ///         for row in client.query("select id from users where slug is null", &[])? {
     ///             let id: i32 = row.get(0);
@@ -141,7 +144,7 @@ impl<'a> ConnConfig<'a> {
     pub fn with_postgres_client<T>(
         &self,
         f: impl FnOnce(&mut postgres::Client) -> std::result::Result<T, BoxError>,
-    ) -> std::result::Result<T, BoxError> {
+    ) -> Result<T> {
         self.config.lend_postgres(f)
     }
 
@@ -151,7 +154,7 @@ impl<'a> ConnConfig<'a> {
     /// but the first. Run them with [`execute`](ConnConfig::execute) instead.
     ///
     /// ```rust,no_run
-    /// fn backfill(conn: migrant_lib::ConnConfig) -> Result<(), migrant_lib::BoxError> {
+    /// fn backfill(conn: migrant_lib::ConnConfig) -> migrant_lib::Result<()> {
     ///     use migrant_lib::mysql::prelude::Queryable;
     ///     conn.with_mysql_conn(|conn| {
     ///         conn.exec_drop("update users set active = ? where active is null", (1,))?;
@@ -163,7 +166,7 @@ impl<'a> ConnConfig<'a> {
     pub fn with_mysql_conn<T>(
         &self,
         f: impl FnOnce(&mut mysql::Conn) -> std::result::Result<T, BoxError>,
-    ) -> std::result::Result<T, BoxError> {
+    ) -> Result<T> {
         self.config.lend_mysql(f)
     }
 }

@@ -15,7 +15,8 @@ migrations/
 
 `migrant new <tag>` generates the directory and the two empty files. The
 timestamp prefix defines application order: migrations apply oldest-first on the
-way up, newest-first on the way down. Tags may contain `[a-z0-9-]`.
+way up, newest-first on the way down. The tag may contain `[a-z0-9-]`, and in a
+directory that you name yourself also `_`.
 
 Migration directories must be directly in `migrations/`. A `.sql` file nested
 deeper, or not in a directory at all, is an error. Other files are ignored, as
@@ -121,13 +122,13 @@ Migration status: 2 applied, 1 pending (2 total)
 
 ## Non-transactional DDL
 
-Some statements cannot run inside a transaction (for example PostgreSQL
-`CREATE INDEX CONCURRENTLY` or `ALTER TYPE ... ADD VALUE`). Put a directive at
-the top of that direction's file to opt it out:
+Some statements cannot run inside a transaction, for example `VACUUM` and
+PostgreSQL's `CREATE INDEX CONCURRENTLY`. Put a directive at the top of that
+direction's file to opt it out:
 
 ```sql
 -- migrant:no-transaction
-alter type mood add value 'excited';
+create index concurrently users_email on users (email);
 ```
 
 See [Transactions](transactions.md) for the full rules. A misspelled `-- migrant:`

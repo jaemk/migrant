@@ -41,9 +41,13 @@ not a setting.
 
 ## Opting out: statements that cannot run in a transaction
 
-Some PostgreSQL statements refuse to run inside a transaction block, for example
-`CREATE INDEX CONCURRENTLY` and `ALTER TYPE ... ADD VALUE`. Wrapping such a
-migration would error. Opt the affected direction out.
+Some statements refuse to run inside a transaction, for example `VACUUM` and
+PostgreSQL's `CREATE INDEX CONCURRENTLY`. Wrapping such a migration would error. Opt
+the affected direction out.
+
+`ALTER TYPE ... ADD VALUE` is one before PostgreSQL 12. Since then it runs in a
+transaction, but the new value can't be used before the commit, so use it in a later
+migration.
 
 ### From the SQL file (CLI and library)
 
@@ -52,7 +56,7 @@ opt out from a CLI file migration, with no Rust code:
 
 ```sql
 -- migrant:no-transaction
-alter type mood add value 'excited';
+create index concurrently users_email on users (email);
 ```
 
 Rules:
@@ -61,7 +65,7 @@ Rules:
   migration, the embedded string for an embedded migration. Put it only in the
   direction that needs it.
 - Matched case-insensitively as the first token of a `--` comment, so a trailing
-  note is allowed: `-- migrant:no-transaction (enum add)`. An unknown directive,
+  note is allowed: `-- migrant:no-transaction (builds an index)`. An unknown directive,
   such as `-- migrant:no-transactions`, fails the migration before its SQL runs.
 - A directive in the SQL takes precedence over the builder flag below.
 - PostgreSQL runs several statements that are sent together as one transaction. Put
@@ -106,7 +110,8 @@ See [the apply flags](cli.md).
 The migrations of a run share a connection, so what one sets for the session, e.g.
 `set statement_timeout`, applies to the ones after it. The exceptions are
 PostgreSQL's `search_path`, and MySQL's default database (`use`) and `autocommit`,
-which are restored after each migration.
+which are restored after each migration. On PostgreSQL, `set local lock_timeout = '5s'`
+ends with the migration's transaction.
 
 ## Interaction with locking
 

@@ -42,11 +42,13 @@ lowercase letters, digits, `-`, and `_`:
 | sqlx `20240102030405_add_users.sql` | `20240102030405_add_users/up.sql` |
 | sqlx `20240102030405_add_users.up.sql` and `.down.sql` | `up.sql` and `down.sql` in `20240102030405_add_users/` |
 | diesel `2024-01-02-030405_add_users/` | `20240102030405_add_users/` |
-| numbered files, e.g. `V3__add_users.sql` | `20240101000003_add_users/up.sql`, with any timestamps that keep the order |
+| goose or dbmate, with both directions in one file | the part under `-- +goose Up` or `-- migrate:up` as `up.sql`, and the one under `Down` or `down` as `down.sql` |
+| numbered files, e.g. Flyway's `V3__add_users.sql` or golang-migrate's `000003_add_users.up.sql` | `20240101000003_add_users/up.sql`, with any timestamps that keep the order |
 
 The timestamp has to be a valid date, so rename diesel's
 `00000000000000_diesel_initial_setup` to e.g. `20000101000000_diesel_initial_setup`.
-sqlx's `-- no-transaction` and diesel's `run_in_transaction = false` become a
+sqlx's `-- no-transaction`, diesel's `run_in_transaction = false`, goose's
+`-- +goose NO TRANSACTION`, and dbmate's `transaction:false` become a
 `-- migrant:no-transaction` line in the `.sql` file.
 
 `migrant check` finds mistakes in the names. Then record the migrations on each
@@ -136,6 +138,18 @@ migrant apply --down --all
 migrant apply
 ```
 
+On GitHub Actions the database can be a service container. With these `options` the
+steps start once it accepts connections:
+
+```yaml
+services:
+  db:
+    image: postgres:18
+    env: { POSTGRES_PASSWORD: pass, POSTGRES_DB: app }
+    ports: ["5432:5432"]
+    options: --health-cmd "pg_isready -h localhost -U postgres" --health-interval 1s --health-retries 60
+```
+
 ## Deploy
 
 Run `migrant apply` once, before the new version of the application starts. The old
@@ -175,6 +189,41 @@ initContainers:
           secretKeyRef: { name: app-database, key: url }
 ```
 
+## Docker Compose
+
+Apply the migrations once the database accepts connections, and start the application
+after that. `Migrant.toml` has `database_url = "env:DATABASE_URL"`:
+
+```yaml
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_PASSWORD: pass
+      POSTGRES_DB: app
+    healthcheck:
+      test: pg_isready -h localhost -U postgres
+      interval: 1s
+      retries: 60
+  migrate:
+    image: jaemk/migrant:1.0.0-rc.12
+    command: apply
+    volumes: [".:/project"]
+    environment:
+      DATABASE_URL: postgres://postgres:pass@db/app
+    depends_on:
+      db: { condition: service_healthy }
+  app:
+    build: .
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+```
+
+Without the `-h localhost` the check passes too early, while the image still creates the
+database. For MySQL it is `mysqladmin ping -h 127.0.0.1`.
+
+`docker compose run --rm migrate status` runs another command.
+
 ## Have someone else run the SQL
 
 When only a DBA may change the schema, or reviews the SQL first, print what
@@ -208,7 +257,6 @@ use migrant_lib::{embed_migrations, Config, Migrator, Settings};
 
 async fn migrate(database_url: &str) -> migrant_lib::Result<()> {
     let config = Config::with_settings(Settings::from_url(database_url)?)
-        .use_cli_compatible_tags(true)
         .use_migrations(embed_migrations!("migrations"))?;
     Migrator::with_config(&config).apply_async().await?;
     Ok(())
@@ -235,7 +283,6 @@ use migrant_lib::{embed_migrations, Config, Direction, Migrator, Settings};
 #[test]
 fn migrations_apply_and_revert() -> migrant_lib::Result<()> {
     let config = Config::with_settings(Settings::configure_sqlite().memory().build()?)
-        .use_cli_compatible_tags(true)
         .use_migrations(embed_migrations!("migrations"))?;
     Migrator::with_config(&config).apply()?;
     Migrator::with_config(&config).direction(Direction::Down).all().apply()?;

@@ -182,6 +182,13 @@ pub enum Error {
         /// several.
         statement: Option<usize>,
     },
+
+    /// An error of the application's own, from the function it gave to a method
+    /// that lends the connection, such as `Config::with_sqlite_connection`.
+    /// Downcast it to get it back. The driver's own error is [`Error::Driver`]
+    /// there.
+    #[error(transparent)]
+    Callback(crate::BoxError),
 }
 
 /// The message of a migration's error, which can be a driver's error that a
@@ -203,6 +210,24 @@ fn driver_message(error: &(dyn std::error::Error + 'static), line: Option<usize>
     }
     let _ = line;
     error.to_string()
+}
+
+/// Whether it is the error type of an enabled driver
+fn is_driver_error(error: &crate::BoxError) -> bool {
+    let _ = error;
+    #[cfg(feature = "sqlite")]
+    if error.is::<rusqlite::Error>() {
+        return true;
+    }
+    #[cfg(feature = "postgres")]
+    if error.is::<postgres::Error>() {
+        return true;
+    }
+    #[cfg(feature = "mysql")]
+    if error.is::<mysql::Error>() {
+        return true;
+    }
+    false
 }
 
 /// Converts a driver result into this crate's [`Result`], boxing the driver's
@@ -238,14 +263,34 @@ impl Error {
 
     /// The underlying database driver error: the boxed error of an
     /// [`Error::Driver`], including one that caused an
-    /// [`Error::MigrationFailed`]
+    /// [`Error::MigrationFailed`], or that a function migration returned
     pub fn driver_error(&self) -> Option<&(dyn std::error::Error + Send + Sync + 'static)> {
         match self {
             Error::Driver { error, .. } => Some(error.as_ref()),
-            Error::MigrationFailed { source, .. } => {
-                source.downcast_ref::<Error>().and_then(Error::driver_error)
-            }
+            Error::MigrationFailed { source, .. } => match source.downcast_ref::<Error>() {
+                Some(error) => error.driver_error(),
+                None => is_driver_error(source).then_some(source.as_ref()),
+            },
             _ => None,
+        }
+    }
+
+    /// `true` for [`Error::Callback`]
+    pub fn is_callback(&self) -> bool {
+        matches!(self, Error::Callback(_))
+    }
+
+    /// The error of a function that was lent the connection
+    #[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
+    pub(crate) fn from_callback(error: crate::BoxError) -> Self {
+        match error.downcast::<Error>() {
+            Ok(error) => *error,
+            Err(error) if is_driver_error(&error) => Error::Driver {
+                error,
+                line: None,
+                statement: None,
+            },
+            Err(error) => Error::Callback(error),
         }
     }
 
@@ -420,6 +465,21 @@ mod tests {
             Some(rusqlite::Error::InvalidQuery)
         ));
         assert!(Error::Migration("x".to_string()).driver_error().is_none());
+    }
+
+    #[test]
+    #[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
+    fn a_callback_error_keeps_its_kind() {
+        let own = Error::from_callback(Box::new(Error::Config("c".to_string())));
+        assert!(own.is_config(), "{own:?}");
+        let other = Error::from_callback("boom".into());
+        assert!(other.is_callback() && other.driver_error().is_none());
+        assert_eq!(other.to_string(), "boom");
+        #[cfg(feature = "sqlite")]
+        {
+            let driver = Error::from_callback(Box::new(rusqlite::Error::InvalidQuery));
+            assert!(driver.is_driver() && driver.driver_error().is_some());
+        }
     }
 
     #[test]

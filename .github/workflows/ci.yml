@@ -39,6 +39,28 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
 
+  guide:
+    runs-on: ubuntu-latest
+    env:
+      # as in pages.yml
+      MDBOOK_VERSION: "0.5.3"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: build the guide
+        run: |
+          url="https://github.com/rust-lang/mdBook/releases/download/v${MDBOOK_VERSION}/mdbook-v${MDBOOK_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          curl -sSLf "$url" | tar -xz -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/mdbook" build docs
+      - run: cargo build -p migrant
+      - name: check links, options, and versions
+        run: python3 docs/check.py docs/book target/debug/migrant
+      - name: write the notes of the current version
+        run: |
+          python3 .github/release_notes.py "$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "migrant") | .version')"
+
   # `rust-version` in the manifests
   msrv:
     runs-on: ubuntu-latest
@@ -149,7 +171,10 @@ jobs:
       - name: test (guide examples)
         run: cargo test -p guide_tests --doc
       - name: examples
-        run: cargo run -p migrant_lib --example in_memory_sqlite --features sqlite
+        run: |
+          for example in async_startup embedded_cli_compatible embedded_programmable in_memory_sqlite migrant_cli_compatible; do
+            cargo run -p migrant_lib --features sqlite,tokio,embed --example "$example"
+          done
 
   test-cli:
     strategy:

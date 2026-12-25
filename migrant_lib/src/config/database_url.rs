@@ -13,17 +13,21 @@ use crate::DbKind;
 use super::settings::{DbSettings, ServerSettings, SqliteSettings};
 
 /// Parse a connection URL. The scheme selects the backend: `sqlite:`,
-/// `postgres:` (or `postgresql:`), or `mysql:`.
+/// `postgres:` (or `postgresql:`), or `mysql:` (or `mariadb:`).
 ///
 /// Error messages never include the URL, which may carry a password.
 pub(crate) fn parse(raw: &str) -> Result<DbSettings> {
     let Some((scheme, _)) = raw.split_once(':') else {
-        bail!(Config, "Invalid `database_url`: missing a scheme")
+        bail!(
+            Config,
+            "Invalid `database_url`: missing a scheme, as in `sqlite:app.db` or \
+             `postgres://user@localhost/app`"
+        )
     };
     match scheme.to_ascii_lowercase().as_str() {
         "sqlite" => Ok(DbSettings::Sqlite(sqlite(raw)?)),
         "postgres" | "postgresql" => Ok(DbSettings::Postgres(server(raw, DbKind::Postgres)?)),
-        "mysql" => Ok(DbSettings::MySql(server(raw, DbKind::MySql)?)),
+        "mysql" | "mariadb" => Ok(DbSettings::MySql(server(raw, DbKind::MySql)?)),
         other => bail!(
             Config,
             "Unsupported `database_url` scheme `{}`: expected sqlite, postgres, or mysql",
@@ -91,12 +95,43 @@ fn has_slash_before_drive(path: &str) -> bool {
     matches!(path.as_bytes(), [b'/', drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic())
 }
 
+/// What to add to an error when the user or password has a character that ends
+/// that part of the URL, so that the `@` comes after it
+fn unencoded_hint(raw: &str) -> &'static str {
+    let rest = raw.split_once("://").map_or("", |(_, rest)| rest);
+    match rest.find(['/', '?', '#']) {
+        Some(end) if !rest[..end].contains('@') && rest[end..].contains('@') => {
+            ". A `/`, `?`, or `#` in the user or password has to be percent-encoded, as `%2F`, \
+             `%3F`, or `%23`"
+        }
+        _ => "",
+    }
+}
+
+/// What libpq does for `sslrootcert=system`: verify with the system's roots,
+/// which any public server passes, and so with the hostname too
+fn verify_with_system_roots(params: &mut BTreeMap<String, String>) -> Result<()> {
+    let sslmode = params
+        .entry("sslmode".to_owned())
+        .or_insert_with(|| "verify-full".to_owned());
+    if !sslmode.eq_ignore_ascii_case("verify-full") {
+        bail!(
+            Config,
+            "`sslrootcert=system` needs `sslmode=verify-full`, not `{}`",
+            sslmode
+        )
+    }
+    Ok(())
+}
+
 /// `<scheme>://user[:password]@host[:port]/database[?params]`
 fn server(raw: &str, kind: DbKind) -> Result<ServerSettings> {
-    let url = url::Url::parse(raw).map_err(|e| err!(Config, "Invalid `database_url`: {}", e))?;
+    let hint = unencoded_hint(raw);
+    let url =
+        url::Url::parse(raw).map_err(|e| err!(Config, "Invalid `database_url`: {}{}", e, hint))?;
     let database_user = decode(url.username())?;
     if database_user.is_empty() {
-        bail!(Config, "The `database_url` is missing a user")
+        bail!(Config, "The `database_url` is missing a user{}", hint)
     }
     let database_password = url.password().map(decode).transpose()?.unwrap_or_default();
     let database_name = decode(url.path().trim_start_matches('/'))?;
@@ -112,7 +147,13 @@ fn server(raw: &str, kind: DbKind) -> Result<ServerSettings> {
     let mut params: BTreeMap<String, String> = url.query_pairs().into_owned().collect();
     // Each client's root certificate parameter maps onto `ssl_cert_file`.
     let ssl_cert_file = match kind {
-        DbKind::Postgres => params.remove("sslrootcert").map(PathBuf::from),
+        DbKind::Postgres => match params.remove("sslrootcert") {
+            Some(roots) if roots == "system" => {
+                verify_with_system_roots(&mut params)?;
+                None
+            }
+            roots => roots.map(PathBuf::from),
+        },
         DbKind::MySql => params.remove("ssl-ca").map(PathBuf::from),
         DbKind::Sqlite => None,
     };
@@ -203,6 +244,24 @@ mod tests {
         assert!(!params.contains_key("sslrootcert"));
     }
 
+    // SETTIN-8
+    #[test]
+    fn postgres_url_with_the_system_roots() {
+        for params in ["", "&sslmode=verify-full"] {
+            let url = format!("postgres://me@localhost/app?sslrootcert=system{params}");
+            let DbSettings::Postgres(s) = parse(&url).unwrap() else {
+                panic!("expected postgres settings")
+            };
+            assert_eq!(s.ssl_cert_file, None, "{url}");
+            let params: Vec<_> = s.database_params.unwrap().into_iter().collect();
+            assert_eq!(params, [("sslmode".into(), "verify-full".into())], "{url}");
+        }
+        let url = "postgres://me@localhost/app?sslrootcert=system&sslmode=require";
+        let err = parse(url).unwrap_err();
+        assert!(err.is_config(), "{err:?}");
+        assert!(err.to_string().contains("verify-full"), "{err}");
+    }
+
     #[test]
     fn postgres_url_round_trips_through_the_connect_string() {
         let DbSettings::Postgres(s) = parse("postgres://me:p%40ss@localhost/app").unwrap() else {
@@ -233,6 +292,16 @@ mod tests {
         assert_eq!(
             s.connect_string("mysql", 3306).unwrap(),
             "mysql://me@[::1]:3306/app"
+        );
+    }
+
+    // SETTIN-8
+    #[test]
+    fn a_mariadb_url_is_a_mysql_one() {
+        let settings = parse_server("mariadb://me:pw@db/app?ssl-ca=ca.pem", DbKind::MySql);
+        assert_eq!(
+            settings.unwrap().connect_string("mysql", 3306).unwrap(),
+            "mysql://me:pw@db:3306/app"
         );
     }
 
@@ -267,6 +336,23 @@ mod tests {
             let err = parse(raw).unwrap_err();
             assert!(err.is_config(), "{raw}: {err:?}");
             assert!(!err.to_string().contains("secret"), "{raw}: {err}");
+        }
+    }
+
+    #[test]
+    fn an_unencoded_password_is_explained() {
+        for raw in [
+            "postgres://me:se#cret@localhost/app",
+            "postgres://me:se/cret@localhost/app",
+            "mysql://me:1?cret@localhost/app",
+        ] {
+            let err = parse(raw).unwrap_err().to_string();
+            assert!(err.contains("percent-encoded"), "{raw}: {err}");
+            assert!(!err.contains("cret"), "{raw}: {err}");
+        }
+        for raw in ["postgres://me@localhost:x/app", "postgres://localhost/app"] {
+            let err = parse(raw).unwrap_err().to_string();
+            assert!(!err.contains("percent-encoded"), "{raw}: {err}");
         }
     }
 

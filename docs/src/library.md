@@ -207,7 +207,7 @@ run a closure with the connection migrations are applied on, e.g. to check data
 after a run without connecting again:
 
 ```rust,no_run
-# fn run(config: &migrant_lib::Config) -> Result<(), migrant_lib::BoxError> {
+# fn run(config: &migrant_lib::Config) -> migrant_lib::Result<()> {
 let users: i64 = config.with_postgres_client(|client| {
     Ok(client.query_one("select count(*) from users", &[])?.get(0))
 })?;
@@ -216,8 +216,9 @@ let users: i64 = config.with_postgres_client(|client| {
 # }
 ```
 
-They return `Result<T, BoxError>`, and `Error::Config` for a different database.
-The `Config` can't be used to reach the database inside the closure. When the
+The closure can return any error. The method returns the driver's own as
+`Error::Driver` and one of yours as `Error::Callback`, and `Error::Config` for a
+different database. The `Config` can't be used to reach the database inside the closure. When the
 closure fails, a transaction it left open on postgres or mysql is rolled back.
 
 ## Connecting yourself

@@ -66,21 +66,29 @@ and the hostname. The chain is checked against `ssl_cert_file` when set (and onl
 the system roots. Any other value is `Error::Config`. TLS comes from the `postgres-native-tls`
 or `postgres-rustls` feature (rustls when both are enabled); the `postgres` feature alone
 returns `Error::FeatureRequired` for a TLS `sslmode`. `Config::setup` returns settings and
-feature errors unchanged rather than as a connection failure.
+feature errors unchanged rather than as a connection failure. `sslnegotiation=direct` is
+`Error::Config` unless the mode requires TLS, so that the connection doesn't go on without it, and
+names the protocol in the handshake (ALPN), without which the server closes the connection.
 
 ## SETTIN-8
 
 `Settings::from_url(&str)` parses a connection URL whose scheme selects the backend:
-`postgres://` or `postgresql://`, `mysql://`, and `sqlite:path` / `sqlite://path` /
+`postgres://` or `postgresql://`, `mysql://` or `mariadb://`, and `sqlite:path` / `sqlite://path` /
 `sqlite:///abs/path` / `sqlite::memory:`. On Windows the path of `sqlite:///C:/path` is `C:/path`. The user, password, database name, and host are
 percent-decoded; a server URL needs a user and a database name, and a missing password is an
 empty one. Query parameters become `database_params`, except postgres `sslrootcert`, which sets
-`ssl_cert_file`, and mysql `ssl-ca`, which does the same. A sqlite URL takes no parameters. Every failure is `Error::Config` and no error
-message includes the URL.
+`ssl_cert_file`, and mysql `ssl-ca`, which does the same. As in libpq, `sslrootcert=system` stands for
+the system roots instead of a file. It makes an absent `sslmode` `verify-full`, and any other
+`Error::Config`. A sqlite URL takes no parameters. Every failure is `Error::Config` and no error message
+includes the URL.
 
 `database_url` on each settings builder fills the
 connection fields from a URL at `build()`. A value set by another builder method overrides the
 URL's regardless of call order, and a URL for a different backend is `Error::Config`.
+
+The other parameters are the driver's. One that it doesn't know is `Error::Config` on connecting, which
+names it, and the CLI has a hint for that (`a_url_for_another_client_has_a_hint` in
+`tests/server_dbs.rs`).
 
 ## SETTIN-9
 

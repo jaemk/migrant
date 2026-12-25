@@ -36,6 +36,12 @@ Library tests live in `migrant_lib/` (see its CONTRIBUTING for postgres/mysql se
 `make test` runs them, and the CLI tests in `tests/server_dbs.rs`, against throwaway docker
 databases.
 
+After changing the guide or a command's options, check its links, and the options that it names:
+
+```bash
+make docs-check
+```
+
 The minimum supported Rust version is `rust-version` in the manifests, which CI builds with.
 Changing it also means changing the `msrv` job in `.github/workflows/ci.yml`.
 
@@ -56,6 +62,9 @@ Remember to update the changelog!
   `migrant_lib/Cargo.toml` with `migrant_lib`'s version
 - `cli-v<version>` tags publish `migrant` to crates.io and attach release binaries to a GitHub release
 - Tags must match the corresponding `Cargo.toml` version; tag `lib-v*` first when both change
-- The README, `docs/landing/index.html`, and `install.md`, `library.md`, `recipes.md`, and
-  `upgrading.md` in `docs/src/` name the release candidate to install. Update them with the version,
+- The README, `migrant_lib/src/lib.rs` (then run its `readme.sh`), `docs/landing/index.html`,
+  `docker/Dockerfile`, and `install.md`, `library.md`, `recipes.md`, and `upgrading.md` in `docs/src/`
+  name the release candidate to install. Update them with the version, which `docs/check.py` checks,
   and for 1.0.0 remove the `--version` options and the notes about 0.x
+- The notes of the GitHub release are the entries of both changelogs for the version. Print them with
+  `python3 .github/release_notes.py <version>`

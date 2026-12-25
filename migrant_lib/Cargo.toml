@@ -6,7 +6,7 @@ edition = "2021"
 rust-version = "1.89"
 authors = ["James Kominick <james@kominick.com>"]
 license = "MIT"
-description = "Database migration and configuration library for postgres, sqlite, mysql"
+description = "Database migrations for SQLite, PostgreSQL, MySQL, and MariaDB, embedded in an application"
 repository = "https://github.com/jaemk/migrant"
 keywords = ["database", "migration", "postgres", "sqlite", "mysql"]
 categories = ["database", "development-tools"]
@@ -82,6 +82,26 @@ tokio = ["dep:tokio"]
 embed = ["dep:migrant_macros"]
 all =["sqlite", "postgres-native-tls", "mysql-native-tls"]
 vendored-openssl = ["native-tls?/vendored"]
+
+[[example]]
+name = "async_startup"
+required-features = ["sqlite", "tokio"]
+
+[[example]]
+name = "embedded_cli_compatible"
+required-features = ["sqlite", "embed"]
+
+[[example]]
+name = "embedded_programmable"
+required-features = ["sqlite"]
+
+[[example]]
+name = "in_memory_sqlite"
+required-features = ["sqlite"]
+
+[[example]]
+name = "migrant_cli_compatible"
+required-features = ["sqlite"]
 
 [package.metadata.docs.rs]
 features = ["all", "tokio", "embed"]

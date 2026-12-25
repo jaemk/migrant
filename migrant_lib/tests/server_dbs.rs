@@ -493,7 +493,7 @@ fn assert_pg_custom_migrations_table(conn_str: &str, parts: &ConnParts) {
 fn assert_pg_client_runs_in_the_migrators_transaction(conn_str: &str, settings: &Settings) {
     use migrant_lib::{BoxError, ConnConfig, FnMigration};
 
-    fn seed(conn: ConnConfig) -> Result<(), BoxError> {
+    fn seed(conn: ConnConfig) -> migrant_lib::Result<()> {
         conn.with_postgres_client(|client| {
             client.batch_execute("create table pg_handle (n integer);")?;
             client.execute("insert into pg_handle (n) values ($1)", &[&7i32])?;
@@ -602,11 +602,9 @@ fn assert_pg_connects_with_a_function(conn_str: &str, settings: &Settings) {
     let config = existing(client);
     assert!(config.take_postgres_client().unwrap().is_none());
     Migrator::with_config(&config).apply().unwrap();
-    let nested = config.with_postgres_client(|_| Ok(config.take_postgres_client()?.is_some()));
-    let nested = nested
-        .unwrap_err()
-        .downcast::<migrant_lib::Error>()
-        .unwrap();
+    let nested = config
+        .with_postgres_client(|_| Ok(config.take_postgres_client()?.is_some()))
+        .unwrap_err();
     assert!(nested.is_config(), "{nested:?}");
     let mut client = config.clone().take_postgres_client().unwrap().unwrap();
     assert_eq!(name(&mut client), "mine");
@@ -716,7 +714,7 @@ fn assert_mysql_connects_with_a_function(conn_str: &str) {
 /// failed connection's.
 #[cfg(feature = "postgres")]
 fn assert_pg_errors_have_detail(conn_str: &str, settings: &Settings) {
-    use migrant_lib::{BoxError, ConnConfig, FnMigration, Migratable};
+    use migrant_lib::{ConnConfig, FnMigration, Migratable};
 
     let fail = |migration: Box<dyn Migratable>, force| {
         let config = Config::with_settings(settings.clone())
@@ -756,8 +754,8 @@ fn assert_pg_errors_have_detail(conn_str: &str, settings: &Settings) {
     let reason = "cannot run inside a transaction block";
     assert!(err.to_string().contains(reason), "{err}");
 
-    // The function returns the driver's own error.
-    fn insert_duplicate(conn: ConnConfig) -> Result<(), BoxError> {
+    // A driver's error from a function has the detail too.
+    fn insert_duplicate(conn: ConnConfig) -> migrant_lib::Result<()> {
         conn.with_postgres_client(|client| {
             client.batch_execute("create temp table pg_detail (n integer primary key);")?;
             client.execute("insert into pg_detail values (1), (1)", &[])?;
@@ -1008,7 +1006,7 @@ fn assert_mysql_autocommit_is_restored(conn_str: &str, settings: &Settings) {
 fn assert_nested_use_and_handled_errors(settings: &Settings) {
     use migrant_lib::{BoxError, ConnConfig, FnMigration};
 
-    fn nested(conn: ConnConfig) -> Result<(), BoxError> {
+    fn nested(conn: ConnConfig) -> migrant_lib::Result<()> {
         let nested = || Ok(conn.execute("select 1;")?);
         match conn.database_type() {
             #[cfg(feature = "postgres")]

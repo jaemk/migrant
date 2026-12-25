@@ -127,7 +127,8 @@ print no further error message. Coverage: `status_check_exits_3_when_out_of_date
 row), or `Reverting: <tag>` to stdout as each migration starts, through `Migrator::on_progress`
 (MIGRATOR-4), and its result on the same line: `✓`, `✓ (fake)`, `✗` (the run aborts),
 `✗ (recorded)`, or `✗ (skipped)`. A failure that `--force` continues past is also printed to
-stderr with its error. The `list` output follows.
+stderr with its error. The `list` output follows, once after both runs of `redo`. When `apply` ran
+nothing, `Nothing to apply` or `Nothing to revert` comes before it.
 
 Records the library and CLI log at `info` and above go to stderr, warnings prefixed `Warning: `
 and printed once per command, except the migrator's own, which the above covers. The global
@@ -218,9 +219,12 @@ changed since it was recorded (see [checksum-drift-detection.md](checksum-drift-
 instead of erroring. When a run fails one of these checks, the CLI prints a `hint:` line after the
 error saying how to resolve it, and naming the flag that opts out. So do a database error for SQL
 that can't run in a transaction, naming the `-- migrant:no-transaction` directive, and one for a
-database that doesn't exist, a user it rejects, a mysql migration that failed after its first
-statement, or a `delimiter` line (`sql_that_needs_no_transaction_has_a_hint`,
-`database_errors_have_hints`).
+database that doesn't exist, a server that can't be reached or is still starting, a user it rejects,
+a mysql migration that failed after its first statement, a `delimiter` line, a mysql cluster that
+prohibits the lock, or the URL of a connection pooler or for another client
+(`sql_that_needs_no_transaction_has_a_hint`, `database_errors_have_hints`, and
+`a_server_that_is_not_up_has_a_hint` and `a_url_for_another_client_has_a_hint` in
+`tests/server_dbs.rs`).
 
 Coverage: `tests/migrant.rs` (kitchen_sink, new_rejects_invalid_tag,
 apply_fake_records_without_running, force_modes_through_the_cli, status_reports_text_and_json),

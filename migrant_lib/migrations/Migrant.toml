@@ -1,0 +1,4 @@
+# Used by the `migrant_cli_compatible` example
+database_type = "sqlite"
+database_path = "../db/example.db"
+migration_location = "managed"

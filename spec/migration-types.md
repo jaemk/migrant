@@ -27,7 +27,8 @@ annotation. `FnMigration::in_transaction()` opts it into the migrator-managed tr
 that connection (inside the migration's transaction when it is wrapped).
 `with_sqlite_connection`, `with_postgres_client`, and `with_mysql_conn` lend the driver
 connection (`rusqlite::Connection`, `postgres::Client`, `mysql::Conn`) to a closure; calling
-the method for a different backend returns `Error::Config`. `migrant_lib::postgres` and
+the method for a different backend returns `Error::Config`. The closure's error is returned as in
+LIBRAR-17. `migrant_lib::postgres` and
 `migrant_lib::mysql` re-export the driver crates, as `migrant_lib::rusqlite` does. Coverage:
 `tests/sqlite.rs` (`a_custom_migratable_executes_sql_in_the_migrators_transaction`,
 `an_in_transaction_fn_migration_rolls_back_its_work`), `tests/server_dbs.rs` driver-handle
