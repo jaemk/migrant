@@ -76,7 +76,7 @@ added with a new migration.
 
 ```toml
 [dependencies]
-migrant_lib = { version = "1.0.0-rc.12", features = ["sqlite"] }
+migrant_lib = { version = "1.0.0-rc.13", features = ["sqlite"] }
 ```
 
 - Features are `sqlite`, `postgres`, `mysql`, and `all` (the `d-*` names are
@@ -264,12 +264,12 @@ migration's transaction. `with_sqlite_connection`, `with_postgres_client`, and
   ignored. If the migration has already been applied somewhere, run `migrant repair`
   there after correcting its `up.sql`.
 - `with_sqlite_connection`, `with_postgres_client`, and `with_mysql_conn` return
-  `migrant_lib::Error` instead of `BoxError` after rc.12. A function migration that ends with
+  `migrant_lib::Error` instead of `BoxError` since rc.13. A function migration that ends with
   one of them returns `migrant_lib::Result<()>`.
-- A run through a PostgreSQL pooler that assigns a connection per transaction fails after
-  rc.12, instead of leaving the lock held. Use the
+- A run through a PostgreSQL pooler that assigns a connection per transaction fails since
+  rc.13, instead of leaving the lock held. Use the
   [direct URL](backends.md#connection-poolers).
-- `sslnegotiation=direct` without an `sslmode` that requires TLS is an error after rc.12. It
+- `sslnegotiation=direct` without an `sslmode` that requires TLS is an error since rc.13. It
   connected without TLS.
 - A custom `Migratable` takes a `ConnConfig` instead of a `&Config` since rc.6.
 

@@ -24,10 +24,10 @@ database and `migrant self update`.
 From crates.io, with at least one database (without a `--version` this installs 0.x until 1.0 is released):
 
 ```shell
-cargo install migrant --version 1.0.0-rc.12 --features sqlite
+cargo install migrant --version 1.0.0-rc.13 --features sqlite
 
 # every database, and `migrant self update`
-cargo install migrant --version 1.0.0-rc.12 --features 'postgres sqlite mysql update'
+cargo install migrant --version 1.0.0-rc.13 --features 'postgres sqlite mysql update'
 ```
 
 | Feature            |                                                                            |
@@ -40,7 +40,7 @@ cargo install migrant --version 1.0.0-rc.12 --features 'postgres sqlite mysql up
 | `vendored-openssl` | Build OpenSSL and link it statically, in place of using the system's       |
 | `update`           | `migrant self update`, which replaces the binary with the latest release   |
 
-With Docker, `docker run --rm -v "$PWD:/project" jaemk/migrant:1.0.0-rc.12 status` runs it on the project in the
+With Docker, `docker run --rm -v "$PWD:/project" jaemk/migrant:1.0.0-rc.13 status` runs it on the project in the
 current directory. See [Install](https://jaemk.github.io/migrant/guide/install.html) for each of these.
 
 

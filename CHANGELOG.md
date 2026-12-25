@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.0-rc.13]
 ### Added
 - `init` asks for the SQLite file, or the URL of the server, in place of opening the template in the
   editor. A blank URL still opens it
@@ -13,6 +13,7 @@
   e.g. Prisma's `schema`, and for a mysql cluster that prohibits the lock
 
 ### Changed
+- Update `migrant_lib` to 1.0.0-rc.13. See the migrant_lib changelog
 - `init` looks for an existing `Migrant.toml` before it asks anything, asks again for an answer that
   isn't valid, and asks for another directory when the current one is declined
 - `apply` prints `Nothing to apply` or `Nothing to revert` when there was nothing to run
