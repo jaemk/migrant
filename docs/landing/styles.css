@@ -161,10 +161,13 @@ a { color: inherit; text-decoration: none; }
 
 .cmd code {
   font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 14px; color: #cbf6e6; white-space: nowrap; overflow-x: auto;
-  min-width: 0; scrollbar-width: none;
+  font-size: 14px; color: #cbf6e6; line-height: 1.6; min-width: 0;
+  overflow-wrap: anywhere; text-align: left;
+  /* a long command wraps, indented past the prompt */
+  padding-left: 24px; text-indent: -24px;
 }
-.cmd code::-webkit-scrollbar { display: none; }
+/* an option stays in one piece */
+.cmd .opt { display: inline-block; text-indent: 0; }
 .cmd .prompt { color: var(--green); margin-right: 8px; user-select: none; }
 .copy {
   flex: none; cursor: pointer; border: 1px solid var(--panel-line);

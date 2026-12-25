@@ -689,8 +689,17 @@ fn create_repeatable_migration(config: &Config, tag: &str) -> Result<NewMigratio
 
 /// The valid tag closest to `tag`, `None` if it has no letters or digits
 fn simple_tag(tag: &str) -> Option<String> {
-    let tag = tag.to_ascii_lowercase();
-    let words = tag.split(|c: char| !c.is_ascii_alphanumeric());
+    // `CreateUsers` is two words.
+    let mut spaced = String::new();
+    let mut after_lower = false;
+    for c in tag.chars() {
+        if after_lower && c.is_ascii_uppercase() {
+            spaced.push('-');
+        }
+        after_lower = c.is_ascii_lowercase();
+        spaced.push(c.to_ascii_lowercase());
+    }
+    let words = spaced.split(|c: char| !c.is_ascii_alphanumeric());
     let words: Vec<&str> = words.filter(|word| !word.is_empty()).collect();
     (!words.is_empty()).then(|| words.join("-"))
 }
@@ -857,7 +866,13 @@ mod tests {
         assert!(err.is_tag(), "expected Error::Tag, got: {err:?}");
         assert_eq!(err.tag(), Some("Bad Tag!"));
         assert!(err.to_string().ends_with("e.g. `bad-tag`"), "{err}");
-        for (tag, similar) in [("add_users", Some("add-users")), ("--", None), ("é", None)] {
+        for (tag, similar) in [
+            ("add_users", Some("add-users")),
+            ("CreateUsers", Some("create-users")),
+            ("ADD Users2Orgs", Some("add-users2orgs")),
+            ("--", None),
+            ("é", None),
+        ] {
             assert_eq!(simple_tag(tag).as_deref(), similar);
         }
     }

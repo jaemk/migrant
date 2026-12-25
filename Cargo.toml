@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
-description = "CLI Database migration management for postgres, sqlite, mysql"
+description = "Database migrations for SQLite, PostgreSQL, and MySQL"
 repository = "https://github.com/jaemk/migrant"
 readme = "README.md"
 keywords = ["database", "migration", "postgres", "sqlite", "mysql"]
@@ -20,6 +20,16 @@ exclude = [
     "/db/*",
     "Migrant.toml",
 ]
+
+# `cargo binstall migrant` downloads a release archive, laid out by release.yml
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/cli-v{ version }/migrant-cli-v{ version }-{ target }.tar.gz"
+bin-dir = "migrant-cli-v{ version }-{ target }/{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-url = "{ repo }/releases/download/cli-v{ version }/migrant-cli-v{ version }-{ target }.zip"
+pkg-fmt = "zip"
 
 [workspace]
 members = ["migrant_lib", "migrant_macros", "docs/tests"]

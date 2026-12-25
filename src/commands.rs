@@ -86,7 +86,7 @@ pub fn load_config(path: &Path) -> Result<Config> {
 pub fn open_in_editor(path: &Path) -> Result<()> {
     let command = editor_command();
     let editor = command.join(" ");
-    outln!("* Running: `{} {}`", editor, path.display());
+    outln!("Running: `{} {}`", editor, path.display());
     let status = Command::new(&command[0])
         .args(&command[1..])
         .arg(path)
@@ -532,15 +532,16 @@ fn check_migration(migration: &FileMigration) -> CheckedMigration {
 /// With a `url`, the file has it as its `database_url`. Otherwise the file is a
 /// template to fill in.
 ///
-/// When `interactive`, the location is confirmed, the database type is
-/// prompted for if neither `db_type` nor `url` gives it, a template is opened
-/// for editing, and `setup` runs.
+/// When `interactive`, the location is confirmed, the database type and how to
+/// connect are prompted for if they aren't given, and `setup` runs. The template
+/// opens in the editor if it still has to be filled in.
 pub fn init(
     dir: &Path,
     db_type: Option<&str>,
     url: Option<&str>,
     env_defaults: bool,
     interactive: bool,
+    quiet: bool,
 ) -> Result<()> {
     let db_kind = match (db_type, url) {
         (Some(db_type), _) => Some(db_type.parse::<DbKind>()?),
@@ -549,81 +550,107 @@ pub fn init(
         }
         _ => None,
     };
+    check_no_settings_file(dir)?;
     let dir = if interactive {
         confirm_config_dir(dir)?
     } else {
         dir.to_owned()
     };
+    let db_kind = match db_kind {
+        Some(kind) => kind,
+        None if interactive => prompt_for_database_type()?,
+        None => return Err("A database type must be specified with `--type`".into()),
+    };
+    let database = match url {
+        Some(url) => Database::Url(url.to_owned()),
+        None if interactive && !env_defaults => prompt_for_database(db_kind)?,
+        None => Database::Template,
+    };
+
     let initializer = Config::init_in(&dir).with_env_defaults(env_defaults);
     let path = initializer.path();
+    let initializer = match db_kind {
+        DbKind::Sqlite => {
+            let options = Settings::configure_sqlite();
+            initializer.with_sqlite_options(match &database {
+                Database::Url(url) => options.database_url(url),
+                Database::File(file) => options.database_path(file),
+                Database::Template => options,
+            })
+        }
+        DbKind::Postgres => {
+            let options = Settings::configure_postgres();
+            initializer.with_postgres_options(match &database {
+                Database::Url(url) => options.database_url(url),
+                _ => options,
+            })
+        }
+        DbKind::MySql => {
+            let options = Settings::configure_mysql();
+            initializer.with_mysql_options(match &database {
+                Database::Url(url) => options.database_url(url),
+                _ => options,
+            })
+        }
+        other => return Err(format!("unsupported database type: {}", other).into()),
+    };
+
+    fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {}", dir.display(), e))?;
+    initializer.initialize()?;
+    if !quiet {
+        outln!("Created: {}", path.display());
+    }
+    if !interactive {
+        if !quiet {
+            match (&database, db_kind) {
+                (Database::Template, DbKind::Sqlite) if !env_defaults => outln!(
+                    "The database will be `app.db` next to it, unless you change `database_path`. \
+                     Then run `migrant setup`"
+                ),
+                (Database::Template, _) if !env_defaults => {
+                    outln!("Fill in the database settings, then run `migrant setup`");
+                }
+                _ => outln!("Next, run `migrant setup`"),
+            }
+        }
+        return Ok(());
+    }
+
+    let set_up = || {
+        if matches!(database, Database::Template) {
+            open_in_editor(&path)?;
+        }
+        setup(&load_config(&path)?, quiet)
+    };
+    set_up().inspect_err(|_| {
+        errln!(
+            "`{}` was written, but not set up. Fix the problem below, then run `migrant setup`",
+            path.display()
+        );
+    })?;
+    if !quiet {
+        outln!("Next, create a migration with `migrant new <NAME>`");
+    }
+    Ok(())
+}
+
+/// How a new settings file says where the database is
+enum Database {
+    Url(String),
+    /// Only for sqlite
+    File(String),
+    /// By settings to fill in
+    Template,
+}
+
+fn check_no_settings_file(dir: &Path) -> Result<()> {
+    let path = dir.join(CONFIG_FILE);
     if path.try_exists()? {
         return Err(format!(
             "`{}` already exists. Edit it, or delete it first",
             path.display()
         )
         .into());
-    }
-    let db_kind = match db_kind {
-        Some(kind) => kind,
-        None if interactive => prompt_for_database_type()?,
-        None => return Err("A database type must be specified with `--type`".into()),
-    };
-
-    let initializer = match db_kind {
-        DbKind::Sqlite => {
-            let mut options = Settings::configure_sqlite();
-            if let Some(url) = url {
-                options = options.database_url(url);
-            }
-            initializer.with_sqlite_options(options)
-        }
-        DbKind::Postgres => {
-            let mut options = Settings::configure_postgres();
-            if let Some(url) = url {
-                options = options.database_url(url);
-            }
-            initializer.with_postgres_options(options)
-        }
-        DbKind::MySql => {
-            let mut options = Settings::configure_mysql();
-            if let Some(url) = url {
-                options = options.database_url(url);
-            }
-            initializer.with_mysql_options(options)
-        }
-        other => return Err(format!("unsupported database type: {}", other).into()),
-    };
-
-    fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {}", dir.display(), e))?;
-    outln!("\n ** Writing {} config to {:?}", db_kind, path);
-    initializer.initialize()?;
-    match (url, db_kind) {
-        (Some(_), _) => {}
-        (None, DbKind::Sqlite) => outln!(
-            "\n ** The database will be `app.db` next to it, unless you change `database_path`. \
-             Then run `migrant setup`\n"
-        ),
-        (None, _) => outln!(
-            "\n ** Please update `{}` with your database credentials and run `migrant setup`\n",
-            CONFIG_FILE,
-        ),
-    }
-
-    if interactive {
-        if url.is_none() {
-            outln!(" -- After editing, the `setup` command will be run for you");
-            prompt(" -- Press [ENTER] to open now or [CTRL+C] to exit and edit manually")?;
-            open_in_editor(&path)?;
-            outln!();
-        }
-        load_config(&path)
-            .and_then(|config| setup(&config, false))
-            .inspect_err(|_| {
-                errln!(
-                    "`{}` was written. Edit it, then run `migrant setup`",
-                    path.display()
-                );
-            })?;
     }
     Ok(())
 }
@@ -643,41 +670,61 @@ pub fn setup(config: &Config, quiet: bool) -> Result<()> {
 
 /// Confirm the settings file location, returning the directory to write it to
 fn confirm_config_dir(dir: &Path) -> Result<PathBuf> {
-    outln!(
-        " A new `{}` config file will be created at the following location: ",
-        CONFIG_FILE
-    );
-    outln!("   {:?}", dir.join(CONFIG_FILE).display());
-    let ans = prompt(" Is this ok? [Y/n] ")?;
-    if ans.is_empty() || ans.eq_ignore_ascii_case("y") {
+    outln!("This creates {}", dir.join(CONFIG_FILE).display());
+    let ans = prompt("Is this ok? [Y/n] ")?;
+    if ans.is_empty() || ans.eq_ignore_ascii_case("y") || ans.eq_ignore_ascii_case("yes") {
         return Ok(dir.to_owned());
     }
-
-    outln!(" You can specify the absolute location now, or nothing to exit");
-    let ans = prompt(" >> ")?;
+    let ans = prompt("Directory to create it in, or nothing to cancel: ")?;
     if ans.is_empty() {
-        return Err(format!("No `{}` path provided", CONFIG_FILE).into());
+        return Err("Cancelled. Nothing was created".into());
     }
-    let path = PathBuf::from(ans);
-    match path.parent() {
-        Some(parent) if path.is_absolute() && path.file_name() == Some(CONFIG_FILE.as_ref()) => {
-            Ok(parent.to_owned())
-        }
-        _ => Err(format!(
-            "Invalid absolute path: {}, must end in `{}`",
-            path.display(),
-            CONFIG_FILE
-        )
-        .into()),
+    let mut chosen = dir.join(ans);
+    if chosen.file_name() == Some(CONFIG_FILE.as_ref()) {
+        chosen.pop();
     }
+    check_no_settings_file(&chosen)?;
+    Ok(chosen)
 }
 
 fn prompt_for_database_type() -> Result<DbKind> {
-    outln!("\n ** Gathering database information...");
-    let db_kind = prompt(" database type (sqlite|postgres|mysql) >> ")?;
-    db_kind
-        .parse::<DbKind>()
-        .map_err(|_| format!("unsupported database type: {}", db_kind).into())
+    loop {
+        let answer = prompt("Database type (sqlite, postgres, or mysql): ")?;
+        match answer.to_ascii_lowercase().parse::<DbKind>() {
+            Ok(kind) => return Ok(kind),
+            Err(_) => outln!("Enter one of sqlite, postgres, or mysql"),
+        }
+    }
+}
+
+fn prompt_for_database(kind: DbKind) -> Result<Database> {
+    if kind == DbKind::Sqlite {
+        let file = prompt("Database file, from the directory of the `Migrant.toml` [app.db]: ")?;
+        return Ok(match file.as_str() {
+            "" => Database::File("app.db".into()),
+            url if url.starts_with("sqlite:") => Database::Url(file),
+            _ => Database::File(file),
+        });
+    }
+    outln!(
+        "Database URL, e.g. {}://user:password@localhost/app, or env:DATABASE_URL to read it from \
+         that variable or a `.env` file",
+        kind
+    );
+    loop {
+        let url = prompt("URL, or nothing to fill in a template: ")?;
+        if url.is_empty() {
+            return Ok(Database::Template);
+        }
+        if url.starts_with("env:") {
+            return Ok(Database::Url(url));
+        }
+        match Settings::from_url(&url) {
+            Ok(settings) if settings.database_type() == kind => return Ok(Database::Url(url)),
+            Ok(settings) => outln!("That is a {} URL", settings.database_type()),
+            Err(e) => outln!("{}", e),
+        }
+    }
 }
 
 /// Print the applied and available migrations
@@ -688,8 +735,8 @@ pub fn list(config: &Config) -> Result<()> {
             outln!("No migrations specified");
         } else {
             outln!(
-                "No migrations found under {:?}",
-                config.migration_location()?
+                "No migrations in {}. Create one with `migrant new <NAME>`",
+                config.migration_location()?.display()
             );
         }
         return Ok(());
@@ -712,10 +759,7 @@ pub fn edit(config: &Config, arg: &str, direction: Direction) -> Result<()> {
     let mig = match matches.as_slice() {
         [] => return Err(format!("No migration is named `{}`", arg).into()),
         [migration] => migration,
-        _ => {
-            outln!("* Multiple tags found!");
-            select_from_matches(arg, &matches)?
-        }
+        _ => select_from_matches(arg, &matches)?,
     };
     let file = match direction {
         Direction::Up => mig.up_path(),
@@ -727,17 +771,16 @@ pub fn edit(config: &Config, arg: &str, direction: Direction) -> Result<()> {
 }
 
 fn select_from_matches<'a>(tag: &str, matches: &[&'a FileMigration]) -> Result<&'a FileMigration> {
-    let max = matches.len();
+    outln!("Migrations matching `{}`:", tag);
+    for (row, mig) in matches.iter().enumerate() {
+        outln!("  {}) {}", row + 1, mig.tag());
+    }
     loop {
-        outln!("* Migrations matching `{}`:", tag);
-        for (row, mig) in matches.iter().enumerate() {
-            outln!("    {}) {}", row + 1, mig.tag());
-        }
-        let ans = prompt(&format!("\n Please select a migration [1-{}] >> ", max))?;
-        match ans.parse::<usize>() {
-            Ok(n) if (1..=max).contains(&n) => return Ok(matches[n - 1]),
-            Ok(_) => outln!("\nPlease select a number between 1-{}", max),
-            Err(e) => outln!("\nError: {}", e),
+        let answer = prompt(&format!("Open which one? [1-{}] ", matches.len()))?;
+        let chosen = answer.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
+        match chosen.and_then(|i| matches.get(i)) {
+            Some(migration) => return Ok(migration),
+            None => outln!("Enter a number from 1 to {}", matches.len()),
         }
     }
 }

@@ -40,7 +40,7 @@ impl std::fmt::Display for Exit {
 impl std::error::Error for Exit {}
 
 fn main() {
-    let matches = cli::build_cli().get_matches();
+    let matches = cli::parse();
     output::init_logger(matches.get_flag("quiet"), matches.get_count("verbose"));
     load_env_file();
     let result = env::current_dir()
@@ -173,6 +173,14 @@ fn database_hint(message: &str) -> Option<&'static str> {
             "check the user and password, and that the user exists. Create one with \
              `createuser --pwprompt <name>` for postgres, or a `create user` statement for mysql",
         )
+    } else if message.contains("refused")
+        || message.contains("failed to lookup address")
+        || message.contains("No such host is known")
+    {
+        Some(
+            "check that the database server is running, and the host and port in the settings \
+             file. `migrant which-config` prints its path",
+        )
     } else {
         None
     }
@@ -198,9 +206,10 @@ fn feature_hint(feature: &str) -> String {
     };
     features.push(feature);
     format!(
-        "this `migrant` was built with {}. Use a release binary, which supports every database, \
-         or run `cargo install migrant --features '{}'`",
+        "this `migrant` was built with {}. Use a release binary, which has every database and \
+         `self update`, or run `cargo install migrant --version {} --features '{}'`",
         built_with,
+        env!("CARGO_PKG_VERSION"),
         features.join(" ")
     )
 }
@@ -224,6 +233,7 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             init_matches.get_one::<String>("url").map(String::as_str),
             init_matches.get_flag("default-from-env"),
             !init_matches.get_flag("no-confirm"),
+            matches.get_flag("quiet"),
         );
     }
 
@@ -388,6 +398,9 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
             } else if dry_run && !json {
                 commands::print_plan(&run);
             } else if !(dry_run || json || quiet) {
+                if run.entries.is_empty() {
+                    commands::print_plan(&run);
+                }
                 commands::list(&config)?;
             }
             if run.has_failures() {
@@ -517,9 +530,6 @@ fn redo(config: &Config, matches: &clap::ArgMatches, quiet: bool) -> Result<()> 
         output::print_redo_json(&down, None)?;
     }
     let down = down.finished()?;
-    if !quiet {
-        commands::list(config)?;
-    }
     let up = output::apply(up(&down.recorded_tags()), Direction::Up, quiet);
     if json {
         output::print_redo_json(&down, Some(&up))?;
@@ -602,8 +612,12 @@ fn run_self(self_matches: &clap::ArgMatches) -> Result<()> {
         clap_complete::generate(shell, &mut cli::build_cli(), "migrant", &mut script);
         match compl_matches.get_one::<PathBuf>("path") {
             Some(path) => {
+                // The directory a shell reads them from often doesn't exist yet.
+                if let Some(dir) = path.parent() {
+                    fs::create_dir_all(dir).map_err(|e| format!("{}: {}", dir.display(), e))?;
+                }
                 fs::write(path, script).map_err(|e| format!("{}: {}", path.display(), e))?;
-                errln!("** Wrote {} completions to {}", shell, path.display());
+                errln!("Wrote {} completions to {}", shell, path.display());
             }
             None => out!("{}", String::from_utf8(script)?),
         }
@@ -620,7 +634,7 @@ fn update(matches: &clap::ArgMatches) -> Result<()> {
 
 #[cfg(not(feature = "update"))]
 fn update(_: &clap::ArgMatches) -> Result<()> {
-    Err("This executable was not compiled with `self_update` features enabled via `--features update`".into())
+    Err(migrant_lib::Error::FeatureRequired("update").into())
 }
 
 #[cfg(test)]
@@ -683,6 +697,15 @@ mod tests {
             (
                 "MySqlError { ERROR 1146 (42S02): Table 'app.nope' doesn't exist } (statement 2)",
                 Some("record it with"),
+            ),
+            (
+                "error connecting to server: Connection refused (os error 111)",
+                Some("server is running"),
+            ),
+            (
+                "error connecting to server: failed to lookup address information: Name or \
+                 service not known",
+                Some("server is running"),
             ),
             ("ERROR: relation \"users\" does not exist", None),
             ("ERROR: role \"me\" does not exist", None),

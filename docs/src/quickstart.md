@@ -11,7 +11,8 @@ migrant init --url sqlite:app.db
 
 This writes a `Migrant.toml` after confirming where, and runs `setup`, which
 creates the database and the `__migrant_migrations` table that records what has
-been applied. See [Configuration](configuration.md) for the file format.
+been applied. Without options, `migrant init` asks for the database. See
+[Configuration](configuration.md) for the file format.
 
 ## 2. Create a migration
 
@@ -59,7 +60,8 @@ migrant apply --down        # revert the most recent migration
 migrant apply --down --all  # revert everything
 ```
 
-Commit `Migrant.toml` and `migrations/`.
+Commit `Migrant.toml` and `migrations/`, and ignore the database (`app.db`) and any
+`.env`.
 
 ## PostgreSQL or MySQL
 

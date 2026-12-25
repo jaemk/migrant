@@ -79,17 +79,21 @@ impl App {
     fn new(config: &Config) -> super::Result<Self> {
         let config = config.clone();
         let statuses = config.migration_statuses()?;
-        let mut list_state = ListState::default();
-        if !statuses.is_empty() {
-            list_state.select(Some(0));
-        }
+        // Start where the next run does, else at the latest migration.
+        let next = statuses.iter().position(|status| !status.applied());
+        let list_state = ListState::default().with_selected(next.or(statuses.len().checked_sub(1)));
+        let message = if statuses.is_empty() {
+            "No migrations. Create one with `migrant new <NAME>`"
+        } else {
+            "Ready"
+        };
         Ok(Self {
             files: migration_files(&config),
             config,
             statuses,
             list_state,
             detail_scroll: 0,
-            message: String::from("Ready"),
+            message: message.to_string(),
             confirm: None,
             job: None,
             lock_timeout: LOCK_TIMEOUT,
@@ -133,13 +137,17 @@ impl App {
             KeyCode::Char('q') | KeyCode::Esc => self.quit = true,
             KeyCode::Char('j') | KeyCode::Down => self.select_next(),
             KeyCode::Char('k') | KeyCode::Up => self.select_previous(),
+            KeyCode::Char('g') | KeyCode::Home if !self.statuses.is_empty() => self.select(0),
+            KeyCode::Char('G') | KeyCode::End if !self.statuses.is_empty() => {
+                self.select(self.statuses.len() - 1);
+            }
             KeyCode::PageDown => self.detail_scroll = self.detail_scroll.saturating_add(5),
             KeyCode::PageUp => self.detail_scroll = self.detail_scroll.saturating_sub(5),
             KeyCode::Char('u') => self.start(Job {
                 direction: Direction::Up,
                 extent: Extent::One,
             }),
-            KeyCode::Char('d') => self.start(Job {
+            KeyCode::Char('d') => self.ask(Job {
                 direction: Direction::Down,
                 extent: Extent::One,
             }),
@@ -346,10 +354,14 @@ impl App {
 
         let detail = self.detail();
         // Stop scrolling when the last line is at the top.
-        let last = u16::try_from(detail.len().saturating_sub(1)).unwrap_or(u16::MAX);
-        self.detail_scroll = self.detail_scroll.min(last);
+        let width = detail_area.width.saturating_sub(2);
+        let rows = detail.iter().fold(0u16, |rows, line| {
+            rows.saturating_add(wrapped_height(&line.to_string(), width))
+        });
+        self.detail_scroll = self.detail_scroll.min(rows.saturating_sub(1));
         let title = self.selected().map_or("", |s| s.tag()).to_string();
         let detail = Paragraph::new(detail)
+            .wrap(Wrap { trim: false })
             .scroll((self.detail_scroll, 0))
             .block(Block::bordered().title(title));
         frame.render_widget(detail, detail_area);
@@ -574,6 +586,40 @@ mod tests {
         assert_eq!(Some(1), app.list_state.selected());
         app.handle_key(key(KeyCode::Up));
         assert_eq!(Some(0), app.list_state.selected());
+
+        for (code, selected) in [
+            (KeyCode::End, 1),
+            (KeyCode::Home, 0),
+            (KeyCode::Char('G'), 1),
+            (KeyCode::Char('g'), 0),
+        ] {
+            app.handle_key(key(code));
+            assert_eq!(Some(selected), app.list_state.selected());
+        }
+
+        // It starts at the next migration to apply, or else at the latest.
+        for _ in 0..2 {
+            Migrator::with_config(&app.config).step(1).apply().unwrap();
+            let app = App::new(&app.config).unwrap();
+            assert_eq!(Some(1), app.list_state.selected());
+        }
+    }
+
+    // TUI-2
+    #[test]
+    fn an_empty_project_says_what_to_do() {
+        let settings = Settings::configure_sqlite().memory().build().unwrap();
+        let config = Config::with_settings(settings)
+            .use_migrations(&Vec::<Box<dyn migrant_lib::Migratable>>::new())
+            .unwrap();
+        config.setup().unwrap();
+        let mut app = App::new(&config).unwrap();
+        assert!(buffer_text(&mut app).contains("migrant new <NAME>"));
+        for code in ['j', 'k', 'g', 'G', 't', 'd', 'u'] {
+            press(&mut app, KeyCode::Char(code));
+        }
+        assert_eq!("Nothing to apply", app.message);
+        assert_eq!(None, app.list_state.selected());
     }
 
     // TUI-3
@@ -612,6 +658,8 @@ mod tests {
 
         // `d` un-applies one down migration
         press(&mut app, KeyCode::Char('d'));
+        assert_eq!("Revert `create-posts`? [y/N]", app.message);
+        press(&mut app, KeyCode::Char('y'));
         assert_eq!(1, applied_count(&app));
         assert_eq!("Reverted 1 migration", app.message);
     }
@@ -754,6 +802,25 @@ mod tests {
         assert!(text.contains("(changed since applied)"), "{text}");
     }
 
+    // TUI-5
+    #[test]
+    fn a_long_line_wraps_in_the_detail_pane() {
+        let (dir, mut app) = file_app();
+        let up = dir
+            .path()
+            .join("migrations/20200101000000_create-users/up.sql");
+        let line = format!("insert into users values ({}999)", "1, ".repeat(300));
+        fs::write(up, format!("{line};\n-- last\n")).unwrap();
+        let mut seen = String::new();
+        for _ in 0..12 {
+            seen.push_str(&buffer_text(&mut app));
+            press(&mut app, KeyCode::PageDown);
+        }
+        assert!(seen.contains("999);"), "{seen}");
+        assert!(seen.contains("-- last"), "{seen}");
+        assert!(seen.contains("drop table users;"), "{seen}");
+    }
+
     // TUI-6
     #[test]
     fn a_held_lock_is_an_error() {
@@ -763,9 +830,11 @@ mod tests {
         let other = migrant_lib::rusqlite::Connection::open(dir.path().join("db.db")).unwrap();
         other.execute_batch("begin immediate").unwrap();
         press(&mut app, KeyCode::Char('d'));
+        press(&mut app, KeyCode::Char('y'));
         assert!(app.message.contains("LockTimeout"), "{}", app.message);
         other.execute_batch("rollback").unwrap();
         press(&mut app, KeyCode::Char('d'));
+        press(&mut app, KeyCode::Char('y'));
         assert_eq!("Reverted 1 migration", app.message);
     }
 

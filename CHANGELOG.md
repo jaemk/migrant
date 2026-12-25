@@ -1,5 +1,31 @@
 # Changelog
 
+## [Unreleased]
+### Added
+- `init` asks for the SQLite file, or the URL of the server, in place of opening the template in the
+  editor. A blank URL still opens it
+- A command named as in other tools, e.g. `up`, `migrate`, `rollback`, or `create`, is an error that
+  names the one that does it
+- A hint for a database server that can't be reached
+- `cargo binstall migrant` installs the binary of the GitHub release
+
+### Changed
+- `init` looks for an existing `Migrant.toml` before it asks anything, asks again for an answer that
+  isn't valid, and asks for another directory when the current one is declined
+- `apply` prints `Nothing to apply` or `Nothing to revert` when there was nothing to run
+- `redo` prints the list once, after both halves
+- `--help` groups the options that bypass a check, and the global ones
+- `self completions --path` creates the directory of the file
+- `tui` asks before `d` reverts a migration, starts at the next one to apply, wraps long lines of SQL,
+  and has `g`/`G` and Home/End to select the first and last
+- `new CreateUsers` suggests `create-users`
+
+### Fixed
+- `init --quiet` prints only errors
+- The hint for a missing database feature installs this version. Without a `--version`, cargo installs
+  0.x
+- `self update` in a binary built without it has that hint too
+
 ## [1.0.0-rc.12]
 ### Added
 - `redo --step N` reverts the latest N migrations and applies them again

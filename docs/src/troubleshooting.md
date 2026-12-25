@@ -44,6 +44,14 @@ The `down.sql` is missing or blank, so reverting the migration would leave its
 changes in place. Write it, or a comment if there is nothing to undo.
 `--allow-empty-down` only removes the record.
 
+## The server can't be reached
+
+"Connection refused" means that nothing listens at the host and port, and "failed to
+lookup address information" that the host name is wrong. Check that the server runs,
+and the host and port in what `migrant connect-string` prints. In a container `localhost` is the container
+itself: use the name of the database's service, or `host.docker.internal` for one on
+the host.
+
 ## The database does not exist
 
 migrant creates its own table and, for SQLite, the database file. Create a
@@ -159,15 +167,17 @@ Against SQLite, a run waits while any other connection has the database locked,
 e.g. an open write transaction in your application. Use `--lock-timeout SECS` (or
 `Migrator::lock_timeout`) to fail instead.
 
-## `migrant self update` says it is unavailable
+## "requires the `postgres` cargo feature"
 
-Self-update only works when the binary was built with the `update` feature.
-Release binaries include it; `cargo install migrant --features postgres` (for
-example) does not. Reinstall from a [release](https://github.com/jaemk/migrant/releases)
-or add the `update` feature.
+`cargo install migrant` builds only the features it is given, so this binary lacks that
+database, or with `update` in the message, `migrant self update`. The hint after the
+error has the command that adds it. A [release binary](install.md#binary-releases) has
+all of them.
 
-Release candidates through 1.0.0-rc.7 fail with `Archive extension 'tar' not
-supported`. Replace such a binary by hand once.
+## `migrant self update` fails with "Archive extension 'tar' not supported"
+
+Release candidates through 1.0.0-rc.7 can't unpack a release. Replace such a binary by
+hand once.
 
 ## `migrant shell` cannot find the client
 

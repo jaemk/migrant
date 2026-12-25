@@ -17,14 +17,14 @@ command.
 ## Project setup
 
 `migrant init [--type <sqlite|postgres|mysql>] [--url <URL>] [--location <dir>] [--default-from-env] [--no-confirm]`
-: Create a `Migrant.toml`, unless there is one already. Run interactively
-  (without `--no-confirm`, or `-y`) it opens the file in your editor and then runs
-  `setup`. For SQLite the file works as written, with the database in `app.db`. `--url` writes a `database_url` instead of a template to fill in, so
-  there is nothing to edit. Keep a password out of the file and your shell
-  history with `--type postgres --url env:DATABASE_URL`, which reads the variable
-  whenever the file is used. `--default-from-env` seeds every value as an
-  `env:VAR` reference instead of a literal (see
-  [Configuration](configuration.md)).
+: Create a `Migrant.toml`, unless there is one already, and run `setup`. It asks
+  for what isn't given: where to put the file, the database type, and the SQLite
+  file or the URL of the server. Without a URL it opens a template in your editor,
+  with separate settings to fill in. `--no-confirm` (`-y`) asks nothing and only
+  writes the file. Keep a password out of the file and your shell history with
+  `--type postgres --url env:DATABASE_URL`, which reads the variable whenever the
+  file is used. `--default-from-env` writes every setting as an `env:VAR`
+  reference (see [Configuration](configuration.md)).
 
 `migrant setup`
 : Verify database credentials and create the `__migrant_migrations` table if it
@@ -152,12 +152,13 @@ See [Troubleshooting](troubleshooting.md) for what to do about each one.
 `migrant tui`
 : Interactive terminal UI for viewing and applying migrations. It lists them like
   `status`, with the state and SQL of the selected one. Keys: `j`/`k` (or
-  Down/Up) move the selection, PgUp/PgDn scroll the SQL, `u` applies the next
+  Down/Up) move the selection, `g`/`G` (or Home/End) select the first and last,
+  PgUp/PgDn scroll the SQL, `u` applies the next
   migration and `d` reverts the last, `a` applies all, `D` reverts all, `t`
   applies through the selected migration or, if it is applied, reverts everything
   after it, `r` refreshes from the database, and `q` (or Esc / Ctrl-C) quits.
-  `a`, `D`, and `t` show what they would run and wait for `y`. A run waits 5
-  seconds for another one's lock.
+  All but `u` show what they would run and wait for `y`. A run waits 5 seconds for
+  another one's lock.
 
 ## Maintenance
 
@@ -241,6 +242,8 @@ release, so scripts should read the JSON output or the exit status.
 - Each migration and its bookkeeping row are applied in one transaction by
   default. See [Transactions](transactions.md) and the
   `-- migrant:no-transaction` directive for DDL that cannot run in a transaction.
+- A command named as in other tools, e.g. `migrant up` or `migrant rollback`, is an
+  error that names the one that does it.
 - Runs against PostgreSQL/MySQL take an advisory lock so concurrent `migrant`
   processes serialize. On SQLite they take turns per migration. See
   [Concurrency and locking](concurrency.md).
