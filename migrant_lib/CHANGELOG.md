@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.0-rc.13]
 ### Added
 - `Error::Callback`, an error of the application's own from a function that was lent the connection
 - `sslrootcert=system` in a postgres `database_url`, which asks for `sslmode=verify-full` with the

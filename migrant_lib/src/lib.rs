@@ -20,7 +20,7 @@ Enable a database (see [Features](#features)):
 
 ```toml
 [dependencies]
-migrant_lib = { version = "1.0.0-rc.12", features = ["bundled-sqlite"] }
+migrant_lib = { version = "1.0.0-rc.13", features = ["bundled-sqlite"] }
 ```
 
 Define the migrations, and apply the pending ones when the application starts:
