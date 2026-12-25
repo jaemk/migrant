@@ -24,6 +24,7 @@
 
 ### Fixed
 - `init --quiet` prints only errors
+- `tui` quits after a run during which `q`, Esc, or ctrl-c was pressed. It ignored them
 - The hint for a missing database feature installs this version. Without a `--version`, cargo installs
   0.x
 - `self update` in a binary built without it has that hint too

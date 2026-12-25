@@ -468,6 +468,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
     fn a_callback_error_keeps_its_kind() {
         let own = Error::from_callback(Box::new(Error::Config("c".to_string())));
         assert!(own.is_config(), "{own:?}");

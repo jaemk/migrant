@@ -157,8 +157,8 @@ See [Troubleshooting](troubleshooting.md) for what to do about each one.
   migration and `d` reverts the last, `a` applies all, `D` reverts all, `t`
   applies through the selected migration or, if it is applied, reverts everything
   after it, `r` refreshes from the database, and `q` (or Esc / Ctrl-C) quits.
-  All but `u` show what they would run and wait for `y`. A run waits 5 seconds for
-  another one's lock.
+  All but `u` show what they would run and wait for `y`. Quitting during a run
+  takes effect when it ends. A run waits 5 seconds for another one's lock.
 
 ## Maintenance
 

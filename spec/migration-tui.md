@@ -19,11 +19,12 @@ Apply controls: `u` applies the next up migration, `d` applies the next down mig
 `a` applies all up, `D` applies all down. `t` runs to the selected migration (MIGRATOR-11): up
 through it when it is not applied, down to it when it is. All but `u` first show the number
 of migrations and the last one, from `Migrator::plan`, and run only if the next key is `y`. Keys
-pressed during a run are dropped.
+pressed during a run are dropped, except the ones of TUI-4 that exit.
 
 ## TUI-4
 
-`r` refreshes migration status; `q`, Esc, or Ctrl+C exits.
+`r` refreshes migration status; `q`, Esc, or Ctrl+C exits. Pressed during a run, it exits when the
+run ends, or not at all if that failed, to show the error.
 
 ## TUI-5
 

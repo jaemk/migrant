@@ -105,10 +105,11 @@ impl App {
         while !self.quit {
             terminal.draw(|frame| self.render(frame))?;
             if self.job.is_some() {
-                self.run_job();
-                // Keys pressed while it ran were not meant for what is shown now.
+                let succeeded = self.run_job();
                 while event::poll(Duration::ZERO)? {
-                    event::read()?;
+                    if let Event::Key(key) = event::read()? {
+                        self.handle_late_key(key, succeeded);
+                    }
                 }
                 continue;
             }
@@ -121,8 +122,17 @@ impl App {
         Ok(())
     }
 
+    /// Handle a key pressed during a run, which was not meant for what is shown
+    /// after it. Only quitting still is, unless there is an error to read.
+    fn handle_late_key(&mut self, key: KeyEvent, succeeded: bool) {
+        let quits = is_ctrl_c(key) || matches!(key.code, KeyCode::Char('q') | KeyCode::Esc);
+        if succeeded && quits && key.kind == KeyEventKind::Press {
+            self.quit = true;
+        }
+    }
+
     fn handle_key(&mut self, key: KeyEvent) {
-        if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+        if is_ctrl_c(key) {
             self.quit = true;
             return;
         }
@@ -254,11 +264,14 @@ impl App {
         self.job = Some(job);
     }
 
-    fn run_job(&mut self) {
+    /// Run the job, if there is one. Returns whether it succeeded.
+    fn run_job(&mut self) -> bool {
         let Some(job) = self.job.take() else {
-            return;
+            return true;
         };
-        let message = match self.migrator(&job).apply() {
+        let result = self.migrator(&job).apply();
+        let succeeded = result.is_ok();
+        let message = match result {
             Ok(report) if report.is_empty() => nothing_to_do(job.direction).to_string(),
             Ok(report) => {
                 let n = report.len();
@@ -275,6 +288,7 @@ impl App {
             Err(e) => e.to_string(),
         };
         self.refresh(&message);
+        succeeded
     }
 
     fn refresh(&mut self, message: &str) {
@@ -488,6 +502,10 @@ fn wrapped_height(text: &str, width: u16) -> u16 {
     u16::try_from(rows.max(1)).unwrap_or(u16::MAX)
 }
 
+fn is_ctrl_c(key: KeyEvent) -> bool {
+    key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL)
+}
+
 #[cfg(all(test, feature = "sqlite"))]
 mod tests {
     use super::*;
@@ -610,7 +628,7 @@ mod tests {
     fn an_empty_project_says_what_to_do() {
         let settings = Settings::configure_sqlite().memory().build().unwrap();
         let config = Config::with_settings(settings)
-            .use_migrations(&Vec::<Box<dyn migrant_lib::Migratable>>::new())
+            .use_migrations(Vec::<Box<dyn migrant_lib::Migratable>>::new())
             .unwrap();
         config.setup().unwrap();
         let mut app = App::new(&config).unwrap();
@@ -819,6 +837,34 @@ mod tests {
         assert!(seen.contains("999);"), "{seen}");
         assert!(seen.contains("-- last"), "{seen}");
         assert!(seen.contains("drop table users;"), "{seen}");
+    }
+
+    // TUI-3, TUI-4
+    #[test]
+    fn a_quit_key_pressed_during_a_run_quits_after_it() {
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        for (pressed, succeeded, quit) in [
+            (key(KeyCode::Char('q')), true, true),
+            (key(KeyCode::Esc), true, true),
+            (ctrl_c, true, true),
+            (key(KeyCode::Char('q')), false, false),
+            (key(KeyCode::Char('D')), true, false),
+        ] {
+            let mut app = test_app();
+            app.handle_late_key(pressed, succeeded);
+            assert_eq!(quit, app.quit, "{pressed:?}");
+            assert!(app.confirm.is_none());
+        }
+
+        let (dir, mut app) = file_app();
+        app.handle_key(key(KeyCode::Char('u')));
+        assert!(app.run_job());
+        app.lock_timeout = Duration::from_millis(50);
+        let other = migrant_lib::rusqlite::Connection::open(dir.path().join("db.db")).unwrap();
+        other.execute_batch("begin immediate").unwrap();
+        press(&mut app, KeyCode::Char('d'));
+        app.handle_key(key(KeyCode::Char('y')));
+        assert!(!app.run_job());
     }
 
     // TUI-6
