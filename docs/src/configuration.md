@@ -70,7 +70,8 @@ migration_location = "migrations"
 - `sqlite:db/app.db`, `sqlite:///absolute/app.db` (`sqlite:///C:/app.db` on
   Windows), or `sqlite::memory:`
 
-The user, password, and database name are percent-decoded; other query
+The user, password, and database name are percent-decoded, so write a `/`, `?`, `#`, or
+`%` in one as `%2F`, `%3F`, `%23`, or `%25`. Other query
 parameters become `database_params`. Only `migration_location`,
 `ssl_cert_file`, `migrations_table`, and a matching `database_type` may be set
 alongside it.
@@ -90,6 +91,9 @@ The `migrant` CLI loads a `.env` file from the current directory or its closest
 parent with one (via dotenvy) before values are resolved, so `env:` references
 can come from `.env` during local development. A variable that is already set
 keeps its value. A line that can't be read ends the file early, with a warning.
+`$NAME` in a value is replaced by that variable, or by nothing when it isn't set, so put a
+password with a `$` in single quotes: `DB_PASSWORD='pa$word'`.
+
 The library does not load `.env`: `Config::from_settings_file` resolves `env:`
 references from the process environment as-is, so load any `.env` file yourself
 before creating the config.

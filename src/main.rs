@@ -259,7 +259,12 @@ fn run(dir: &Path, matches: &clap::ArgMatches) -> Result<()> {
         Some(path) => {
             let path = dir.join(path);
             if !path.is_file() {
-                return Err(format!("Settings file `{}` does not exist", path.display()).into());
+                let problem = if path.is_dir() {
+                    "is a directory"
+                } else {
+                    "does not exist"
+                };
+                return Err(format!("Settings file `{}` {}", path.display(), problem).into());
             }
             path
         }

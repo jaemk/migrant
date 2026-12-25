@@ -10,7 +10,8 @@
   `anyhow::Error`. The closure still returns any error. A function migration that ends with one of
   them returns `migrant_lib::Result<()>`, or `Ok(conn.with_...?)`
 - The error for a tag like `CreateUsers` suggests `create-users`
-- The error for a `database_url` without a scheme has examples
+- The error for a `database_url` without a scheme has examples, and the one for a `/`, `?`, or `#` in
+  its password says to percent-encode it
 - Rewrite the crate documentation and the examples. `async_startup` is new, and
   `settings_file_programmable` is gone
 

@@ -95,12 +95,27 @@ fn has_slash_before_drive(path: &str) -> bool {
     matches!(path.as_bytes(), [b'/', drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic())
 }
 
+/// What to add to an error when the user or password has a character that ends
+/// that part of the URL, so that the `@` comes after it
+fn unencoded_hint(raw: &str) -> &'static str {
+    let rest = raw.split_once("://").map_or("", |(_, rest)| rest);
+    match rest.find(['/', '?', '#']) {
+        Some(end) if !rest[..end].contains('@') && rest[end..].contains('@') => {
+            ". A `/`, `?`, or `#` in the user or password has to be percent-encoded, as `%2F`, \
+             `%3F`, or `%23`"
+        }
+        _ => "",
+    }
+}
+
 /// `<scheme>://user[:password]@host[:port]/database[?params]`
 fn server(raw: &str, kind: DbKind) -> Result<ServerSettings> {
-    let url = url::Url::parse(raw).map_err(|e| err!(Config, "Invalid `database_url`: {}", e))?;
+    let hint = unencoded_hint(raw);
+    let url =
+        url::Url::parse(raw).map_err(|e| err!(Config, "Invalid `database_url`: {}{}", e, hint))?;
     let database_user = decode(url.username())?;
     if database_user.is_empty() {
-        bail!(Config, "The `database_url` is missing a user")
+        bail!(Config, "The `database_url` is missing a user{}", hint)
     }
     let database_password = url.password().map(decode).transpose()?.unwrap_or_default();
     let database_name = decode(url.path().trim_start_matches('/'))?;
@@ -271,6 +286,23 @@ mod tests {
             let err = parse(raw).unwrap_err();
             assert!(err.is_config(), "{raw}: {err:?}");
             assert!(!err.to_string().contains("secret"), "{raw}: {err}");
+        }
+    }
+
+    #[test]
+    fn an_unencoded_password_is_explained() {
+        for raw in [
+            "postgres://me:se#cret@localhost/app",
+            "postgres://me:se/cret@localhost/app",
+            "mysql://me:1?cret@localhost/app",
+        ] {
+            let err = parse(raw).unwrap_err().to_string();
+            assert!(err.contains("percent-encoded"), "{raw}: {err}");
+            assert!(!err.contains("cret"), "{raw}: {err}");
+        }
+        for raw in ["postgres://me@localhost:x/app", "postgres://localhost/app"] {
+            let err = parse(raw).unwrap_err().to_string();
+            assert!(!err.contains("percent-encoded"), "{raw}: {err}");
         }
     }
 

@@ -68,8 +68,10 @@ mysql -u root -p -e 'create database app'
 "password authentication failed" and "Access denied for user" are also what a
 database says about a user that doesn't exist. For some names, MySQL 8 instead
 causes "Unknown authentication protocol". `migrant connect-string` prints what
-migrant connects with, including the password. To create a user that can migrate an
-existing database `app`:
+migrant connects with, including the password. A password with a `$`
+needs [single quotes](configuration.md#environment-variables) in a `.env` file.
+
+To create a user that can migrate an existing database `app`:
 
 ```sh
 createuser --pwprompt app

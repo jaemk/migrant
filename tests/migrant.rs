@@ -3431,7 +3431,13 @@ fn config_flag_and_env_select_the_settings_file() {
         .args(["--config", "missing.toml", "list"])
         .assert()
         .failure()
-        .stderr(contains("missing.toml"));
+        .stderr(contains("missing.toml` does not exist"));
+    migrant()
+        .current_dir(project.path())
+        .args(["--config", ".", "list"])
+        .assert()
+        .failure()
+        .stderr(contains("` is a directory"));
     migrant()
         .current_dir(elsewhere.path())
         .args([

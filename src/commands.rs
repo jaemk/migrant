@@ -559,7 +559,7 @@ pub fn init(
     let db_kind = match db_kind {
         Some(kind) => kind,
         None if interactive => prompt_for_database_type()?,
-        None => return Err("A database type must be specified with `--type`".into()),
+        None => return Err("Say which database with `--type` or `--url`".into()),
     };
     let database = match url {
         Some(url) => Database::Url(url.to_owned()),

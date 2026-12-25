@@ -34,8 +34,6 @@ cargo install migrant --version 1.0.0-rc.12 --features postgres
 cargo install migrant --version 1.0.0-rc.12 --features 'postgres sqlite mysql update'
 ```
 
-`cargo binstall migrant@1.0.0-rc.12` downloads the release binary instead of building it.
-
 | feature | |
 | --- | --- |
 | `sqlite` | SQLite, bundled |

@@ -14,6 +14,8 @@
   isn't valid, and asks for another directory when the current one is declined
 - `apply` prints `Nothing to apply` or `Nothing to revert` when there was nothing to run
 - `redo` prints the list once, after both halves
+- `check` says how many migrations it found no problems in, or that there are none
+- The error for a `--config` that is a directory says so
 - `--help` groups the options that bypass a check, and the global ones
 - `self completions --path` creates the directory of the file
 - `tui` asks before `d` reverts a migration, starts at the next one to apply, wraps long lines of SQL,

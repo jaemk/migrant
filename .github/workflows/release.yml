@@ -186,6 +186,9 @@ jobs:
       contents: write
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
+      - name: Write the notes
+        run: python3 .github/release_notes.py "${GITHUB_REF_NAME#cli-v}" > notes.md
       - name: Download build artifacts
         uses: actions/download-artifact@v8
         with:
@@ -208,6 +211,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           prerelease: ${{ steps.kind.outputs.prerelease }}
+          body_path: notes.md
           files: |
             dist/migrant-*.tar.gz
             dist/migrant-*.zip
