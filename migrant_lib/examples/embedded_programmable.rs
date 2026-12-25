@@ -1,77 +1,44 @@
 /*!
-When using migrant as a library, migrations can be defined in the source code
-instead of being discovered from the file system. This also provides the
-option of creating programmable migrations in rust!
+Define migrations in the source code: SQL in a string or embedded from a file, SQL
+read from a file at run time, and Rust functions.
 
-This example shows configuration/functionality for sqlite. Using postgres or mysql
-would require using the appropriate `Settings::configure_<db>` method, enabling
-the corresponding database feature, and importing the required database connection crate.
-
-NOTE: The feature-gates are only required here so the example will compile when running
-      tests with and without features. In regular usage, the `cfg`s are not required since
-      the specified database feature should be enabled in your `Cargo.toml` entry.
-
-This should be run with `cargo run --example embedded_programmable --features sqlite`
-
+Run it with `cargo run --example embedded_programmable --features sqlite`
 */
-#[cfg(feature = "sqlite")]
 use migrant_lib::{
-    BoxError, Config, ConnConfig, Direction, EmbeddedMigration, FileMigration, FnMigration,
+    rusqlite::params, Config, ConnConfig, Direction, EmbeddedMigration, FileMigration, FnMigration,
     Migrator, Settings,
 };
-#[cfg(feature = "sqlite")]
-use std::env;
 
-#[cfg(feature = "sqlite")]
-mod migrations {
-    use super::*;
-    use migrant_lib::rusqlite;
+const USERS: [&str; 3] = ["james", "lauren", "bean"];
 
-    pub struct AddUserData;
-
-    impl AddUserData {
-        pub fn up(conn: ConnConfig) -> Result<(), BoxError> {
-            // Runs on the migrator's own connection, inside the migration's
-            // transaction (see `in_transaction` below). This also works for
-            // in-memory (`:memory:`) databases.
-            conn.with_sqlite_connection(|conn| {
-                let people = ["james", "lauren", "bean"];
-                for (i, name) in people.iter().enumerate() {
-                    let id = i as u32 + 1;
-                    conn.execute(
-                        "insert into users (id, name) values (?1, ?2);",
-                        rusqlite::params![id, name],
-                    )?;
-                }
-                Ok(())
-            })
+/// Function migrations run on the migrator's connection, here in the migration's
+/// transaction (see `in_transaction` below)
+fn add_users(conn: ConnConfig) -> migrant_lib::Result<()> {
+    conn.with_sqlite_connection(|conn| {
+        for (id, name) in (1_i64..).zip(USERS) {
+            conn.execute(
+                "insert into users (id, name) values (?1, ?2)",
+                params![id, name],
+            )?;
         }
-        pub fn down(conn: ConnConfig) -> Result<(), BoxError> {
-            conn.execute("delete from users where name in ('james', 'lauren', 'bean');")?;
-            Ok(())
-        }
-    }
+        Ok(())
+    })
 }
 
-#[cfg(feature = "sqlite")]
-fn print_statuses(config: &Config) -> Result<(), migrant_lib::Error> {
-    for status in config.migration_statuses()? {
-        let mark = if status.applied() { "x" } else { " " };
-        println!("  [{}] {}", mark, status.tag());
-    }
-    Ok(())
+fn remove_users(conn: ConnConfig) -> migrant_lib::Result<()> {
+    conn.with_sqlite_connection(|conn| {
+        for name in USERS {
+            conn.execute("delete from users where name = ?1", [name])?;
+        }
+        Ok(())
+    })
 }
 
-#[cfg(feature = "sqlite")]
-fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let path = env::current_dir()?;
-    let path = path.join("db/embedded_example.db");
-    let settings = Settings::configure_sqlite().database_path(&path).build()?;
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let settings = Settings::configure_sqlite().memory().build()?;
 
-    let config = Config::with_settings(settings);
-
-    // Define migrations
-    let config = config.use_migrations(&[
+    // They are applied in this order
+    let config = Config::with_settings(settings).use_migrations([
         EmbeddedMigration::with_tag("create-users-table")
             .up(include_str!(
                 "../migrations/embedded/create_users_table/up.sql"
@@ -80,47 +47,45 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 "../migrations/embedded/create_users_table/down.sql"
             ))
             .boxed(),
-        FnMigration::with_tag("add-user-data")
-            .up(migrations::AddUserData::up)
-            .down(migrations::AddUserData::down)
+        FnMigration::with_tag("add-users")
+            .up(add_users)
+            .down(remove_users)
             .in_transaction()
             .boxed(),
+        // An application would use paths that exist where it is deployed
         FileMigration::with_tag("create-places-table")
-            .up("migrations/embedded/create_places_table/up.sql")
-            .down("migrations/embedded/create_places_table/down.sql")
+            .up(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/migrations/embedded/create_places_table/up.sql"
+            ))
+            .down(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/migrations/embedded/create_places_table/down.sql"
+            ))
             .boxed(),
-        EmbeddedMigration::with_tag("alter-places-table-add-address")
-            .up(String::from("alter table places add column address text;"))
-            .down(
-                "create table new_places (name text);\
-                   insert into new_places select name from places;\
-                   drop table if exists places;
-                   alter table new_places rename to places;",
-            )
+        EmbeddedMigration::with_tag("add-places-address")
+            .up("alter table places add column address text;")
+            .down("alter table places drop column address;")
             .boxed(),
     ])?;
 
     println!("Applying migrations...");
-    Migrator::with_config(&config).all().apply()?;
+    Migrator::with_config(&config).apply()?;
     print_statuses(&config)?;
 
-    println!("\nUnapplying migrations...");
+    println!("Reverting migrations...");
     Migrator::with_config(&config)
-        .all()
         .direction(Direction::Down)
+        .all()
         .apply()?;
     print_statuses(&config)?;
     Ok(())
 }
 
-#[cfg(not(feature = "sqlite"))]
-fn run() -> Result<(), Box<dyn std::error::Error>> {
-    Err("sqlite database feature required")?;
-    Ok(())
-}
-
-pub fn main() {
-    if let Err(e) = run() {
-        println!("[ERROR] {}", e);
+fn print_statuses(config: &Config) -> migrant_lib::Result<()> {
+    for status in config.migration_statuses()? {
+        let mark = if status.applied() { "x" } else { " " };
+        println!("  [{}] {}", mark, status.tag());
     }
+    Ok(())
 }

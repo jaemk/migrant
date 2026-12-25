@@ -59,6 +59,7 @@ added with a new migration.
   `skip-failures`, which also needs `--allow-out-of-order`. A run that continued
   past a failure exits with status 4.
 - An up-to-date database is no longer an error.
+- `self bash-completions` is now `self completions bash`, which also has other shells.
 - An unknown key in `Migrant.toml`, or one for a different database, is an error.
 - Commands other than `init` error when no `Migrant.toml` is found, instead of
   starting interactive setup.
@@ -232,6 +233,11 @@ migration's transaction. `with_sqlite_connection`, `with_postgres_client`, and
   applied from a file with `\r\n` line endings or a byte-order mark reports a
   checksum mismatch. Run `migrant repair` to record the new checksum. A
   repeatable migration runs once more instead.
+- Exit statuses changed in rc.7: `status --check` exits with 3 instead of 2 for a
+  database that isn't up to date, and a run that `--force` continued with 4 instead
+  of 0. The [CLI](#cli) changes for an empty `down.sql`, `skip-failures`, unknown
+  keys, a `commit` in a migration, nested migrations, and the Docker image are from
+  rc.7 too.
 - The advisory lock's name changed after rc.6 on MySQL, and on PostgreSQL with a
   custom `migrations_table`. Don't run rc.6 or earlier at the same time as a later
   version against one database there.

@@ -83,6 +83,26 @@ embed = ["dep:migrant_macros"]
 all =["sqlite", "postgres-native-tls", "mysql-native-tls"]
 vendored-openssl = ["native-tls?/vendored"]
 
+[[example]]
+name = "async_startup"
+required-features = ["sqlite", "tokio"]
+
+[[example]]
+name = "embedded_cli_compatible"
+required-features = ["sqlite", "embed"]
+
+[[example]]
+name = "embedded_programmable"
+required-features = ["sqlite"]
+
+[[example]]
+name = "in_memory_sqlite"
+required-features = ["sqlite"]
+
+[[example]]
+name = "migrant_cli_compatible"
+required-features = ["sqlite"]
+
 [package.metadata.docs.rs]
 features = ["all", "tokio", "embed"]
 rustdoc-args = ["--cfg", "docsrs"]

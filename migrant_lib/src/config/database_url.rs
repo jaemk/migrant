@@ -18,7 +18,11 @@ use super::settings::{DbSettings, ServerSettings, SqliteSettings};
 /// Error messages never include the URL, which may carry a password.
 pub(crate) fn parse(raw: &str) -> Result<DbSettings> {
     let Some((scheme, _)) = raw.split_once(':') else {
-        bail!(Config, "Invalid `database_url`: missing a scheme")
+        bail!(
+            Config,
+            "Invalid `database_url`: missing a scheme, as in `sqlite:app.db` or \
+             `postgres://user@localhost/app`"
+        )
     };
     match scheme.to_ascii_lowercase().as_str() {
         "sqlite" => Ok(DbSettings::Sqlite(sqlite(raw)?)),

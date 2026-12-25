@@ -61,8 +61,8 @@ migrations and later queries see the same database. See
 ## PostgreSQL
 
 DDL is transactional except for a handful of statements that cannot run in a
-transaction block (`CREATE INDEX CONCURRENTLY`, `ALTER TYPE ... ADD VALUE`,
-`VACUUM`, and similar). Opt those migrations out with the
+transaction block (`CREATE INDEX CONCURRENTLY`, `VACUUM`, and similar, and
+`ALTER TYPE ... ADD VALUE` before version 12). Opt those migrations out with the
 `-- migrant:no-transaction` directive; see [Transactions](transactions.md).
 
 The library's `postgres` feature has no TLS. Add a TLS backend with

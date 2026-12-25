@@ -489,11 +489,11 @@ pub fn check(dir: &Path, quiet: bool, json: bool) -> Result<()> {
         .into());
     }
     if !quiet && !json {
-        outln!(
-            "No problems in the {} migrations in {}",
-            migrations.len(),
-            dir.display()
-        );
+        match migrations.len() {
+            0 => outln!("No migrations in {}", dir.display()),
+            1 => outln!("No problems in the migration in {}", dir.display()),
+            n => outln!("No problems in the {} migrations in {}", n, dir.display()),
+        }
     }
     Ok(())
 }

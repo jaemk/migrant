@@ -149,7 +149,10 @@ jobs:
       - name: test (guide examples)
         run: cargo test -p guide_tests --doc
       - name: examples
-        run: cargo run -p migrant_lib --example in_memory_sqlite --features sqlite
+        run: |
+          for example in async_startup embedded_cli_compatible embedded_programmable in_memory_sqlite migrant_cli_compatible; do
+            cargo run -p migrant_lib --features sqlite,tokio,embed --example "$example"
+          done
 
   test-cli:
     strategy:

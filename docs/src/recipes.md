@@ -42,11 +42,13 @@ lowercase letters, digits, `-`, and `_`:
 | sqlx `20240102030405_add_users.sql` | `20240102030405_add_users/up.sql` |
 | sqlx `20240102030405_add_users.up.sql` and `.down.sql` | `up.sql` and `down.sql` in `20240102030405_add_users/` |
 | diesel `2024-01-02-030405_add_users/` | `20240102030405_add_users/` |
-| numbered files, e.g. `V3__add_users.sql` | `20240101000003_add_users/up.sql`, with any timestamps that keep the order |
+| goose or dbmate, with both directions in one file | the part under `-- +goose Up` or `-- migrate:up` as `up.sql`, and the one under `Down` or `down` as `down.sql` |
+| numbered files, e.g. Flyway's `V3__add_users.sql` or golang-migrate's `000003_add_users.up.sql` | `20240101000003_add_users/up.sql`, with any timestamps that keep the order |
 
 The timestamp has to be a valid date, so rename diesel's
 `00000000000000_diesel_initial_setup` to e.g. `20000101000000_diesel_initial_setup`.
-sqlx's `-- no-transaction` and diesel's `run_in_transaction = false` become a
+sqlx's `-- no-transaction`, diesel's `run_in_transaction = false`, goose's
+`-- +goose NO TRANSACTION`, and dbmate's `transaction:false` become a
 `-- migrant:no-transaction` line in the `.sql` file.
 
 `migrant check` finds mistakes in the names. Then record the migrations on each
@@ -208,7 +210,6 @@ use migrant_lib::{embed_migrations, Config, Migrator, Settings};
 
 async fn migrate(database_url: &str) -> migrant_lib::Result<()> {
     let config = Config::with_settings(Settings::from_url(database_url)?)
-        .use_cli_compatible_tags(true)
         .use_migrations(embed_migrations!("migrations"))?;
     Migrator::with_config(&config).apply_async().await?;
     Ok(())
@@ -235,7 +236,6 @@ use migrant_lib::{embed_migrations, Config, Direction, Migrator, Settings};
 #[test]
 fn migrations_apply_and_revert() -> migrant_lib::Result<()> {
     let config = Config::with_settings(Settings::configure_sqlite().memory().build()?)
-        .use_cli_compatible_tags(true)
         .use_migrations(embed_migrations!("migrations"))?;
     Migrator::with_config(&config).apply()?;
     Migrator::with_config(&config).direction(Direction::Down).all().apply()?;

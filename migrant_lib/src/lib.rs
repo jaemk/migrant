@@ -3,96 +3,128 @@
 [![crates.io:migrant_lib](https://img.shields.io/crates/v/migrant_lib.svg?label=migrant_lib)](https://crates.io/crates/migrant_lib)
 [![docs](https://docs.rs/migrant_lib/badge.svg)](https://docs.rs/migrant_lib)
 
-> Embeddable migration management
->
-> Also see [`migrant`](https://github.com/jaemk/migrant) CLI
+Database migrations for SQLite, PostgreSQL, and MySQL, embedded in a Rust application.
 
-`migrant_lib` allows defining and embedding management of database migrations and
-(connection) configuration in your compiled application.
+The [`migrant`](https://github.com/jaemk/migrant) command line tool is built on this crate, and both
+can work with the same migrations and database.
 
-
-**Available Features:**
-
-| Feature       |    Backend                   |
-|---------------|------------------------------|
-| `postgres`  | Enable postgres connectivity, without TLS |
-| `postgres-native-tls` | Enable `postgres` with TLS through the platform library (OpenSSL, Secure Transport, SChannel) |
-| `postgres-rustls` | Enable `postgres` with TLS through rustls; takes precedence over `postgres-native-tls` |
-| `sqlite`    | Enable sqlite connectivity   |
-| `mysql`     | Enable mysql connectivity, without TLS |
-| `mysql-native-tls` | Enable `mysql` with TLS through the platform library |
-| `mysql-rustls` | Enable `mysql` with TLS through rustls; can't be combined with `mysql-native-tls` |
-| `all`       | Enable `sqlite`, `postgres-native-tls`, and `mysql-native-tls` |
-| `bundled-sqlite` | Enable `sqlite`, compiling and statically linking the sqlite C library |
-| `vendored-openssl` | Statically link OpenSSL for `postgres-native-tls` and `mysql-native-tls` |
-| `tokio` | `Migrator::apply_async`, `Config::setup_async`, and the other `*_async` methods |
-| `embed` | `embed_migrations!`, which embeds a directory of CLI migrations |
-
-
-*Notes:*
-
-- No features are enabled by default
-- The `sqlite` feature links the system sqlite library. Enable `bundled-sqlite` to
-  build it into your application instead.
-- Only one `rusqlite` version can link sqlite in a build, so if your application
-  also uses `rusqlite` it must use the same major version as `migrant_lib`
-  (re-exported as `migrant_lib::rusqlite`).
-- The API has types of the driver crates, which are re-exported as `migrant_lib::rusqlite`,
-  `postgres`, and `mysql`. An incompatible version of any of them is a `migrant_lib` major release.
+[Guide](https://jaemk.github.io/migrant/guide/library.html) |
+[Examples](https://github.com/jaemk/migrant/tree/main/migrant_lib/examples) |
+[Upgrading from 0.x](https://jaemk.github.io/migrant/guide/upgrading.html) |
+[Changelog](https://github.com/jaemk/migrant/blob/main/migrant_lib/CHANGELOG.md)
 
 
 ## Usage
 
-- Migrations can be defined as files, string literals, or functions.
-- File migrations can be either read from files at runtime or embedded in your executable at compile time
-  (using [`include_str!`](https://doc.rust-lang.org/std/macro.include_str.html)).
-- Migration tags must all be unique and may only contain the characters `[a-z0-9-]`.
-  When running in a `cli_compatible` mode (see `Config::use_cli_compatible_tags`), tags must also be
-  prefixed with a timestamp, following: `[0-9]{14}_[a-z0-9_-]+`.
-  See the [embedded_cli_compatible](https://github.com/jaemk/migrant/blob/main/migrant_lib/examples/embedded_cli_compatible.rs)
-  example.
-- Function migrations have the signature `fn(ConnConfig) -> Result<(), E>`, where `E` is any
-  error convertible into a `BoxError` (`Box<dyn Error + Send + Sync>`): a concrete error type,
-  `anyhow::Error`, or a `BoxError` itself. A closure works as long as it is `Send + Sync`;
-  `FnMigration::up_closure` takes one without type annotations.
-  See the [embedded_programmable](https://github.com/jaemk/migrant/blob/main/migrant_lib/examples/embedded_programmable.rs)
-  example for a working sample of function migrations.
-- When working with embedded and function migrations, the respective database feature must be
-  enabled (`postgres` / `sqlite` / `mysql`).
+Enable a database (see [Features](#features)):
 
+```toml
+[dependencies]
+migrant_lib = { version = "1.0.0-rc.12", features = ["bundled-sqlite"] }
+```
+
+Define the migrations, and apply the pending ones when the application starts:
 
 ```rust,no_run
+# #[cfg(feature = "sqlite")]
 # fn run() -> Result<(), Box<dyn std::error::Error>> {
-let config = migrant_lib::Config::from_settings_file("path")?;
-fn up(_: migrant_lib::ConnConfig) -> Result<(), migrant_lib::BoxError> {
-    print!(" Up!");
-    Ok(())
-}
+use migrant_lib::{Config, EmbeddedMigration, FnMigration, Migrator, Settings};
 
-fn down(_: migrant_lib::ConnConfig) -> Result<(), migrant_lib::BoxError> {
-    print!(" Down!");
-    Ok(())
-}
+// or `postgres://user:password@localhost/app`, `mysql://...`
+let settings = Settings::from_url("sqlite:app.db")?;
 
-# #[cfg(any(feature="sqlite", feature="postgres", feature="mysql"))]
-let config = config.use_migrations(&[
-    migrant_lib::FileMigration::with_tag("create-users-table")
-        .up("migrations/embedded/create_users_table/up.sql")
-        .down("migrations/embedded/create_users_table/down.sql")
+let config = Config::with_settings(settings).use_migrations(&[
+    EmbeddedMigration::with_tag("create-users")
+        .up("create table users (id integer primary key, name text not null);")
+        .down("drop table users;")
         .boxed(),
-    migrant_lib::EmbeddedMigration::with_tag("create-places-table")
-        .up(include_str!("../migrations/embedded/create_places_table/up.sql"))
-        .down(include_str!("../migrations/embedded/create_places_table/down.sql"))
-        .boxed(),
-    migrant_lib::FnMigration::with_tag("custom")
-        .up(up)
-        .down(down)
+    FnMigration::with_tag("add-admin")
+        .up_closure(|conn| {
+            conn.execute("insert into users (name) values ('admin');")?;
+            Ok(())
+        })
+        .down_closure(|conn| {
+            conn.execute("delete from users where name = 'admin';")?;
+            Ok(())
+        })
+        .in_transaction()
         .boxed(),
 ])?;
+
+let report = Migrator::with_config(&config).apply()?;
+println!("applied {:?}", report.tags());
 # Ok(())
 # }
-# fn main() { run().unwrap(); }
 ```
+
+Migrations run in the order they are defined, each in a transaction together with its record in the
+`__migrant_migrations` table. Runs that start at the same time take turns. A run fails before it
+changes anything when an applied migration has changed, is missing, or is out of order.
+
+A migration is one of:
+
+- `EmbeddedMigration`: SQL in a string, e.g. from [`include_str!`](https://doc.rust-lang.org/std/macro.include_str.html)
+- `FileMigration`: SQL files that are read when it runs
+- `FnMigration`: a function or closure that takes a `ConnConfig` and returns any error convertible into
+  `BoxError` (`Box<dyn Error + Send + Sync>`)
+- a type of your own that implements `Migratable`
+
+Tags must be unique and may only contain `[a-z0-9-]`, or start with a timestamp as the tags of the CLI
+do: `[0-9]{14}_[a-z0-9_-]+`.
+
+
+### With the migrations of the CLI
+
+`embed_migrations!` (`embed` feature) embeds the directory that the `migrant` CLI works on, read at
+compile time relative to your crate's `Cargo.toml`:
+
+```rust,no_run
+# #[cfg(all(feature = "embed", feature = "sqlite"))]
+# fn run() -> Result<(), Box<dyn std::error::Error>> {
+# let settings = migrant_lib::Settings::configure_sqlite().memory().build()?;
+let config = migrant_lib::Config::with_settings(settings)
+    .use_migrations(migrant_lib::embed_migrations!("migrations/managed"))?;
+migrant_lib::Migrator::with_config(&config).apply()?;
+# Ok(())
+# }
+```
+
+Adding a migration directory does not by itself rebuild your crate; a build script with
+`println!("cargo:rerun-if-changed=migrations");` makes it.
+
+To read the settings and migrations at run time as the CLI does, use
+`Config::from_settings_file("Migrant.toml")` without `use_migrations`.
+
+
+### In async code
+
+Everything that reaches the database blocks, and the postgres driver panics on a thread of a tokio
+runtime. Use the `*_async` methods of the `tokio` feature there, e.g.
+`Migrator::with_config(&config).apply_async().await?`.
+
+
+## Features
+
+None is enabled by default.
+
+| Feature       |                              |
+|---------------|------------------------------|
+| `sqlite`    | SQLite, linking the system's library |
+| `bundled-sqlite` | SQLite, compiled in |
+| `postgres`  | PostgreSQL, without TLS |
+| `postgres-native-tls` | PostgreSQL, with TLS through the platform's library (OpenSSL, Secure Transport, SChannel) |
+| `postgres-rustls` | PostgreSQL, with TLS through rustls; takes precedence over `postgres-native-tls` |
+| `mysql`     | MySQL, without TLS |
+| `mysql-native-tls` | MySQL, with TLS through the platform's library |
+| `mysql-rustls` | MySQL, with TLS through rustls; can't be combined with `mysql-native-tls` |
+| `all`       | `sqlite`, `postgres-native-tls`, and `mysql-native-tls` |
+| `vendored-openssl` | Build OpenSSL and link it statically, for the `native-tls` features |
+| `tokio` | `Migrator::apply_async`, `Config::setup_async`, and the other `*_async` methods |
+| `embed` | `embed_migrations!` |
+
+The driver crates are part of the API, and re-exported as `migrant_lib::rusqlite`, `postgres`, and
+`mysql`. An incompatible version of any of them is a `migrant_lib` major release. Only one `rusqlite`
+version can link SQLite in a build, so an application that uses it too needs the same major version.
 
 
 ## Repeatable migrations
@@ -144,39 +176,6 @@ let config = migrant_lib::Config::with_settings(settings);
 # Ok(())
 # }
 ```
-
-
-## CLI Compatibility
-
-Migration management identical to the [`migrant`](https://github.com/jaemk/migrant) CLI tool can also be embedded.
-This only supports file-based migrations (`FileMigration`s, or `EmbeddedMigration`s using `include_str!`).
-Their order is implied by the names of their directories, which must follow `[0-9]{14}_[a-z0-9_-]+` and
-start with a valid timestamp. `Config::create_migration` and the `migrant` CLI tool generate such names.
-
-With the `embed` feature, `embed_migrations!` embeds a whole directory of CLI migrations,
-read at compile time relative to your crate's `Cargo.toml`:
-
-```rust,no_run
-# #[cfg(all(feature = "embed", feature = "sqlite"))]
-# fn run() -> Result<(), Box<dyn std::error::Error>> {
-let settings = migrant_lib::Settings::configure_sqlite().memory().build()?;
-let config = migrant_lib::Config::with_settings(settings)
-    .use_cli_compatible_tags(true)
-    .use_migrations(&migrant_lib::embed_migrations!("migrations/managed"))?;
-migrant_lib::Migrator::with_config(&config).apply()?;
-# Ok(())
-# }
-```
-
-Adding a migration directory does not by itself rebuild your crate; a build script with
-`println!("cargo:rerun-if-changed=migrations");` makes it.
-
-See the [migrant_cli_compatible](https://github.com/jaemk/migrant/blob/main/migrant_lib/examples/migrant_cli_compatible.rs)
-example for a working sample where migration files and a `Migrant.toml` config file are available at runtime.
-
-See the [embedded_cli_compatible](https://github.com/jaemk/migrant/blob/main/migrant_lib/examples/embedded_cli_compatible.rs)
-example for a working sample where the `migrant` CLI tool can be used during development, and database configuration
-and migration file contents are embedded in the application.
 
 
 ## Development

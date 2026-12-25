@@ -2,7 +2,8 @@
 
 A project is configured by a `Migrant.toml` file. The active config is found by
 searching upward from the current directory, so commands work from any
-subdirectory. `migrant which-config` prints the path in use.
+subdirectory. `--config <path>` or the `MIGRANT_CONFIG` variable names one instead.
+`migrant which-config` prints the path in use.
 
 ## Migrant.toml
 
@@ -77,7 +78,7 @@ alongside it.
 ## Environment variables
 
 Any value written as `env:VAR_NAME` is resolved from the environment when the
-config loads. Keep secrets out of the file:
+config loads. A variable that isn't set is an error. Keep secrets out of the file:
 
 ```toml
 database_password = "env:DB_PASSWORD"

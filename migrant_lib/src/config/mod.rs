@@ -113,6 +113,10 @@ impl Config {
     /// This alleviates the need for a settings file.
     /// This does not query the database for applied migrations.
     ///
+    /// Its migrations are those given to [`use_migrations`](Self::use_migrations), or
+    /// else the files in [`migration_location`](Self::migration_location), which is
+    /// `migrations` in the current directory by default.
+    ///
     /// ```rust,no_run
     /// # use migrant_lib::{Settings, Config};
     /// # fn main() { run().unwrap(); }
@@ -475,11 +479,10 @@ impl Config {
     /// **Note:** Because both `Config::use_migrations` and `Config::reload`
     /// depend on the tag format in use, set this **before** calling either.
     ///
-    /// Defaults to `false`. When `cli_compatible` is set to `true`, migration
-    /// tags will be validated in a manner compatible with the migrant CLI tool.
-    /// Tags must be prefixed with a timestamp, following: `[0-9]{14}_[a-z0-9_-]+`.
-    /// When not enabled (the default), tag timestamps are optional and
-    /// the migrant CLI tool will not be able to identify tags.
+    /// Defaults to `false`. When `true`, a tag without a timestamp, which the
+    /// migrant CLI can't work with, is an [`Error::Tag`]. Tags must then follow
+    /// `[0-9]{14}_[a-z0-9_-]+`, as those of `embed_migrations!` and of files from
+    /// the CLI do in any case. This changes nothing but the validation.
     #[must_use]
     pub fn use_cli_compatible_tags(mut self, compat: bool) -> Self {
         self.cli_compatible = compat;

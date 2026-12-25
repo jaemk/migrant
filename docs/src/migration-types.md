@@ -43,9 +43,7 @@ compile time relative to your crate's `Cargo.toml` and ordered by tag:
 
 ```rust,no_run
 # fn run(config: migrant_lib::Config) -> migrant_lib::Result<()> {
-let config = config
-    .use_cli_compatible_tags(true)
-    .use_migrations(&migrant_lib::embed_migrations!("migrations"))?;
+let config = config.use_migrations(migrant_lib::embed_migrations!("migrations"))?;
 # let _ = config;
 # Ok(())
 # }
@@ -171,7 +169,8 @@ behavior.
 
 ## Tags and CLI compatibility
 
-Tags must be unique and contain `[a-z0-9-]`. To interoperate with the `migrant`
-CLI (whose file migrations are timestamp-prefixed), call
-`Config::use_cli_compatible_tags(true)` before `use_migrations`/`reload`, which
-requires tags of the form `[0-9]{14}_[a-z0-9_-]+`.
+Tags must be unique, and contain only `[a-z0-9-]` or have the form of the CLI's,
+`[0-9]{14}_[a-z0-9_-]+`. The CLI can only work on a database whose tags all have the
+latter, which `embed_migrations!` ensures. For migrations that you define one by one,
+`Config::use_cli_compatible_tags(true)` before `use_migrations` makes any other tag an
+error.

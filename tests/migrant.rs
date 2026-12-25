@@ -2601,6 +2601,8 @@ fn check_validates_migration_files_without_a_database() {
             .assert()
     };
     check(&[]).code(1).stderr(contains("does not exist"));
+    std::fs::create_dir(&root).expect("create migrations");
+    check(&[]).success().stdout(contains("No migrations in "));
 
     raw_migration(
         dir.path(),
@@ -2611,7 +2613,7 @@ fn check_validates_migration_files_without_a_database() {
     );
     check(&[])
         .success()
-        .stdout(contains("No problems in the 1 migrations"))
+        .stdout(contains("No problems in the migration in "))
         .stderr("");
     check(&["-q"]).success().stdout("").stderr("");
     assert!(!dir.path().join("db.db").exists(), "it connected");
@@ -2620,6 +2622,7 @@ fn check_validates_migration_files_without_a_database() {
     raw_migration(dir.path(), "20200102000000", "b", "select 1;", "\n");
     check(&[])
         .success()
+        .stdout(contains("No problems in the 2 migrations in "))
         .stderr(predicates::str::starts_with("Warning: ").and(contains("--allow-empty-down")));
 
     // Every problem is listed.

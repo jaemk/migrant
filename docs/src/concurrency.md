@@ -69,14 +69,12 @@ toggles it, for example when an outer mechanism already serializes migrations:
 # fn run(config: &migrant_lib::Config) -> migrant_lib::Result<()> {
 Migrator::with_config(&config)
     .synchronized(false) // opt out of the advisory lock
-    .all()
     .apply()?;
 # Ok(())
 # }
 ```
 
-The `migrant` CLI exposes the same toggle as `--no-sync` on `apply` and `redo`,
-for callers that serialize migrations externally; see [The CLI](cli.md).
+The CLI has it as `--no-sync`, for `apply`, `redo`, and `repair`.
 
 A run waits as long as another run holds the lock. `lock_timeout` bounds the
 wait; once it passes the run fails with `Error::LockTimeout` before applying
@@ -92,7 +90,7 @@ Migrator::with_config(&config)
 # }
 ```
 
-The CLI equivalent is `--lock-timeout SECS`.
+The CLI has it as `--lock-timeout SECS`.
 
 On SQLite, `synchronized` has no effect. `lock_timeout` bounds each wait for
 another connection's lock on the database, so a run can time out after applying

@@ -1,8 +1,21 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+- `Error::Callback`, an error of the application's own from a function that was lent the connection
+
 ### Changed
+- `with_sqlite_connection`, `with_postgres_client`, and `with_mysql_conn` of `Config` and `ConnConfig`
+  return `migrant_lib::Error` instead of `BoxError`, which `?` can't convert into `Box<dyn Error>` or
+  `anyhow::Error`. The closure still returns any error. A function migration that ends with one of
+  them returns `migrant_lib::Result<()>`, or `Ok(conn.with_...?)`
 - The error for a tag like `CreateUsers` suggests `create-users`
+- The error for a `database_url` without a scheme has examples
+- Rewrite the crate documentation and the examples. `async_startup` is new, and
+  `settings_file_programmable` is gone
+
+### Fixed
+- `Error::driver_error()` finds the driver error that a function migration returned
 
 ## [1.0.0-rc.12]
 ### Added

@@ -123,8 +123,10 @@ state, with none opted out, and returns the error an `Up` run would. Pending mig
 ## LIBRAR-17
 
 `Config::with_sqlite_connection`, `with_postgres_client`, and `with_mysql_conn` lend application
-code the connection migrations run on, connecting if necessary. They return
-`Result<T, BoxError>`; a different backend, or using the `Config` to reach the database inside the
+code the connection migrations run on, connecting if necessary. The closure returns
+`Result<T, BoxError>` and the method `Result<T, Error>`, so `?` works in a function that returns
+`Box<dyn Error>` or `anyhow::Error`: the driver's own error is `Error::Driver`, an `Error` stays as it
+is, and any other is `Error::Callback`. A different backend, or using the `Config` to reach the database inside the
 closure, is `Error::Config`. After the closure fails, a server connection is rolled back unless the
 migrator has a transaction open on it.
 
