@@ -146,7 +146,27 @@ impl Config {
         if held.is_none() {
             *held = Some(DbConnection::connect(self)?);
         }
-        let conn = held.as_mut().expect("connection just established");
+        self.run_with_held(&mut held, f)
+    }
+
+    /// Like [`with_conn`](Self::with_conn), for cleaning up a session: without a
+    /// connection there is none, so this doesn't connect. Errors are ignored, since
+    /// the server cleans up after a session that ends.
+    fn with_open_conn(&self, f: impl FnOnce(&mut DbConnection) -> Result<()>) {
+        if let Ok(mut held) = self.conn.hold() {
+            if held.is_some() {
+                let _ = self.run_with_held(&mut held, f);
+            }
+        }
+    }
+
+    /// Run a closure with the established connection in `held`
+    fn run_with_held<T>(
+        &self,
+        held: &mut Option<DbConnection>,
+        f: impl FnOnce(&mut DbConnection) -> Result<T>,
+    ) -> Result<T> {
+        let conn = held.as_mut().expect("the connection is established");
         let res = f(conn);
         if res.is_err()
             && self.database_type() != DbKind::Sqlite
@@ -276,6 +296,16 @@ impl Config {
         }
     }
 
+    /// Roll back what a failed migration left open, and set the session's scope back
+    /// to what [`schema_scope`](Self::schema_scope) returned, if the connection
+    /// survived the failure
+    pub(crate) fn recover_session(&self, scope: Option<&str>) {
+        self.rollback_transaction();
+        if let Some(scope) = scope {
+            self.with_open_conn(|conn| conn.restore_schema_scope(scope));
+        }
+    }
+
     /// Begin a transaction on the live connection, returning its
     /// [`transaction_id`](Self::transaction_id)
     pub(crate) fn begin_transaction(&self) -> Result<Option<i64>> {
@@ -313,7 +343,7 @@ impl Config {
     /// databases), so failures to issue an explicit `rollback` are ignored.
     pub(crate) fn rollback_transaction(&self) {
         self.conn.set_in_transaction(false);
-        let _ = self.with_conn(|conn| conn.rollback());
+        self.with_open_conn(|conn| conn.rollback());
     }
 
     /// Acquire the session-level advisory lock that serializes migration runs.
@@ -326,11 +356,10 @@ impl Config {
     /// Release the migration advisory lock.
     ///
     /// Best-effort: server databases release session-level locks automatically
-    /// when the connection drops, so failures to issue an explicit unlock (for
-    /// example after the connection was reconnected on an error path) are
+    /// when the connection drops, so failures to issue an explicit unlock are
     /// ignored.
     pub(crate) fn release_migration_lock(&self) {
-        let _ = self.with_conn(|conn| conn.release_lock());
+        self.with_open_conn(|conn| conn.release_lock());
     }
 
     /// Return a shared handle to the live sqlite connection,

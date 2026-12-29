@@ -168,17 +168,23 @@ impl MySqlConn {
         // `is_repeatable` is a mysql `boolean`, i.e. `tinyint(1)`, which the
         // driver decodes into `bool`.
         let stmt = self.sql(sql::GET_MIGRATIONS_MYSQL);
-        let rows: Vec<(String, Option<String>, bool, Option<i64>)> =
-            self.conn.query(&*stmt).driver()?;
-        Ok(rows
-            .into_iter()
-            .map(|(tag, checksum, repeatable, applied_at)| AppliedRecord {
-                tag,
-                checksum,
-                repeatable,
-                applied_at,
+        // `query` panics on a value of another type, which an altered table can have.
+        let rows = self
+            .conn
+            .query_opt::<(String, Option<String>, bool, Option<i64>), _>(&*stmt)
+            .driver()?;
+        rows.into_iter()
+            .map(|row| {
+                let (tag, checksum, repeatable, applied_at) =
+                    row.map_err(mysql::Error::from).driver()?;
+                Ok(AppliedRecord {
+                    tag,
+                    checksum,
+                    repeatable,
+                    applied_at,
+                })
             })
-            .collect())
+            .collect()
     }
 
     pub(crate) fn insert_tag(
@@ -486,6 +492,14 @@ mod tests {
             conn.insert_tag("20190101000000_d", None, false).is_err(),
             "tag stays unique"
         );
+
+        conn.execute_batch(
+            "alter table __migrant_migrations modify column is_repeatable boolean null;
+             update __migrant_migrations set is_repeatable = null;",
+        )
+        .unwrap();
+        let err = conn.applied_records().unwrap_err();
+        assert!(err.driver_error().is_some(), "{err:?}");
 
         conn.execute_batch("drop table __migrant_migrations;")
             .unwrap();

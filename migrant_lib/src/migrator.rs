@@ -1537,8 +1537,7 @@ impl Migrator {
         let applied = match applied {
             Ok(applied) => applied,
             Err(payload) => {
-                config.rollback_transaction();
-                let _ = config.restore_schema_scope(scope.as_deref());
+                config.recover_session(scope.as_deref());
                 panic::resume_unwind(payload)
             }
         };
@@ -1551,8 +1550,7 @@ impl Migrator {
             Err(source) => {
                 // Also ends a transaction a migration opened itself. This keeps
                 // the session, and the advisory lock it holds.
-                config.rollback_transaction();
-                let _ = config.restore_schema_scope(scope.as_deref());
+                config.recover_session(scope.as_deref());
                 let msg = message(source.as_ref());
                 match self.force {
                     ForceMode::Off => Err(Error::MigrationFailed {
@@ -1654,12 +1652,40 @@ impl Migrator {
         Ok(())
     }
 
-    /// Record the migration outside a transaction, in the table and in
-    /// `config`'s applied state
+    /// Record the migration outside its own transaction, in the table and in
+    /// `config`'s applied state.
+    ///
+    /// On sqlite another migrator can have recorded it since it was selected, so
+    /// the write lock is taken to look for that record, which is kept.
     fn record_tag(&self, config: &mut Config, record: &Record<'_>) -> Result<()> {
-        config.wait_while_locked(self.lock_timeout, || self.write_record(config, record))?;
+        config.wait_while_locked(self.lock_timeout, || {
+            if config.database_type() != DbKind::Sqlite {
+                return self.write_record(config, record);
+            }
+            config.begin_transaction()?;
+            let written = self
+                .write_missing_record(config, record)
+                .and_then(|()| config.commit_transaction());
+            if written.is_err() {
+                config.rollback_transaction();
+            }
+            written
+        })?;
         self.note_record(config, record);
         Ok(())
+    }
+
+    /// [`write_record`](Self::write_record), unless another migrator applied the
+    /// migration and recorded it
+    fn write_missing_record(&self, config: &Config, record: &Record<'_>) -> Result<()> {
+        let is_new = !config.recorded_checksums.contains_key(record.tag);
+        if self.direction == Direction::Up && is_new {
+            let records = config.load_applied_records()?;
+            if records.iter().any(|r| r.tag == record.tag) {
+                return Ok(());
+            }
+        }
+        self.write_record(config, record)
     }
 
     /// Record the migration as applied (`Up`) or un-applied (`Down`) in the

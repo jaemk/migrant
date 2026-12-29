@@ -1,6 +1,7 @@
 //! Random sequences of runs on an in-memory database: `plan` says what `apply`
-//! does, `plan_after` what a second run would, and the statuses match the tables that exist. Each seed is one sequence,
-//! so a failure names the seed that reproduces it.
+//! does, `plan_after` what a second run would, and the statuses match the tables
+//! that exist. Each seed is one sequence, so a failure names the seed that
+//! reproduces it.
 #![cfg(feature = "sqlite")]
 
 use std::collections::BTreeSet;

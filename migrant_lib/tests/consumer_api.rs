@@ -129,6 +129,16 @@ fn directions_parse_and_print() {
 }
 
 #[test]
+fn database_kinds_parse_and_print() {
+    for kind in [DbKind::Sqlite, DbKind::Postgres, DbKind::MySql] {
+        assert_eq!(kind.to_string().parse::<DbKind>().unwrap(), kind);
+    }
+    assert_eq!("MySQL".parse::<DbKind>().unwrap(), DbKind::MySql);
+    let err = "oracle".parse::<DbKind>().unwrap_err();
+    assert!(err.is_invalid_db_kind(), "{err:?}");
+}
+
+#[test]
 fn config_setters_chain_onto_construction() {
     let config = Config::with_settings(memory_settings().unwrap())
         .use_cli_compatible_tags(true)

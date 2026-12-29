@@ -239,12 +239,13 @@ fn apply_refreshes_applied_state_without_manual_reload() {
     let config = migrations_config(&settings);
     config.setup().unwrap();
 
-    // First single apply: create-users.
-    Migrator::with_config(&config).apply().unwrap();
+    let first = Migrator::with_config(&config).step(1).apply().unwrap();
+    assert_eq!(first.tags(), ["create-users"]);
 
-    // Second single apply on the same, never-reloaded config: must pick
-    // seed-users, not fail re-running create-users.
-    Migrator::with_config(&config).apply().unwrap();
+    // On the same, never-reloaded config: must pick seed-users, not fail
+    // re-running create-users.
+    let second = Migrator::with_config(&config).apply().unwrap();
+    assert_eq!(second.tags(), ["seed-users"]);
 
     let config = config.reload().unwrap();
     assert_eq!(
@@ -595,7 +596,7 @@ fn unknown_applied_tag_errors_and_allow_unknown_tags_opts_out() {
     let config = config.reload().unwrap();
 
     // Apply the first migration, then record a tag the code does not manage.
-    Migrator::with_config(&config).apply().unwrap();
+    Migrator::with_config(&config).step(1).apply().unwrap();
     raw_insert_tag(&config, "ghost");
 
     // A default Up run aborts on the unknown applied tag.
@@ -2108,6 +2109,105 @@ fn a_migration_holds_the_write_lock_from_its_start() {
     let config = file_config(&path, &[migration.boxed()]);
     let report = Migrator::with_config(&config).apply().unwrap();
     assert_eq!(report.tags(), ["locked"]);
+}
+
+// LOCK-4: nothing holds the write lock once a migration failed, so another run can
+// apply it before this one records the failure that it accepts.
+#[test]
+fn an_accepted_failure_keeps_the_record_of_another_run() {
+    /// Another run applies and records `raced`, then this one fails.
+    fn lose(conn: &ConnConfig) -> Result<(), BoxError> {
+        let other = migrant_lib::rusqlite::Connection::open(conn.config().database_path()?)?;
+        other.execute_batch(
+            "insert into __migrant_migrations (tag, applied_at) values ('raced', '2020-01-02');",
+        )?;
+        Err("already there".into())
+    }
+    let alone = FnMigration::with_tag("raced").up(|conn: ConnConfig| lose(&conn));
+    let in_transaction = FnMigration::with_tag("raced")
+        .up(|conn: ConnConfig| {
+            conn.with_sqlite_connection(|c| Ok::<_, BoxError>(c.execute_batch("rollback")?))?;
+            lose(&conn)
+        })
+        .in_transaction();
+    for raced in [alone.boxed(), in_transaction.boxed()] {
+        let dir = tempfile::tempdir().unwrap();
+        let later = EmbeddedMigration::with_tag("later").up("create table later (id integer);");
+        let config = file_config(&dir.path().join("app.db"), &[raced, later.boxed()]);
+        let report = Migrator::with_config(&config)
+            .force(ForceMode::AcceptFailures)
+            .apply()
+            .unwrap();
+        let outcomes: Vec<_> = report
+            .entries()
+            .iter()
+            .map(|e| (e.tag(), e.outcome()))
+            .collect();
+        assert_eq!(
+            outcomes,
+            [
+                ("raced", MigrationOutcome::FailedRecorded),
+                ("later", MigrationOutcome::Applied),
+            ]
+        );
+        assert_eq!(applied_tags(&config), ["raced", "later"]);
+        let handle = config.sqlite_connection().unwrap();
+        let applied_at: String = handle
+            .lock()
+            .unwrap()
+            .query_row(
+                "select applied_at from __migrant_migrations where tag = 'raced'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(applied_at, "2020-01-02", "the other run's record");
+    }
+}
+
+// LOCK-4
+#[test]
+fn a_fake_run_keeps_the_record_of_another_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.db");
+    let config = file_config(&path, &table_migrations(2));
+    config.setup().unwrap();
+    let raced = std::sync::atomic::AtomicBool::new(false);
+    let report = Migrator::with_config(&config)
+        .fake(true)
+        .on_progress(move |_| {
+            // The first call is for the start of `m0`.
+            if !raced.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                let other = migrant_lib::rusqlite::Connection::open(&path).unwrap();
+                let sql = "insert into __migrant_migrations (tag) values ('m0')";
+                other.execute_batch(sql).unwrap();
+            }
+        })
+        .apply()
+        .unwrap();
+    assert_eq!(report.tags(), ["m0", "m1"]);
+    assert_eq!(applied_tags(&config), ["m0", "m1"]);
+}
+
+#[test]
+fn a_failed_record_leaves_no_transaction_open() {
+    let config = failing_then_good_config();
+    config.setup().unwrap();
+    let handle = config.sqlite_connection().unwrap();
+    handle
+        .lock()
+        .unwrap()
+        .execute_batch(
+            "create trigger refuse before insert on __migrant_migrations
+             begin select raise(abort, 'refused'); end;",
+        )
+        .unwrap();
+    let err = Migrator::with_config(&config)
+        .force(ForceMode::AcceptFailures)
+        .apply()
+        .unwrap_err();
+    assert!(err.to_string().contains("refused"), "{err}");
+    assert!(handle.lock().unwrap().is_autocommit());
 }
 
 // LOCK-8

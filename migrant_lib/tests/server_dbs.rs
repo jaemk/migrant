@@ -651,6 +651,19 @@ fn assert_pg_connects_with_a_function(conn_str: &str, settings: &Settings) {
     let connected = config.with_postgres_client(|client| Ok(name(client)));
     assert_eq!(connected.unwrap(), "mine");
 
+    let url = conn_str.to_owned();
+    assert_lost_connection_is_not_made_again(
+        "select pg_terminate_backend(pg_backend_pid());",
+        |config, count| {
+            let connect = move || {
+                count();
+                Ok(Client::connect(&url, NoTls)?)
+            };
+            config.connect_postgres_with(connect).unwrap()
+        },
+        &unused,
+    );
+
     // The driver's own error, with the reason.
     let refused = lock_probe_config(settings)
         .connect_postgres_with(|| Ok(Client::connect("postgres://a@localhost:1/a", NoTls)?))
@@ -707,6 +720,18 @@ fn assert_mysql_connects_with_a_function(conn_str: &str) {
     let nowhere = OptsBuilder::from_opts(opts.clone()).db_name(None::<String>);
     let err = existing(Conn::new(nowhere).unwrap()).setup().unwrap_err();
     assert!(err.to_string().contains("no default database"), "{err}");
+
+    assert_lost_connection_is_not_made_again(
+        "kill connection_id();",
+        |config, count| {
+            let connect = move || {
+                count();
+                Ok(Conn::new(opts.clone())?)
+            };
+            config.connect_mysql_with(connect).unwrap()
+        },
+        &unused,
+    );
 }
 
 /// ERRORH-6: a failed migration's message has what the server said about it,
@@ -1233,6 +1258,43 @@ fn assert_lost_connection_ends_the_run(settings: &Settings, kill: &'static str) 
         // The next use connects again.
         let applied = config.applied_migrations().unwrap();
         assert!(applied.is_empty(), "{force}: {applied:?}");
+    }
+}
+
+/// LOCK-6: a run whose connection dies doesn't connect again to clean up after
+/// itself. `connect_with` makes a config connect to the database with a function
+/// that calls the one it is given.
+fn assert_lost_connection_is_not_made_again(
+    kill: &'static str,
+    connect_with: impl FnOnce(Config, Box<dyn Fn() + Send>) -> Config,
+    settings: &Settings,
+) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let config = Config::with_settings(settings.clone())
+        .use_migrations(&[
+            EmbeddedMigration::with_tag("kill").up(kill).boxed(),
+            EmbeddedMigration::with_tag("kill-alone")
+                .up(kill)
+                .no_transaction()
+                .boxed(),
+        ])
+        .unwrap();
+    let connections = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&connections);
+    let count = Box::new(move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+    });
+    let config = connect_with(config, count);
+    for (i, tag) in ["kill", "kill-alone"].into_iter().enumerate() {
+        let err = Migrator::with_config(&config)
+            .only([tag])
+            .allow_unknown_tags(true)
+            .apply()
+            .unwrap_err();
+        assert!(err.is_migration_failed(), "{tag}: {err:?}");
+        assert_eq!(connections.load(Ordering::SeqCst), i + 1, "{tag}");
     }
 }
 

@@ -178,19 +178,20 @@ naming the flag and the alternative of writing a `down.sql`. Coverage:
 `Forget: <tag>` lines, asks for confirmation, and makes the repairs. A TAG, a full tag or the name
 after the timestamp, limits it to that migration, and is an error when it doesn't need a repair. So
 is a name shared by several migrations that need one, listing them. `--no-confirm`/`-y` doesn't ask, `--dry-run` only lists, and `--no-sync` and
-`--lock-timeout` are as for `apply`. Any answer but `y` changes nothing and exits with status 1.
+`--lock-timeout` are as for `apply`. Any answer but `y` or `yes` changes nothing and exits with status 1.
 Coverage: `repair_accepts_changes_and_forgets_deleted_migrations`.
 
 ## CLIMIG-19
 
 `migrant apply --dry-run --sql` prints the SQL that the run would execute in place of the list of
 migrations, in order, as a script for the database's client. Each migration starts with a comment
-naming it, has its last statement ended with `;`, and is between `begin;` and `commit;` if the run
-would wrap it in a transaction. On Postgres, `reset search_path;` follows one that mentions it, since a
-run restores it (TXN-10). The script doesn't have migrant's own statements, so running it does
+naming it, has its last statement ended with `;`, and is between `begin;` (`start transaction;` on
+MySQL) and `commit;` if the run would wrap it in a transaction. On Postgres, `reset search_path;`
+follows one that mentions it, and on MySQL, a `use` of the configured database follows one that has a
+`use`, since a run restores them (TXN-10). The script doesn't have migrant's own statements, so running it does
 not record the migrations. With nothing to run it is only a comment. `--sql` without `--dry-run`, or
 with `--format`, is a usage error. Coverage: `apply_dry_run_sql_prints_a_script`,
-`scripts_end_their_last_statement`.
+`scripts_end_their_last_statement`, `use_statements_are_found`, and `tests/server_dbs.rs`.
 
 ## CLIMIG-20
 

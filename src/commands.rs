@@ -31,6 +31,10 @@ fn prompt(msg: &str) -> Result<String> {
     Ok(s.trim().to_string())
 }
 
+fn is_yes(answer: &str) -> bool {
+    answer.eq_ignore_ascii_case("y") || answer.eq_ignore_ascii_case("yes")
+}
+
 /// The editor to run and its arguments: `$VISUAL`, then `$EDITOR`, then `vim`
 /// (`notepad` on Windows)
 fn editor_command() -> Vec<String> {
@@ -338,7 +342,7 @@ pub fn repair(
                 "\nThis only changes the migrations table. No SQL is run or reverted, so the \
                  database must already be as the migrations describe."
             );
-            if !prompt("Continue? [y/N] ")?.eq_ignore_ascii_case("y") {
+            if !is_yes(&prompt("Continue? [y/N] ")?) {
                 return Err("Cancelled. Nothing was changed".into());
             }
         }
@@ -400,23 +404,45 @@ pub fn print_plan_sql(config: &Config, plan: &Run) -> Result<()> {
             outln!();
         }
         outln!("-- {}: {}", verb, entry.tag());
-        out!(
-            "{}",
-            script(&sql, migration.use_transaction(plan.direction))
-        );
+        let begin =
+            migration
+                .use_transaction(plan.direction)
+                .then_some(match config.database_type() {
+                    // `begin` starts a block in MariaDB's `ORACLE` mode.
+                    DbKind::MySql => "start transaction;",
+                    _ => "begin;",
+                });
+        out!("{}", script(&sql, begin));
         // As a run restores it, for the migrations that follow.
-        if config.database_type() == DbKind::Postgres
-            && sql.to_ascii_lowercase().contains("search_path")
-        {
-            outln!("reset search_path;");
+        match config.database_type() {
+            DbKind::Postgres if sql.to_ascii_lowercase().contains("search_path") => {
+                outln!("reset search_path;");
+            }
+            DbKind::MySql if may_change_database(&sql) => {
+                let name = config.settings().database_name().unwrap_or_default();
+                outln!("use `{}`;", name.replace('`', "``"));
+            }
+            _ => {}
         }
     }
     Ok(())
 }
 
+/// Whether a statement, or any other line, of `sql` starts with `use`
+fn may_change_database(sql: &str) -> bool {
+    sql.split([';', '\n']).any(|statement| {
+        let mut words = statement
+            .trim_start()
+            .split(|c: char| !c.is_alphanumeric() && c != '_');
+        words
+            .next()
+            .is_some_and(|word| word.eq_ignore_ascii_case("use"))
+    })
+}
+
 /// `sql` as a part of a script: its last statement ended, and in a transaction
-/// if it runs in one
-fn script(sql: &str, transaction: bool) -> String {
+/// that `begin` starts if it runs in one
+fn script(sql: &str, begin: Option<&str>) -> String {
     let sql = sql.strip_prefix('\u{feff}').unwrap_or(sql).trim();
     let last = sql
         .lines()
@@ -429,10 +455,9 @@ fn script(sql: &str, transaction: bool) -> String {
         line.ends_with(';') || code.trim_end().ends_with(';')
     });
     let end = if ended { "" } else { "\n;" };
-    if transaction {
-        format!("begin;\n{sql}{end}\ncommit;\n")
-    } else {
-        format!("{sql}{end}\n")
+    match begin {
+        Some(begin) => format!("{begin}\n{sql}{end}\ncommit;\n"),
+        None => format!("{sql}{end}\n"),
     }
 }
 
@@ -672,7 +697,7 @@ pub fn setup(config: &Config, quiet: bool) -> Result<()> {
 fn confirm_config_dir(dir: &Path) -> Result<PathBuf> {
     outln!("This creates {}", dir.join(CONFIG_FILE).display());
     let ans = prompt("Is this ok? [Y/n] ")?;
-    if ans.is_empty() || ans.eq_ignore_ascii_case("y") || ans.eq_ignore_ascii_case("yes") {
+    if ans.is_empty() || is_yes(&ans) {
         return Ok(dir.to_owned());
     }
     let ans = prompt("Directory to create it in, or nothing to cancel: ")?;
@@ -690,7 +715,7 @@ fn confirm_config_dir(dir: &Path) -> Result<PathBuf> {
 fn prompt_for_database_type() -> Result<DbKind> {
     loop {
         let answer = prompt("Database type (sqlite, postgres, or mysql): ")?;
-        match answer.to_ascii_lowercase().parse::<DbKind>() {
+        match answer.parse::<DbKind>() {
             Ok(kind) => return Ok(kind),
             Err(_) => outln!("Enter one of sqlite, postgres, or mysql"),
         }
@@ -984,9 +1009,21 @@ fn build_shell_command(
     }
 
     let mut url = url::Url::parse(&config.connect_string()?)?;
-    let password = decode(url.password().unwrap_or_default())?;
+    let mut password = decode(url.password().unwrap_or_default())?;
     url.set_password(None)
         .map_err(|_| "Unable to strip password from database connection string")?;
+    if config.database_type() == DbKind::Postgres {
+        // The driver, and psql, prefer one that is a parameter.
+        let query = url.query().unwrap_or_default().to_string();
+        let (passwords, others): (Vec<_>, Vec<_>) = query
+            .split('&')
+            .partition(|param| param.starts_with("password="));
+        if let Some((_, value)) = passwords.last().and_then(|param| param.split_once('=')) {
+            password = decode(value)?;
+            let others = others.join("&");
+            url.set_query((!others.is_empty()).then_some(&others));
+        }
+    }
     // Without a password, the client keeps its own ways to find one, e.g.
     // `PGPASSWORD` or `.pgpass`.
     let password_env = |name: &str| match password.as_str() {
@@ -1136,19 +1173,34 @@ mod tests {
 
     #[test]
     fn scripts_end_their_last_statement() {
-        for (sql, transaction, expected) in [
-            ("select 1;\n", true, "begin;\nselect 1;\ncommit;\n"),
-            ("\u{feff}select 1", true, "begin;\nselect 1\n;\ncommit;\n"),
+        let begin = Some("begin;");
+        for (sql, begin, expected) in [
+            ("select 1;\n", begin, "begin;\nselect 1;\ncommit;\n"),
+            ("\u{feff}select 1", begin, "begin;\nselect 1\n;\ncommit;\n"),
             (
                 "select 1 -- one\n-- done\n",
-                false,
+                None,
                 "select 1 -- one\n-- done\n;\n",
             ),
-            ("select 1;\n\n-- done", false, "select 1;\n\n-- done\n"),
-            ("select 1; -- done", false, "select 1; -- done\n"),
-            ("-- nothing", false, "-- nothing\n"),
+            ("select 1;\n\n-- done", None, "select 1;\n\n-- done\n"),
+            ("select 1; -- done", None, "select 1; -- done\n"),
+            ("-- nothing", None, "-- nothing\n"),
         ] {
-            assert_eq!(script(sql, transaction), expected, "{sql:?}");
+            assert_eq!(script(sql, begin), expected, "{sql:?}");
+        }
+    }
+
+    #[test]
+    fn use_statements_are_found() {
+        for (sql, expected) in [
+            ("use other;", true),
+            ("select 1; USE `other`", true),
+            ("select 1;\n  use`other`;", true),
+            ("select use_count from users;", false),
+            ("use_count;", false),
+            ("", false),
+        ] {
+            assert_eq!(may_change_database(sql), expected, "{sql:?}");
         }
     }
 
@@ -1198,6 +1250,21 @@ mod tests {
         assert_no_password_in_args(&spec.args);
         assert!(spec.args.iter().any(|a| a.starts_with("postgres://")));
         assert!(has_env(&spec, "PGPASSWORD"), "{:?}", spec.envs);
+
+        // The driver takes it as a parameter too.
+        for (query, expected) in [
+            ("password=p%40ss%20w", "postgres://me@localhost:5432/app"),
+            (
+                "connect_timeout=5&password=p%40ss%20w&options=-c%20a%3Db",
+                "postgres://me@localhost:5432/app?connect_timeout=5&options=-c%20a%3Db",
+            ),
+        ] {
+            let url = format!("postgres://me:other@localhost:5432/app?{query}");
+            let config = Config::with_settings(Settings::from_url(&url).unwrap());
+            let spec = build_shell_command(&config, no_client).unwrap();
+            assert_eq!(spec.args, [expected]);
+            assert!(has_env(&spec, "PGPASSWORD"), "{:?}", spec.envs);
+        }
     }
 
     #[test]

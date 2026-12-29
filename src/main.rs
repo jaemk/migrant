@@ -704,7 +704,16 @@ fn update(_: &clap::ArgMatches) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::database_hint;
+    use super::{database_hint, hint};
+
+    #[test]
+    fn a_connection_pooler_has_a_hint() {
+        let config_hint = |message: &str| hint(&migrant_lib::Error::Config(message.into()));
+        let pooler = "Connect to postgres directly, not through a pooler that assigns a connection";
+        let found = config_hint(pooler).expect("a hint");
+        assert!(found.contains("--no-sync"), "{found}");
+        assert_eq!(config_hint("`database_name` is empty"), None);
+    }
 
     #[test]
     fn database_errors_have_hints() {
@@ -786,9 +795,18 @@ mod tests {
                  GET_LOCK with pxc_strict_mode = ENFORCING }",
                 Some("--no-sync"),
             ),
+            (
+                "MySqlError { ERROR 1146 (42S02): Table 'app.nope' doesn't exist }",
+                None,
+            ),
+            ("IoError { permission denied }", None),
             // The server went away during a run.
             (
                 "MigrationFailed: `a` (Up): error communicating with the server: early eof",
+                None,
+            ),
+            (
+                "MigrationFailed: `a` (Up): IoError { server disconnected }",
                 None,
             ),
             (
