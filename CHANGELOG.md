@@ -1,7 +1,8 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.0-rc.14]
 ### Changed
+- Update `migrant_lib` to 1.0.0-rc.14. See the migrant_lib changelog
 - `repair` accepts `yes` as well as `y`
 
 ### Fixed

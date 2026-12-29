@@ -10,9 +10,9 @@ and macOS, for x86_64 and aarch64, and for Windows, built with every database an
 `migrant self update`. For Linux take the `musl` one, which is static. e.g.
 
 ```sh
-curl -LO https://github.com/jaemk/migrant/releases/download/cli-v1.0.0-rc.13/migrant-cli-v1.0.0-rc.13-x86_64-unknown-linux-musl.tar.gz
-tar xzf migrant-cli-v1.0.0-rc.13-x86_64-unknown-linux-musl.tar.gz
-install migrant-cli-v1.0.0-rc.13-x86_64-unknown-linux-musl/migrant ~/.local/bin/
+curl -LO https://github.com/jaemk/migrant/releases/download/cli-v1.0.0-rc.14/migrant-cli-v1.0.0-rc.14-x86_64-unknown-linux-musl.tar.gz
+tar xzf migrant-cli-v1.0.0-rc.14-x86_64-unknown-linux-musl.tar.gz
+install migrant-cli-v1.0.0-rc.14-x86_64-unknown-linux-musl/migrant ~/.local/bin/
 ```
 
 On an Apple silicon Mac it is `aarch64-apple-darwin` in place of
@@ -25,16 +25,16 @@ No database is enabled by default, so name at least one:
 
 ```sh
 # with bundled sqlite
-cargo install migrant --version 1.0.0-rc.13 --features sqlite
+cargo install migrant --version 1.0.0-rc.14 --features sqlite
 
 # with postgres
-cargo install migrant --version 1.0.0-rc.13 --features postgres
+cargo install migrant --version 1.0.0-rc.14 --features postgres
 
 # everything, including self-update
-cargo install migrant --version 1.0.0-rc.13 --features 'postgres sqlite mysql update'
+cargo install migrant --version 1.0.0-rc.14 --features 'postgres sqlite mysql update'
 ```
 
-`cargo binstall migrant@1.0.0-rc.13` downloads the release binary instead of building it.
+`cargo binstall migrant@1.0.0-rc.14` downloads the release binary instead of building it.
 
 | feature | |
 | --- | --- |
@@ -50,7 +50,7 @@ version. Its entrypoint is `migrant`, and it runs in `/project`, so mount the
 directory with your `Migrant.toml` there:
 
 ```sh
-docker run --rm -v "$PWD:/project" jaemk/migrant:1.0.0-rc.13 status
+docker run --rm -v "$PWD:/project" jaemk/migrant:1.0.0-rc.14 status
 ```
 
 It runs as user 10001, which can read a mounted project but usually not write to
@@ -66,7 +66,7 @@ Add `migrant_lib` to your project and enable a backend feature. See
 
 ```toml
 [dependencies]
-migrant_lib = { version = "1.0.0-rc.13", features = ["postgres-native-tls"] }
+migrant_lib = { version = "1.0.0-rc.14", features = ["postgres-native-tls"] }
 ```
 
 ## Shell completions
