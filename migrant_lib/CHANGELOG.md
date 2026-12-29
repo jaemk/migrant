@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.0-rc.14]
 ### Changed
 - `DbKind` parses in any case, as `Direction` and `ForceMode` do
 - Raise the lowest versions of the dependencies to ones that build, e.g. `url` 2.4 and `rustls` 0.23.29.
