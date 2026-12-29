@@ -75,6 +75,26 @@ jobs:
       - name: check (cli)
         run: cargo check --locked -p migrant --features sqlite,postgres,mysql,update
 
+  # the lower bounds of `[workspace.dependencies]`, and the docs as docs.rs builds them
+  minimal-versions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: docs (docs.rs)
+        run: cargo +nightly doc -p migrant_lib --features all,tokio,embed --no-deps
+        env:
+          RUSTDOCFLAGS: --cfg docsrs -D warnings
+      - run: cargo +nightly update -Z direct-minimal-versions
+      - name: check (lib, macros)
+        run: cargo +stable check -p migrant_lib -p migrant_macros --features migrant_lib/all,migrant_lib/tokio,migrant_lib/embed
+      - name: check (lib, rustls)
+        run: cargo +stable check -p migrant_lib --features sqlite,postgres-rustls,mysql-rustls
+      - name: check (cli)
+        run: cargo +stable check -p migrant --features sqlite,postgres,mysql,update
+
   test-lib:
     runs-on: ubuntu-latest
     services:

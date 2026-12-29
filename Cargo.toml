@@ -40,18 +40,19 @@ rust-version = "1.89"
 authors = ["James Kominick <james@kominick.com>"]
 license = "MIT"
 
+# The lowest versions that build: ci.yml checks them (`minimal-versions`)
 [workspace.dependencies]
 migrant_lib = { path = "migrant_lib", version = "1.0.0-rc.13" }
 
 # cli-only
-clap = "4"
-clap_complete = "4"
+clap = "4.6"
+clap_complete = "4.6"
 crossterm = "0.29"
 dotenvy = "0.15"
 ratatui = "0.30"
 # rustix and signal-hook as in crossterm
 rustix = "1"
-signal-hook = { version = "0.3", default-features = false }
+signal-hook = { version = "0.3.17", default-features = false }
 # the archive features are for the formats of the release files
 self_update = { version = "1.4", default-features = false, features = [
     "reqwest",
@@ -61,38 +62,39 @@ self_update = { version = "1.4", default-features = false, features = [
     "compression-tar-gz",
     "compression-zip-deflate",
 ] }
-serde_json = "1"
-assert_cmd = "2"
-predicates = "3"
+serde_json = "1.0.120"
+assert_cmd = "2.1"
+predicates = "3.0.1"
 # as in self_update, to write the archives its tests read
-flate2 = "1"
-tar = "0.4"
+flate2 = "1.1"
+tar = "0.4.41"
 zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 
 # library-only
-log = "0.4"
+log = "0.4.28"
 # 28.0.4: rustls connections that skip the hostname check
 mysql = "28.0.4"
-native-tls = "0.2"
-percent-encoding = "2"
+native-tls = "0.2.12"
+percent-encoding = "2.3.1"
 # 0.19.10: `sslnegotiation`
 postgres = "0.19.10"
 postgres-native-tls = "0.5.1"
 rusqlite = "0.44"
-rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+# 0.23.29: the ML-DSA schemes, which `mysql` uses
+rustls = { version = "0.23.29", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-native-certs = "0.8"
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1.0.220", features = ["derive"] }
 sha2 = "0.10"
-tempfile = "3"
-thiserror = "2"
-tokio = { version = "1", default-features = false }
+tempfile = "3.5"
+thiserror = "2.0.20"
+tokio = { version = "1.27", default-features = false }
 tokio-postgres-rustls = { version = "0.14", default-features = false }
 toml = "0.9"
-url = "2"
+url = "2.4"
 
 # migrant_macros
-quote = "1"
-syn = { version = "2", default-features = false, features = ["parsing", "printing", "proc-macro"] }
+quote = "1.0.35"
+syn = { version = "2.0.87", default-features = false, features = ["parsing", "printing", "proc-macro"] }
 
 [dependencies]
 clap = { workspace = true }

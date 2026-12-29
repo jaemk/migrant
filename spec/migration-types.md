@@ -30,9 +30,9 @@ connection (`rusqlite::Connection`, `postgres::Client`, `mysql::Conn`) to a clos
 the method for a different backend returns `Error::Config`. The closure's error is returned as in
 LIBRAR-17. `migrant_lib::postgres` and
 `migrant_lib::mysql` re-export the driver crates, as `migrant_lib::rusqlite` does. Coverage:
-`tests/sqlite.rs` (`a_custom_migratable_executes_sql_in_the_migrators_transaction`,
-`an_in_transaction_fn_migration_rolls_back_its_work`), `tests/server_dbs.rs` driver-handle
-phases.
+`migrant_lib/tests/sqlite.rs` (`a_custom_migratable_executes_sql_in_the_migrators_transaction`,
+`an_in_transaction_fn_migration_rolls_back_its_work`), `migrant_lib/tests/server_dbs.rs`
+driver-handle phases.
 
 ## MIGTYPE-11
 
@@ -40,8 +40,8 @@ The connection is held for the length of a `with_*` closure. Calling `execute`,
 `sqlite_connection`, or another `with_*` method inside one, on the same thread, returns
 `Error::Config` instead of waiting forever. The handle from `sqlite_connection()` is a plain
 mutex: a caller that keeps it locked while calling another method still deadlocks. Coverage:
-`using_conn_config_inside_a_connection_closure_is_an_error` in `tests/sqlite.rs` and the
-transaction-safety phases of `tests/server_dbs.rs`.
+`using_conn_config_inside_a_connection_closure_is_an_error` in `migrant_lib/tests/sqlite.rs` and the
+transaction-safety phases of `migrant_lib/tests/server_dbs.rs`.
 
 ## MIGTYPE-4
 

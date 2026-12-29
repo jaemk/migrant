@@ -145,6 +145,73 @@ fn a_url_for_another_client_has_a_hint() {
     }
 }
 
+// SELFUP-1: here since CI builds the binary for these tests without `update`.
+#[cfg(not(feature = "update"))]
+#[test]
+fn self_update_without_its_feature_says_how_to_get_it() {
+    Command::cargo_bin("migrant")
+        .expect("binary built")
+        .args(["self", "update"])
+        .assert()
+        .code(1)
+        .stderr(contains("requires the `update` cargo feature"))
+        .stderr(contains("hint: this `migrant` was built with only: "))
+        .stderr(contains(" update'`"));
+}
+
+/// CLIMIG-4, CLIMIG-5: while another run has the lock, `--lock-timeout` gives up
+/// on it and `--no-sync` goes ahead without it.
+fn lock_flags_apply_to_each_run(project: &Project, kind: &str) {
+    use migrant_lib::{Config, ConnConfig, FnMigration, Migrator, Settings};
+    use std::sync::{mpsc, Arc, Mutex};
+    use std::time::Duration;
+
+    const TABLE: &str = "cli_test_migrations";
+    let url = project.url.as_str();
+    let settings = match kind {
+        "postgres" => Settings::configure_postgres()
+            .database_url(url)
+            .migrations_table(TABLE)
+            .build(),
+        _ => Settings::configure_mysql()
+            .database_url(url)
+            .migrations_table(TABLE)
+            .build(),
+    };
+    let (locked, is_locked) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
+    let released = Arc::new(Mutex::new(released));
+    // It fails in the end, so that it isn't recorded.
+    let hold = FnMigration::with_tag("hold").up(move |_: ConnConfig| -> Result<(), String> {
+        locked.send(()).map_err(|e| e.to_string())?;
+        let _ = released.lock().unwrap().recv();
+        Err("released".into())
+    });
+    let config = Config::with_settings(settings.expect("settings"))
+        .use_migrations([hold.boxed()])
+        .expect("use migrations");
+    let holder = std::thread::spawn(move || {
+        Migrator::with_config(&config)
+            .allow_unknown_tags(true)
+            .allow_out_of_order(true)
+            .apply()
+    });
+    is_locked
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the other run has the lock");
+
+    for command in ["apply", "redo"] {
+        project
+            .run(&[command, "--lock-timeout", "1"])
+            .code(1)
+            .stderr(contains("LockTimeout"));
+        project.run(&[command, "--no-sync"]).success();
+    }
+    drop(release);
+    let err = holder.join().expect("join").unwrap_err();
+    assert!(err.to_string().contains("released"), "{err}");
+}
+
 /// `failure` is what the database says about inserting into a missing column.
 fn end_to_end(kind: &str, url: &str, failure: &[&str]) {
     let project = Project::new(kind, url);
@@ -172,6 +239,7 @@ fn end_to_end(kind: &str, url: &str, failure: &[&str]) {
         .success()
         .stdout(contains("Reverting: 20260102000000_seed  ✓"))
         .stdout(contains("Applying: 20260102000000_seed  ✓"));
+    lock_flags_apply_to_each_run(&project, kind);
 
     project.migration(
         "20260103000000_broken",
@@ -192,17 +260,29 @@ fn end_to_end(kind: &str, url: &str, failure: &[&str]) {
         .stdout(contains("[✓] 20260102000000_seed"))
         .stdout(contains("[ ] 20260103000000_broken"));
 
-    // As in the output of `pg_dump`
-    if kind == "postgres" {
-        let set = "select pg_catalog.set_config('search_path', '', false);";
-        project.migration("20260103000000_broken", set, "--");
-        project
-            .run(&["apply", "--dry-run", "--sql"])
-            .success()
-            .stdout(contains("commit;\nreset search_path;\n"));
-        project.run(&["apply"]).success();
-        project.run(&["status", "--check"]).success();
-    }
+    // CLIMIG-19: a migration that changes where tables are looked up. The one for
+    // postgres is in the output of `pg_dump`.
+    let database = url::Url::parse(url).expect("parse url").path()[1..].to_owned();
+    let (begin, change, restore) = match kind {
+        "postgres" => (
+            "begin;",
+            "select pg_catalog.set_config('search_path', '', false);",
+            "reset search_path;\n".to_owned(),
+        ),
+        _ => (
+            "start transaction;",
+            "use information_schema;",
+            format!("use `{database}`;\n"),
+        ),
+    };
+    project.migration("20260103000000_broken", change, "--");
+    let script = format!("_broken\n{begin}\n{change}\ncommit;\n{restore}");
+    project
+        .run(&["apply", "--dry-run", "--sql"])
+        .success()
+        .stdout(contains(script));
+    project.run(&["apply"]).success();
+    project.run(&["status", "--check"]).success();
 
     project
         .run(&["apply", "--down", "--all"])
@@ -212,6 +292,12 @@ fn end_to_end(kind: &str, url: &str, failure: &[&str]) {
         .run(&["status", "--check"])
         .code(3)
         .stdout(contains("3 pending"));
+    // Only after the one that needs it.
+    project
+        .run(&["apply", "--dry-run", "--sql"])
+        .success()
+        .stdout(contains("-- apply: ").count(3))
+        .stdout(contains(restore).count(1));
 }
 
 #[cfg(any(feature = "postgres", feature = "postgres-rustls"))]

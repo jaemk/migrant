@@ -1,8 +1,8 @@
 //! CLI integration tests
 //!
-//! These run the compiled `migrant` binary against the repo's own
-//! `Migrant.toml` (sqlite) and `migrations/` directory, so they require
-//! the `sqlite` feature and mutate `db/migrant.db`:
+//! These run the compiled `migrant` binary on sqlite projects in temporary
+//! directories, one of them a copy of the repo's own `Migrant.toml` and
+//! `migrations/`, so they require the `sqlite` feature:
 //!
 //! ```text
 //! cargo test --features sqlite,integration_tests
@@ -60,7 +60,7 @@ fn kitchen_sink() {
     // Shadows the module-level helper so every invocation below runs inside the
     // copied project rather than the repo root.
     let migrant = || {
-        let mut cmd = Command::cargo_bin("migrant").expect("binary built");
+        let mut cmd = migrant();
         cmd.current_dir(project.path());
         cmd
     };
@@ -170,12 +170,7 @@ fn status_reports_text_and_json() {
         "drop table status_b;",
     );
 
-    // `apply` with no flags now applies every pending migration, so use
-    // `--step 1` to leave one applied and one pending. `new_migration`
-    // guarantees the two migrations landed in distinct seconds, but the
-    // status/list output is still not committed to a specific tag ordering
-    // here, so assert on the mixed state and counts rather than which
-    // specific tag ends up applied.
+    // Leave one applied and one pending.
     migrant()
         .current_dir(dir.path())
         .args(["apply", "--step", "1"])
@@ -273,9 +268,8 @@ fn new_migration(dir: &std::path::Path, tag: &str, up: &str, down: &str) {
 }
 
 /// Create a migration directory directly on disk with a caller-chosen 14-digit
-/// timestamp `stamp` and `tag`, bypassing `migrant new`. This is the only way
-/// to force two migrations to share the exact same timestamp second (which
-/// `migrant new` + [`wait_for_distinct_migration_second`] deliberately avoids).
+/// timestamp `stamp` and `tag`, bypassing `migrant new`, whose timestamp is the
+/// current second.
 fn raw_migration(dir: &std::path::Path, stamp: &str, tag: &str, up: &str, down: &str) {
     let mig_dir = dir.join("migrations").join(format!("{}_{}", stamp, tag));
     std::fs::create_dir_all(&mig_dir).expect("create migration dir");
@@ -1417,6 +1411,13 @@ fn init_prompts_for_the_database_and_runs_setup() {
     assert!(settings.contains("database_path = \"data/my.db\""));
     assert!(dir.path().join("sub/dir/data/my.db").is_file());
 
+    // The file can also be given as a URL.
+    let dir = tempfile::tempdir().expect("create tempdir");
+    init(dir.path(), &[], "y\nsqlite\nsqlite:data/my.db\n").success();
+    let settings = read(dir.path().join("Migrant.toml"));
+    assert!(settings.contains("database_url = \"sqlite:data/my.db\""));
+    assert!(dir.path().join("data/my.db").is_file());
+
     let dir = tempfile::tempdir().expect("create tempdir");
     init(dir.path(), &[], "n\n\n")
         .code(1)
@@ -1455,6 +1456,16 @@ fn init_prompts_for_the_database_and_runs_setup() {
     .stderr(contains("`MIGRANT_TEST_UNSET` referenced in settings"));
     let settings = read(dir.path().join("Migrant.toml"));
     assert!(settings.contains("database_url = \"env:MIGRANT_TEST_UNSET\""));
+
+    // Nothing listens at this one, or this binary has no driver for it.
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let url = "postgres://me@127.0.0.1:1/app";
+    init(dir.path(), &["--type", "postgres"], &format!("y\n{url}\n"))
+        .code(1)
+        .stdout(contains("Running: ").not())
+        .stderr(contains("was written, but not set up"));
+    let settings = read(dir.path().join("Migrant.toml"));
+    assert!(settings.contains(&format!("database_url = \"{url}\"")));
 }
 
 // CLIPRO-3: `which-config` helps to find out why a file can't be used.
@@ -1588,6 +1599,45 @@ fn init_with_a_url() {
         .stdout(contains("Setup complete"));
 }
 
+// CLIPRO-1: `init` ends with what to do next, which depends on what it wrote.
+#[test]
+fn init_says_what_is_next() {
+    let init = |args: &[&str], stdin: &str| {
+        let dir = tempfile::tempdir().expect("create tempdir");
+        migrant()
+            .current_dir(dir.path())
+            .arg("init")
+            .args(args)
+            .write_stdin(stdin)
+            .assert()
+            .success()
+    };
+    let set_up = "Next, run `migrant setup`";
+    for (args, next) in [
+        (
+            &["-y", "--type", "sqlite"][..],
+            "The database will be `app.db` next to it",
+        ),
+        (
+            &["-y", "--type", "postgres"],
+            "Fill in the database settings",
+        ),
+        (&["-y", "--type", "mysql"], "Fill in the database settings"),
+        (&["-y", "--type", "sqlite", "--default-from-env"], set_up),
+        (&["-y", "--type", "postgres", "--default-from-env"], set_up),
+        (&["-y", "--url", "sqlite:app.db"], set_up),
+    ] {
+        init(args, "").stdout(contains("Created: ").and(contains(next)));
+        init(&[args, &["--quiet"]].concat(), "").stdout("");
+    }
+
+    let interactive = ["--url", "sqlite:app.db"];
+    let next = "Next, create a migration with `migrant new <NAME>`";
+    init(&interactive, "y\n").stdout(contains("Created: ").and(contains(next)));
+    init(&[&interactive[..], &["--quiet"]].concat(), "y\n")
+        .stdout(contains("Created: ").not().and(contains(next).not()));
+}
+
 // CLIPRO-8: a command is required, and leaving it out prints the help.
 #[test]
 fn no_command_prints_the_help() {
@@ -1614,7 +1664,17 @@ fn commands_of_other_tools_have_a_tip() {
         (&["migrate"], "`migrant apply` applies"),
         (&["rollback"], "`migrant apply --down` reverts"),
         (&["--quiet", "down", "2"], "`migrant apply --down` reverts"),
+        (&["fresh"], "`migrant redo --all` reverts"),
         (&["create", "users"], "`migrant new <NAME>`"),
+        (&["info"], "`migrant status` shows"),
+        (&["validate"], "`migrant check` checks"),
+        (&["console"], "`migrant shell` opens"),
+        (&["update"], "`migrant self update` replaces"),
+        (
+            &["completions", "zsh"],
+            "`migrant self completions <SHELL>`",
+        ),
+        (&["version"], "`migrant --version` prints"),
         (&["aply"], "a similar subcommand exists: 'apply'"),
     ] {
         migrant()
@@ -3091,6 +3151,16 @@ fn redo_applies_what_it_reverted() {
     run(&["redo", "--rerun-repeatable"])
         .success()
         .stdout(contains("Re-applying: 20200104000000_seed  ✓\n"));
+
+    // With nothing to revert, it still applies a repeatable migration that is due.
+    run(&["apply", "--down", "--all"]).success();
+    let seed = "-- migrant:repeatable\nselect 1;";
+    raw_migration(dir.path(), "20200104000000", "seed", seed, "");
+    run(&["redo"]).success().stdout(
+        contains("Re-applying: 20200104000000_seed  ✓\n")
+            .and(contains("Reverting: ").not())
+            .and(contains("Nothing to redo").not()),
+    );
 }
 
 // CLIMIG-18
@@ -3134,6 +3204,10 @@ fn repair_accepts_changes_and_forgets_deleted_migrations() {
         names.iter().map(line).collect()
     };
     run(&["repair", "--dry-run"]).success().stdout(plan(&names));
+    // What was asked for, so `--quiet` leaves it.
+    run(&["repair", "--dry-run", "-q"])
+        .success()
+        .stdout(plan(&names));
     answer("").code(1);
     answer("n\n")
         .code(1)
@@ -3148,7 +3222,7 @@ fn repair_accepts_changes_and_forgets_deleted_migrations() {
         .success()
         .stdout(format!("{}Repaired\n", plan(&["a", "c"])));
     run(&["status", "--check"]).code(3);
-    answer("y\n").success().stdout(contains("Repaired"));
+    answer("yes\n").success().stdout(contains("Repaired"));
     run(&["status", "--check"]).success();
     run(&["apply"]).success();
     run(&["repair", "-q"]).success().stdout("");
@@ -3172,6 +3246,8 @@ fn repair_accepts_changes_and_forgets_deleted_migrations() {
     run(&["repair", "20200102000000_same", "-y"])
         .success()
         .stdout("Accept: 20200102000000_same  (changed since applied)\nRepaired\n");
+    run(&["repair", "-y", "-q"]).success().stdout("");
+    run(&["status", "--check"]).success();
 }
 
 // CLIMIG-21
@@ -3472,6 +3548,16 @@ fn shell_finds_the_mariadb_client() {
             ))
             .stderr(contains("can't require TLS"));
     }
+
+    migrant()
+        .current_dir(dir.path())
+        .env("PATH", dir.path().join("empty"))
+        .arg("shell")
+        .assert()
+        .code(1)
+        .stderr(contains(
+            "Can't find any of `mysqlsh`, `mysql`, and `mariadb`, which `shell` opens",
+        ));
 }
 
 // CLIMIG-1

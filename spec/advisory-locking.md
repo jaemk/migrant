@@ -37,7 +37,9 @@ state (and re-checks a `target`), and selects again, so a migration another run 
 skipped. The run waits while another connection has the database locked.
 
 A migration that runs outside a transaction, or is only recorded (`fake`), gets the same
-check without holding the lock, so a run that starts it at the same moment is not held off.
+check without holding the lock, so a run that starts it at the same moment is not held off. One that
+is only recorded, or that failed and is recorded with `ForceMode::AcceptFailures`, takes the write
+lock to do so, and keeps the record that another run made in the meantime.
 
 ## LOCK-5
 
@@ -52,7 +54,8 @@ genuinely dead connection (its rollback also fails) is dropped.
 A synchronized run never continues after its locked session is gone. If the
 connection had to be dropped and re-established mid-run (LOCK-5's dead-connection
 case), the run aborts with an error before applying or recording anything on the
-new, unlocked session. The applied-state re-read at the start of a run does not
+new, unlocked session. A run that ends because its connection is gone doesn't connect again to
+roll back or to release the lock. The applied-state re-read at the start of a run does not
 re-read the settings file or swap the connection (see MIGRATOR-1), so the run
 cannot silently migrate over a different connection than the one it locked.
 
@@ -70,8 +73,8 @@ and `up` runs.
 timeout passes without taking it, the run fails with `Error::LockTimeout { timeout }` before reading
 applied state or applying anything. Without it the run waits as LOCK-2 describes. On a server
 database it has no effect with `synchronized(false)`. On sqlite it bounds each wait for a
-locked database (LOCK-4), so the run can time out after applying some migrations. The CLI's `--lock-timeout SECS` on `apply`
-and `redo` sets it and conflicts with `--no-sync`.
+locked database (LOCK-4), so the run can time out after applying some migrations. The CLI's `--lock-timeout SECS` on `apply`,
+`redo`, and `repair` sets it and conflicts with `--no-sync`.
 
 ## LOCK-9
 
@@ -111,15 +114,17 @@ A mysql cluster can prohibit `GET_LOCK`, as Percona XtraDB Cluster does with its
 `mysql.rs`, and `database_errors_have_hints`.
 
 Coverage: LOCK-4: `concurrent_runs_on_one_file_apply_each_migration_once`,
-`a_down_run_stops_at_its_target_when_another_run_reverts_past_it`, and
-`a_migration_holds_the_write_lock_from_its_start` in `migrant_lib/tests/sqlite.rs`. LOCK-9: `lock_key_identifies_the_table` and `lock_is_per_table` in `pg.rs`,
+`a_down_run_stops_at_its_target_when_another_run_reverts_past_it`,
+`a_migration_holds_the_write_lock_from_its_start`, `an_accepted_failure_keeps_the_record_of_another_run`,
+and `a_fake_run_keeps_the_record_of_another_run` in `migrant_lib/tests/sqlite.rs`. LOCK-9: `lock_key_identifies_the_table` and `lock_is_per_table` in `pg.rs`,
 `lock_name_identifies_the_database_and_table` and `lock_is_per_database_and_table` in
 `mysql.rs`. The mysql tests run against MySQL and MariaDB. LOCK-2:
 `assert_wait_outlasts_a_statement_limit` and `assert_lock_ends_with_the_run` in
-`migrant_lib/tests/server_dbs.rs`. LOCK-6: `assert_lost_connection_ends_the_run` there. LOCK-8: the lock-timeout phases of `migrant_lib/tests/server_dbs.rs` (a lock held
+`migrant_lib/tests/server_dbs.rs`. LOCK-6: `assert_lost_connection_ends_the_run` and `assert_lost_connection_is_not_made_again` there. LOCK-8: the lock-timeout phases of `migrant_lib/tests/server_dbs.rs` (a lock held
 by another session times out, a free one is taken), `lock_timeout_bounds_the_wait_for_a_locked_database`
-in `tests/sqlite.rs`, and `apply_lock_timeout_parses_and_conflicts_with_no_sync` in
-`tests/migrant.rs`. Others: `migrant_lib/src/drivers/pg.rs`, `mysql.rs` (`advisory_lock`, gated on
+in `migrant_lib/tests/sqlite.rs`, and `apply_lock_timeout_parses_and_conflicts_with_no_sync` in
+`tests/migrant.rs`. The flags of `apply` and `redo` against a held lock: `lock_flags_apply_to_each_run`
+in `tests/server_dbs.rs`. Others: `migrant_lib/src/drivers/pg.rs`, `mysql.rs` (`advisory_lock`, gated on
 the test connection strings and run via `test.sh`); both drivers' `advisory_lock`
 tests cover exclusivity and lock survival across an in-transaction error;
 end-to-end apply/unapply, the `force`-past-failure phase, and the

@@ -14,7 +14,8 @@ recorded; see [checksum-drift-detection.md](checksum-drift-detection.md)),
 `Tag` (invalid or duplicate tag, or one that can't be a run's target), `Path`, `InvalidDbKind`,
 `FeatureRequired` (operation needs a disabled cargo feature), `Config` (including
 an unparseable settings file or connection string, an invalid `ForceMode` string, and an unreadable or
-invalid `ssl_cert_file`), `Io`, and `Driver`. The enum is `#[non_exhaustive]`.
+invalid `ssl_cert_file`), `LockTimeout` (LOCK-8), `Io`, `Driver`, and `Callback` (an application's own
+error from a function that was lent the connection; see LIBRAR-17). The enum is `#[non_exhaustive]`.
 There is no "nothing to apply" error variant: a run with nothing pending returns
 an empty `Report` (see [migrator-api.md](migrator-api.md)).
 
@@ -43,7 +44,7 @@ library- or CLI-specific remedy; the CLI adds its flag hints (CLIMIG-7).
 `Error` exposes predicate methods for branching without matching the
 `#[non_exhaustive]` enum: `is_config`, `is_migration`, `is_migration_failed`, `is_migration_not_found`,
 `is_migration_ordering`, `is_checksum_mismatch`, `is_empty_down`, `is_empty_up`, `is_path`, `is_tag`,
-`is_io`, `is_invalid_db_kind`, `is_feature_required`, `is_driver`.
+`is_io`, `is_invalid_db_kind`, `is_feature_required`, `is_lock_timeout`, `is_driver`, `is_callback`.
 
 ## ERRORH-6
 

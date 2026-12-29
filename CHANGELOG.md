@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+### Changed
+- `repair` accepts `yes` as well as `y`
+
+### Fixed
+- `shell` keeps a password that is the `password` parameter of a postgres `database_url` out of the
+  arguments of `psql`, where other users of the machine can see it
+- `apply --dry-run --sql` goes back to the configured mysql database after a migration with a `use`, as
+  a run does, and starts a transaction with `start transaction` on mysql, since `begin` starts a block
+  in MariaDB's `ORACLE` mode
+- `apply` with `--force` or `--fake` on sqlite keeps the record of another run that applied the same
+  migration in the meantime. It failed with a unique constraint error
+
 ## [1.0.0-rc.13]
 ### Added
 - `init` asks for the SQLite file, or the URL of the server, in place of opening the template in the

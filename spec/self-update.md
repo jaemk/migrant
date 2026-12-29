@@ -5,7 +5,8 @@ self update subcommand pulling the latest release binary from GitHub.
 ## SELFUP-1
 
 `migrant self update` replaces the running binary with the latest GitHub release. Requires
-the `update` cargo feature.
+the `update` cargo feature. Without it, the error says how to get a binary that has it. Coverage:
+`self_update_without_its_feature_says_how_to_get_it`.
 
 ## SELFUP-2
 

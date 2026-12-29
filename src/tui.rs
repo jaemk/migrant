@@ -635,9 +635,9 @@ mod tests {
         assert!(buffer_text(&mut app).contains("migrant new <NAME>"));
         for code in ['j', 'k', 'g', 'G', 't', 'd', 'u'] {
             press(&mut app, KeyCode::Char(code));
+            assert_eq!(None, app.list_state.selected(), "{code}");
         }
         assert_eq!("Nothing to apply", app.message);
-        assert_eq!(None, app.list_state.selected());
     }
 
     // TUI-3
@@ -730,6 +730,10 @@ mod tests {
             app.handle_key(quit_key);
             assert!(app.quit);
         }
+        let mut app = test_app();
+        app.handle_key(key(KeyCode::Char('c')));
+        app.handle_key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        assert!(!app.quit);
     }
 
     // TUI-3

@@ -1,5 +1,19 @@
 # Changelog
 
+## [Unreleased]
+### Changed
+- `DbKind` parses in any case, as `Direction` and `ForceMode` do
+- Raise the lowest versions of the dependencies to ones that build, e.g. `url` 2.4 and `rustls` 0.23.29.
+  A `Cargo.lock` with older ones failed to compile
+
+### Fixed
+- A run whose migration loses the connection returns the error without connecting again. It connected to
+  clean up, which called the function given to `connect_postgres_with` or `connect_mysql_with` once more
+- On sqlite, a run with `ForceMode::AcceptFailures` or `fake` keeps the record of another run that
+  applied the same migration in the meantime. It failed with a unique constraint error
+- Reading a migrations table that was altered to have other types, or NULLs, is `Error::Driver`. It
+  panicked with postgres and mysql
+
 ## [1.0.0-rc.13]
 ### Added
 - `Error::Callback`, an error of the application's own from a function that was lent the connection

@@ -6,10 +6,12 @@ shell subcommand opening an interactive REPL to the configured database.
 
 `migrant shell` opens the backend's interactive client connected to the configured
 database: `sqlite3`, `psql`, or for mysql the first one on `$PATH` of the MySQL Shell (`mysqlsh`),
-`mysql`, and `mariadb`. The password of a server database is never in argv. It is in the environment
+`mysql`, and `mariadb`. The password of a server database is never in argv, also when it is the
+`password` parameter of a postgres `database_url`. It is in the environment
 (`PGPASSWORD`/`MYSQL_PWD`), or for `mysqlsh`, which ignores `MYSQL_PWD`, in an option file that is a
 pipe (`--defaults-extra-file=/dev/fd/N`). On Windows `mysqlsh` asks for it. Coverage:
-`shell_gives_mysqlsh_the_password`, `an_option_file_has_any_password`.
+`postgres_shell_keeps_password_out_of_argv`, `shell_gives_mysqlsh_the_password`,
+`an_option_file_has_any_password`.
 
 ## SHELL-2
 

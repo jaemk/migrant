@@ -13,7 +13,7 @@ pub(crate) fn is_valid_simple_tag(tag: &str) -> bool {
 /// A "full" tag is a 14-digit (timestamp-style) prefix followed by a name:
 /// `[0-9]{14}_[a-z0-9_-]+`
 ///
-/// Generated tags (the `migrant` CLI tool and `migrant_lib::new`) only use `-` in
+/// Generated tags (`Config::create_migration` and the CLI's `new`) only use `-` in
 /// the name, but `_` is accepted since 0.x allowed it.
 pub(crate) fn is_valid_full_tag(tag: &str) -> bool {
     match tag.split_once('_') {

@@ -261,7 +261,7 @@ pub enum DbKind {
 impl std::str::FromStr for DbKind {
     type Err = Error;
     fn from_str(s: &str) -> Result<Self> {
-        Ok(match s {
+        Ok(match s.to_ascii_lowercase().as_str() {
             "sqlite" => DbKind::Sqlite,
             "postgres" => DbKind::Postgres,
             "mysql" => DbKind::MySql,

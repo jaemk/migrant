@@ -222,15 +222,17 @@ impl PgConn {
     pub(crate) fn applied_records(&mut self) -> Result<Vec<AppliedRecord>> {
         let stmt = self.sql(sql::GET_MIGRATIONS_PG);
         let rows = self.client.query(&*stmt, &[]).driver()?;
-        Ok(rows
-            .iter()
-            .map(|row| AppliedRecord {
-                tag: row.get(0),
-                checksum: row.get(1),
-                repeatable: row.get(2),
-                applied_at: row.get(3),
+        // `get` panics on a value of another type, which an altered table can have.
+        rows.iter()
+            .map(|row| {
+                Ok(AppliedRecord {
+                    tag: row.try_get(0).driver()?,
+                    checksum: row.try_get(1).driver()?,
+                    repeatable: row.try_get(2).driver()?,
+                    applied_at: row.try_get(3).driver()?,
+                })
             })
-            .collect())
+            .collect()
     }
 
     pub(crate) fn insert_tag(
@@ -562,6 +564,14 @@ mod tests {
             "tag stays unique"
         );
 
+        conn.execute_batch(
+            "alter table __migrant_migrations alter column is_repeatable drop not null;
+             update __migrant_migrations set is_repeatable = null;",
+        )
+        .unwrap();
+        let err = conn.applied_records().unwrap_err();
+        assert!(err.driver_error().is_some(), "{err:?}");
+
         conn.execute_batch("drop table __migrant_migrations;")
             .unwrap();
     }
@@ -662,7 +672,8 @@ mod tests {
         std::mem::swap(&mut conn.client, &mut other.client);
         let err = conn.begin().unwrap_err();
         assert!(err.is_config(), "{err:?}");
-        assert!(err.to_string().contains("pooler"), "{err}");
+        // The CLI looks for this to add its hint.
+        assert!(err.to_string().contains("not through a pooler"), "{err}");
         conn.rollback().unwrap();
 
         // Only the session that has it can release the lock.

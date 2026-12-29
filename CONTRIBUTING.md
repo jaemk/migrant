@@ -45,6 +45,10 @@ make docs-check
 The minimum supported Rust version is `rust-version` in the manifests, which CI builds with.
 Changing it also means changing the `msrv` job in `.github/workflows/ci.yml`.
 
+The versions in `[workspace.dependencies]` are the lowest ones that build. The `minimal-versions` job
+resolves them with `cargo +nightly update -Z direct-minimal-versions`: raise a version there when it
+fails.
+
 
 ## Submitting Changes
 
