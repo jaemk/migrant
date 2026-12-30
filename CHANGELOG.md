@@ -1,8 +1,11 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.0-rc.15]
 ### Added
 - A hint for `sslrootcert` or `ssl-ca` in `database_params`, which names `ssl_cert_file`
+
+### Changed
+- Update `migrant_lib` to 1.0.0-rc.15. See the migrant_lib changelog
 
 ### Fixed
 - An `ssl_cert_file` with several certificates works with postgres, and a postgres migration can

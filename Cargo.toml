@@ -1,6 +1,6 @@
 [package]
 name = "migrant"
-version = "1.0.0-rc.14"
+version = "1.0.0-rc.15"
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
@@ -42,7 +42,7 @@ license = "MIT"
 
 # The lowest versions that build: ci.yml checks them (`minimal-versions`)
 [workspace.dependencies]
-migrant_lib = { path = "migrant_lib", version = "1.0.0-rc.14" }
+migrant_lib = { path = "migrant_lib", version = "1.0.0-rc.15" }
 
 # cli-only
 clap = "4.6"
