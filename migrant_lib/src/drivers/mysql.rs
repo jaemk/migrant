@@ -6,7 +6,10 @@ use std::path::Path;
 
 use mysql::{prelude::Queryable, Conn};
 
-use super::{lock_digest, poll, render, sql, AppliedRecord, TableSetup, TableState, DEFAULT_TABLE};
+use super::{
+    lock_digest, poll, render, sql, AppliedRecord, SessionScope, TableSetup, TableState,
+    DEFAULT_TABLE,
+};
 use crate::errors::*;
 use crate::macros::bail;
 
@@ -247,17 +250,19 @@ impl MySqlConn {
     }
 
     /// The default database, which a migration can change with `use`
-    pub(crate) fn schema_scope(&mut self) -> Result<Option<String>> {
+    pub(crate) fn session_scope(&mut self) -> Result<Option<SessionScope>> {
         let database: Option<Option<String>> =
             self.conn.query_first("select database()").driver()?;
-        Ok(database.flatten())
+        Ok(database
+            .flatten()
+            .map(|schema| SessionScope { schema, role: None }))
     }
 
     /// Restore the default database, and autocommit unless a transaction is open,
     /// which that would commit
-    pub(crate) fn restore_schema_scope(&mut self, scope: &str) -> Result<()> {
-        if self.schema_scope()?.as_deref() != Some(scope) {
-            let database = scope.replace('`', "``");
+    pub(crate) fn restore_session_scope(&mut self, scope: &SessionScope) -> Result<()> {
+        if self.session_scope()?.as_ref() != Some(scope) {
+            let database = scope.schema.replace('`', "``");
             self.conn.query_drop(format!("use `{database}`")).driver()?;
         }
         if self.in_transaction {

@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use log::{debug, info, warn};
 
-use crate::drivers::{self, AppliedRecord, DbConnection, TableSetup, TableState};
+use crate::drivers::{self, AppliedRecord, DbConnection, SessionScope, TableSetup, TableState};
 use crate::errors::*;
 use crate::macros::{bail, err};
 use crate::migratable::{validate_migrations, Migratable};
@@ -282,27 +282,27 @@ impl Config {
         self.conn.start_run(timeout)
     }
 
-    /// Where the session looks up an unqualified table name, which a migration
-    /// can change for the rest of the session. `None` on sqlite.
-    pub(crate) fn schema_scope(&self) -> Result<Option<String>> {
-        self.with_conn(|conn| conn.schema_scope())
+    /// What a migration can change for the rest of the session, and is restored
+    /// after it. `None` on sqlite.
+    pub(crate) fn session_scope(&self) -> Result<Option<SessionScope>> {
+        self.with_conn(|conn| conn.session_scope())
     }
 
-    /// Set it back to what [`schema_scope`](Self::schema_scope) returned
-    pub(crate) fn restore_schema_scope(&self, scope: Option<&str>) -> Result<()> {
+    /// Set it back to what [`session_scope`](Self::session_scope) returned
+    pub(crate) fn restore_session_scope(&self, scope: Option<&SessionScope>) -> Result<()> {
         match scope {
-            Some(scope) => self.with_conn(|conn| conn.restore_schema_scope(scope)),
+            Some(scope) => self.with_conn(|conn| conn.restore_session_scope(scope)),
             None => Ok(()),
         }
     }
 
     /// Roll back what a failed migration left open, and set the session's scope back
-    /// to what [`schema_scope`](Self::schema_scope) returned, if the connection
+    /// to what [`session_scope`](Self::session_scope) returned, if the connection
     /// survived the failure
-    pub(crate) fn recover_session(&self, scope: Option<&str>) {
+    pub(crate) fn recover_session(&self, scope: Option<&SessionScope>) {
         self.rollback_transaction();
         if let Some(scope) = scope {
-            self.with_open_conn(|conn| conn.restore_schema_scope(scope));
+            self.with_open_conn(|conn| conn.restore_session_scope(scope));
         }
     }
 

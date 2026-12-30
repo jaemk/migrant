@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use rusqlite::Connection;
 
-use super::{render, sql, AppliedRecord, TableSetup, TableState, DEFAULT_TABLE};
+use super::{render, sql, AppliedRecord, SessionScope, TableSetup, TableState, DEFAULT_TABLE};
 use crate::errors::*;
 use crate::macros::{bail, err};
 
@@ -196,12 +196,12 @@ impl SqliteConn {
     }
 
     /// Sqlite has no setting that decides where an unqualified table name is
-    /// looked up
-    pub(crate) fn schema_scope(&self) -> Result<Option<String>> {
+    /// looked up, and no roles
+    pub(crate) fn session_scope(&self) -> Result<Option<SessionScope>> {
         Ok(None)
     }
 
-    pub(crate) fn restore_schema_scope(&self, _scope: &str) -> Result<()> {
+    pub(crate) fn restore_session_scope(&self, _scope: &SessionScope) -> Result<()> {
         Ok(())
     }
 

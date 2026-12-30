@@ -1,5 +1,17 @@
 # Changelog
 
+## [Unreleased]
+### Added
+- A hint for `sslrootcert` or `ssl-ca` in `database_params`, which names `ssl_cert_file`
+
+### Fixed
+- An `ssl_cert_file` with several certificates works with postgres, and a postgres migration can
+  `set role`. See the migrant_lib changelog
+- `apply --dry-run --sql` ends a last statement that is followed by a comment ending in `;`, and resets
+  the role after a postgres migration with a `set role`
+- `tui` runs nothing when the migrations have changed since it asked, e.g. when another process applied
+  one. It could revert a migration other than the one it named
+
 ## [1.0.0-rc.14]
 ### Changed
 - Update `migrant_lib` to 1.0.0-rc.14. See the migrant_lib changelog

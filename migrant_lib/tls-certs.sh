@@ -1,6 +1,7 @@
 #!/bin/bash
 # Write a throwaway CA (ca.crt) and a server certificate valid for `localhost`
 # only, not `127.0.0.1` (server.crt, server.key), for the TLS test servers.
+# bundle.crt is for the clients: another CA, then this one.
 #
 # Usage: tls-certs.sh <cert-dir>
 set -euo pipefail
@@ -8,10 +9,16 @@ set -euo pipefail
 DIR="$1"
 mkdir -p "$DIR"
 
-openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=migrant-test-ca" \
-    -addext "basicConstraints=critical,CA:TRUE" \
-    -addext "keyUsage=critical,keyCertSign,cRLSign" \
-    -keyout "$DIR/ca.key" -out "$DIR/ca.crt" 2>/dev/null
+make_ca() { # <name>
+    openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=migrant-test-$1" \
+        -addext "basicConstraints=critical,CA:TRUE" \
+        -addext "keyUsage=critical,keyCertSign,cRLSign" \
+        -keyout "$DIR/$1.key" -out "$DIR/$1.crt" 2>/dev/null
+}
+make_ca ca
+make_ca other-ca
+cat "$DIR/other-ca.crt" "$DIR/ca.crt" > "$DIR/bundle.crt"
+
 openssl req -newkey rsa:2048 -nodes -subj "/CN=localhost" \
     -keyout "$DIR/server.key" -out "$DIR/server.csr" 2>/dev/null
 printf '%s\n' \

@@ -49,6 +49,18 @@ pub fn run(config: &Config) -> super::Result<()> {
 struct Job {
     direction: Direction,
     extent: Extent,
+    /// The migrations that it was confirmed to run
+    confirmed: Option<Vec<String>>,
+}
+
+impl Job {
+    fn new(direction: Direction, extent: Extent) -> Self {
+        Self {
+            direction,
+            extent,
+            confirmed: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -153,32 +165,19 @@ impl App {
             }
             KeyCode::PageDown => self.detail_scroll = self.detail_scroll.saturating_add(5),
             KeyCode::PageUp => self.detail_scroll = self.detail_scroll.saturating_sub(5),
-            KeyCode::Char('u') => self.start(Job {
-                direction: Direction::Up,
-                extent: Extent::One,
-            }),
-            KeyCode::Char('d') => self.ask(Job {
-                direction: Direction::Down,
-                extent: Extent::One,
-            }),
-            KeyCode::Char('a') => self.ask(Job {
-                direction: Direction::Up,
-                extent: Extent::All,
-            }),
-            KeyCode::Char('D') => self.ask(Job {
-                direction: Direction::Down,
-                extent: Extent::All,
-            }),
+            KeyCode::Char('u') => self.start(Job::new(Direction::Up, Extent::One)),
+            KeyCode::Char('d') => self.ask(Job::new(Direction::Down, Extent::One)),
+            KeyCode::Char('a') => self.ask(Job::new(Direction::Up, Extent::All)),
+            KeyCode::Char('D') => self.ask(Job::new(Direction::Down, Extent::All)),
             KeyCode::Char('t') => {
                 if let Some(selected) = self.selected() {
-                    self.ask(Job {
-                        direction: if selected.applied() {
-                            Direction::Down
-                        } else {
-                            Direction::Up
-                        },
-                        extent: Extent::To(selected.tag().to_string()),
-                    });
+                    let direction = if selected.applied() {
+                        Direction::Down
+                    } else {
+                        Direction::Up
+                    };
+                    let extent = Extent::To(selected.tag().to_string());
+                    self.ask(Job::new(direction, extent));
                 }
             }
             KeyCode::Char('r') => self.refresh("Refreshed"),
@@ -231,7 +230,7 @@ impl App {
     }
 
     /// Ask to confirm `job`, saying what it would run
-    fn ask(&mut self, job: Job) {
+    fn ask(&mut self, mut job: Job) {
         let plan = match self.migrator(&job).plan() {
             Ok(plan) => plan,
             Err(e) => {
@@ -251,6 +250,7 @@ impl App {
             1 => format!("{} `{}`? [y/N]", verb, last),
             n => format!("{} {} migrations, through `{}`? [y/N]", verb, n, last),
         };
+        job.confirmed = Some(plan.tags().to_vec());
         self.confirm = Some(job);
     }
 
@@ -269,7 +269,15 @@ impl App {
         let Some(job) = self.job.take() else {
             return true;
         };
-        let result = self.migrator(&job).apply();
+        let migrator = self.migrator(&job);
+        // The question can have been open for a while.
+        if let Some(confirmed) = &job.confirmed {
+            if migrator.plan().is_ok_and(|plan| plan.tags() != confirmed) {
+                self.refresh("Nothing was run, because the migrations have changed meanwhile");
+                return false;
+            }
+        }
+        let result = migrator.apply();
         let succeeded = result.is_ok();
         let message = match result {
             Ok(report) if report.is_empty() => nothing_to_do(job.direction).to_string(),
@@ -766,6 +774,26 @@ mod tests {
         press(&mut app, KeyCode::Char('y'));
         assert_eq!("Reverted 1 migration", app.message);
         assert_eq!(1, applied_count(&app));
+    }
+
+    // TUI-3
+    #[test]
+    fn a_confirmed_run_is_not_made_once_it_would_run_others() {
+        let mut app = test_app();
+        press(&mut app, KeyCode::Char('u'));
+        app.handle_key(key(KeyCode::Char('d')));
+        assert_eq!("Revert `create-users`? [y/N]", app.message);
+        Migrator::with_config(&app.config).apply().unwrap();
+        app.handle_key(key(KeyCode::Char('y')));
+        assert!(!app.run_job());
+        assert!(
+            app.message.starts_with("Nothing was run"),
+            "{}",
+            app.message
+        );
+        assert_eq!(2, applied_count(&app));
+        press(&mut app, KeyCode::Char('d'));
+        assert_eq!("Revert `create-posts`? [y/N]", app.message);
     }
 
     /// An app for a settings file in a new directory, with one migration

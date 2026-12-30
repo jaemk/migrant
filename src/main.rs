@@ -131,6 +131,12 @@ fn hint(err: &migrant_lib::Error) -> Option<String> {
              nothing else migrates the database at the same time",
         ),
         Error::Config(message)
+            if message.contains("unknown option `sslrootcert`")
+                || message.contains("Unknown URL parameter `ssl-ca'") =>
+        {
+            Some("set `ssl_cert_file` in the settings file in place of this parameter")
+        }
+        Error::Config(message)
             if message.contains("unknown option") || message.contains("Unknown URL parameter") =>
         {
             Some(

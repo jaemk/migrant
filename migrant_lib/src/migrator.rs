@@ -10,7 +10,7 @@ use log::{info, warn};
 
 use crate::config::Config;
 use crate::connection::ConnConfig;
-use crate::drivers::TableState;
+use crate::drivers::{SessionScope, TableState};
 use crate::errors::*;
 use crate::macros::{bail, err};
 use crate::migratable::{BoxError, Migratable};
@@ -1499,7 +1499,7 @@ impl Migrator {
         let scope = if self.fake {
             None
         } else {
-            config.schema_scope()?
+            config.session_scope()?
         };
         let Some(transaction) = self.begin_step(config, next)? else {
             return Ok(Step::Stale);
@@ -1532,12 +1532,12 @@ impl Migrator {
         // it open on the connection this `Config` shares with its clones.
         let applied = panic::catch_unwind(AssertUnwindSafe(|| {
             announce();
-            self.apply_and_record(config, next, &record, transaction, scope.as_deref())
+            self.apply_and_record(config, next, &record, transaction, scope.as_ref())
         }));
         let applied = match applied {
             Ok(applied) => applied,
             Err(payload) => {
-                config.recover_session(scope.as_deref());
+                config.recover_session(scope.as_ref());
                 panic::resume_unwind(payload)
             }
         };
@@ -1550,7 +1550,7 @@ impl Migrator {
             Err(source) => {
                 // Also ends a transaction a migration opened itself. This keeps
                 // the session, and the advisory lock it holds.
-                config.recover_session(scope.as_deref());
+                config.recover_session(scope.as_ref());
                 let msg = message(source.as_ref());
                 match self.force {
                     ForceMode::Off => Err(Error::MigrationFailed {
@@ -1612,14 +1612,14 @@ impl Migrator {
     /// Apply the migration in the current direction and write its bookkeeping
     /// row, then commit the `transaction` the caller opened for both, if any (the
     /// id from [`Config::begin_transaction`]). `scope` is what
-    /// [`Config::schema_scope`] was before. On an error the caller rolls back.
+    /// [`Config::session_scope`] was before. On an error the caller rolls back.
     fn apply_and_record(
         &self,
         config: &Config,
         next: &dyn Migratable,
         record: &Record<'_>,
         transaction: Option<Option<i64>>,
-        scope: Option<&str>,
+        scope: Option<&SessionScope>,
     ) -> std::result::Result<(), BoxError> {
         let conn = ConnConfig::new(config, record.tag, self.direction);
         match self.direction {
@@ -1644,7 +1644,7 @@ impl Migrator {
             )
             .into());
         }
-        config.restore_schema_scope(scope)?;
+        config.restore_session_scope(scope)?;
         self.write_record(config, record)?;
         if transaction.is_some() {
             config.commit_transaction()?;

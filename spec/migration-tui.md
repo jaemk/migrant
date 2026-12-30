@@ -18,7 +18,8 @@ migrations the message names `migrant new`.
 Apply controls: `u` applies the next up migration, `d` applies the next down migration,
 `a` applies all up, `D` applies all down. `t` runs to the selected migration (MIGRATOR-11): up
 through it when it is not applied, down to it when it is. All but `u` first show the number
-of migrations and the last one, from `Migrator::plan`, and run only if the next key is `y`. Keys
+of migrations and the last one, from `Migrator::plan`, and run only if the next key is `y`. If the
+run would then be of other migrations, e.g. since another process applied one, it is not made. Keys
 pressed during a run are dropped, except the ones of TUI-4 that exit.
 
 ## TUI-4

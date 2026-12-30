@@ -227,11 +227,15 @@ fn connect_tls(
         postgres_native_tls::set_postgresql_alpn(&mut builder);
     }
     if let Some(pem) = root_cert {
-        let cert = native_tls::Certificate::from_pem(pem)
+        let certs = native_tls::Certificate::stack_from_pem(pem)
             .map_err(|e| err!(Config, "Invalid ssl_cert_file (expected PEM): {}", e))?;
-        builder
-            .add_root_certificate(cert)
-            .disable_built_in_roots(true);
+        if certs.is_empty() {
+            bail!(Config, "ssl_cert_file contains no PEM certificates")
+        }
+        for cert in certs {
+            builder.add_root_certificate(cert);
+        }
+        builder.disable_built_in_roots(true);
     }
     match verify {
         Verify::Nothing => {
@@ -569,5 +573,18 @@ mod tests {
         };
         assert!(err.is_config(), "{err:?}");
         assert!(err.to_string().contains("ssl_cert_file"), "{err}");
+    }
+
+    #[cfg(any(feature = "postgres-native-tls", feature = "postgres-rustls"))]
+    #[test]
+    fn a_root_cert_without_certificates_is_a_config_error() {
+        let config: postgres::Config = "postgres://u:p@localhost:1/db".parse().unwrap();
+        for pem in ["", "not a certificate"] {
+            let Err(err) = connect_tls(&config, Verify::Full, Some(pem.as_bytes())) else {
+                panic!("connected with {pem:?}");
+            };
+            assert!(err.is_config(), "{err:?}");
+            assert!(err.to_string().contains("no PEM certificates"), "{err}");
+        }
     }
 }
