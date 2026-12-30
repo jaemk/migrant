@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.0-rc.15]
 ### Changed
 - `native-tls` is at least 0.2.16
 
