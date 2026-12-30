@@ -9,7 +9,9 @@ use log::warn;
 use postgres::error::ErrorPosition;
 use postgres::Client;
 
-use super::{lock_digest, render, sql, AppliedRecord, TableSetup, TableState, DEFAULT_TABLE};
+use super::{
+    lock_digest, render, sql, AppliedRecord, SessionScope, TableSetup, TableState, DEFAULT_TABLE,
+};
 use crate::errors::*;
 use crate::macros::bail;
 
@@ -285,21 +287,28 @@ impl PgConn {
             })
     }
 
-    /// The session's `search_path`, which a migration can change
-    pub(crate) fn schema_scope(&mut self) -> Result<Option<String>> {
-        self.client
-            .query_one("select current_setting('search_path')", &[])
-            .driver()?
-            .try_get(0)
-            .driver()
+    /// The session's `search_path` and role, which a migration can change
+    pub(crate) fn session_scope(&mut self) -> Result<Option<SessionScope>> {
+        let row = self
+            .client
+            .query_one(
+                "select current_setting('search_path'), current_setting('role')",
+                &[],
+            )
+            .driver()?;
+        Ok(Some(SessionScope {
+            schema: row.try_get(0).driver()?,
+            role: row.try_get(1).driver()?,
+        }))
     }
 
-    pub(crate) fn restore_schema_scope(&mut self, scope: &str) -> Result<()> {
+    pub(crate) fn restore_session_scope(&mut self, scope: &SessionScope) -> Result<()> {
         self.client
             .execute(
-                "select set_config('search_path', $1, false) \
-                 where current_setting('search_path') <> $1",
-                &[&scope],
+                "select set_config(name, value, false) \
+                 from (values ('role', $1::text), ('search_path', $2::text)) as scope (name, value) \
+                 where current_setting(name) <> value",
+                &[&scope.role, &scope.schema],
             )
             .driver()?;
         Ok(())

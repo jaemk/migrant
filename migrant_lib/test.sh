@@ -92,7 +92,7 @@ until docker exec "$MARIADB_CONTAINER" mariadb-admin ping --protocol=tcp -h127.0
 wait "$pg_tls_start"
 wait "$mysql_tls_start"
 
-export TLS_TEST_CA="$TLS_DIR/ca.crt"
+export TLS_TEST_CA="$TLS_DIR/bundle.crt"
 export POSTGRES_TLS_TEST_CONN_STR="postgres://migrant:pass@localhost:$PG_TLS_PORT/migrant_test"
 export MYSQL_TLS_TEST_CONN_STR="mysql://root:rootpass@localhost:$MYSQL_TLS_PORT/migrant_test"
 export POSTGRES_TEST_CONN_STR="postgres://migrant:pass@localhost:$PG_PORT/migrant_test"

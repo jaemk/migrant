@@ -186,12 +186,14 @@ Coverage: `repair_accepts_changes_and_forgets_deleted_migrations`.
 `migrant apply --dry-run --sql` prints the SQL that the run would execute in place of the list of
 migrations, in order, as a script for the database's client. Each migration starts with a comment
 naming it, has its last statement ended with `;`, and is between `begin;` (`start transaction;` on
-MySQL) and `commit;` if the run would wrap it in a transaction. On Postgres, `reset search_path;`
-follows one that mentions it, and on MySQL, a `use` of the configured database follows one that has a
+MySQL) and `commit;` if the run would wrap it in a transaction. A comment that ends in `;` doesn't end
+the statement before it. On Postgres, `reset search_path;` follows one that mentions it and `reset role;`
+one that may set the role, and on MySQL, a `use` of the configured database follows one that has a
 `use`, since a run restores them (TXN-10). The script doesn't have migrant's own statements, so running it does
 not record the migrations. With nothing to run it is only a comment. `--sql` without `--dry-run`, or
 with `--format`, is a usage error. Coverage: `apply_dry_run_sql_prints_a_script`,
-`scripts_end_their_last_statement`, `use_statements_are_found`, and `tests/server_dbs.rs`.
+`scripts_end_their_last_statement`, `use_statements_are_found`, `role_changes_are_found`, and
+`tests/server_dbs.rs`.
 
 ## CLIMIG-20
 
@@ -222,10 +224,10 @@ error saying how to resolve it, and naming the flag that opts out. So do a datab
 that can't run in a transaction, naming the `-- migrant:no-transaction` directive, and one for a
 database that doesn't exist, a server that can't be reached or is still starting, a user it rejects,
 a mysql migration that failed after its first statement, a `delimiter` line, a mysql cluster that
-prohibits the lock, or the URL of a connection pooler or for another client
-(`sql_that_needs_no_transaction_has_a_hint`, `database_errors_have_hints`, and
-`a_server_that_is_not_up_has_a_hint` and `a_url_for_another_client_has_a_hint` in
-`tests/server_dbs.rs`).
+prohibits the lock, the URL of a connection pooler or for another client, or a root certificate in
+`database_params` (`sql_that_needs_no_transaction_has_a_hint`, `database_errors_have_hints`, and
+`a_server_that_is_not_up_has_a_hint`, `a_url_for_another_client_has_a_hint`, and
+`a_root_certificate_among_the_parameters_has_a_hint` in `tests/server_dbs.rs`).
 
 Coverage: `tests/migrant.rs` (kitchen_sink, new_rejects_invalid_tag,
 apply_fake_records_without_running, force_modes_through_the_cli, status_reports_text_and_json),

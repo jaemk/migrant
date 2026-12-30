@@ -62,8 +62,8 @@ or the server rejects the user with SQLSTATE 28000 (a `pg_hba.conf` rule), it co
 without TLS. An absent `sslmode` acts as `verify-full` with `ssl_cert_file` set, otherwise as
 `prefer`, or as `disable` when no TLS backend is compiled in. `require` verifies nothing, or the
 chain when `ssl_cert_file` is set. `verify-ca` verifies the chain and `verify-full` the chain
-and the hostname. The chain is checked against `ssl_cert_file` when set (and only it), otherwise
-the system roots. Any other value is `Error::Config`. TLS comes from the `postgres-native-tls`
+and the hostname. The chain is checked against `ssl_cert_file` when set (all its certificates, and only
+them), otherwise the system roots. Any other value is `Error::Config`. TLS comes from the `postgres-native-tls`
 or `postgres-rustls` feature (rustls when both are enabled); the `postgres` feature alone
 returns `Error::FeatureRequired` for a TLS `sslmode`. `Config::setup` returns settings and
 feature errors unchanged rather than as a connection failure. `sslnegotiation=direct` is

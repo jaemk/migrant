@@ -158,7 +158,7 @@ jobs:
       MYSQL_TEST_CONN_STR: mysql://migrant:pass@localhost:3306/migrant_test
       POSTGRES_TLS_TEST_CONN_STR: postgres://migrant:pass@localhost:5433/migrant_test
       MYSQL_TLS_TEST_CONN_STR: mysql://root:rootpass@localhost:3308/migrant_test
-      TLS_TEST_CA: /tmp/tls/ca.crt
+      TLS_TEST_CA: /tmp/tls/bundle.crt
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable

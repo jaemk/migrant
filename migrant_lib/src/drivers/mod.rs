@@ -250,6 +250,17 @@ pub(crate) enum TableSetup {
     Current,
 }
 
+/// What a migration can change for the rest of the session, and the migrator
+/// restores for the bookkeeping row and the migrations after it
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SessionScope {
+    /// Where unqualified table names are looked up: the `search_path` on
+    /// postgres, and the default database on mysql
+    pub(crate) schema: String,
+    /// The role of a `set role` on postgres, or `none`. `None` on mysql.
+    pub(crate) role: Option<String>,
+}
+
 /// One row of the `__migrant_migrations` bookkeeping table, in recorded
 /// application order.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -488,15 +499,15 @@ impl DbConnection {
         dispatch!(self, c => c.execute_batch(sql))
     }
 
-    /// Where the session looks up an unqualified table name: the `search_path`
-    /// on postgres, and the default database on mysql
-    pub(crate) fn schema_scope(&mut self) -> Result<Option<String>> {
-        dispatch!(self, c => c.schema_scope())
+    /// The parts of the session that decide which table a name means and who
+    /// uses it. `None` on sqlite, which has neither.
+    pub(crate) fn session_scope(&mut self) -> Result<Option<SessionScope>> {
+        dispatch!(self, c => c.session_scope())
     }
 
-    /// Set it back to what [`schema_scope`](Self::schema_scope) returned
-    pub(crate) fn restore_schema_scope(&mut self, scope: &str) -> Result<()> {
-        dispatch!(self, c => c.restore_schema_scope(scope))
+    /// Set them back to what [`session_scope`](Self::session_scope) returned
+    pub(crate) fn restore_session_scope(&mut self, scope: &SessionScope) -> Result<()> {
+        dispatch!(self, c => c.restore_session_scope(scope))
     }
 
     /// Begin a transaction on this connection, on sqlite holding the write lock

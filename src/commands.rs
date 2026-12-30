@@ -415,8 +415,13 @@ pub fn print_plan_sql(config: &Config, plan: &Run) -> Result<()> {
         out!("{}", script(&sql, begin));
         // As a run restores it, for the migrations that follow.
         match config.database_type() {
-            DbKind::Postgres if sql.to_ascii_lowercase().contains("search_path") => {
-                outln!("reset search_path;");
+            DbKind::Postgres => {
+                if sql.to_ascii_lowercase().contains("search_path") {
+                    outln!("reset search_path;");
+                }
+                if may_change_role(&sql) {
+                    outln!("reset role;");
+                }
             }
             DbKind::MySql if may_change_database(&sql) => {
                 let name = config.settings().database_name().unwrap_or_default();
@@ -426,6 +431,18 @@ pub fn print_plan_sql(config: &Config, plan: &Run) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Whether `sql` has a `set role`, also with `local` or `session`, or as a call of `set_config`
+fn may_change_role(sql: &str) -> bool {
+    let sql = sql.to_ascii_lowercase();
+    let words: Vec<&str> = sql
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .filter(|word| !word.is_empty())
+        .collect();
+    words
+        .windows(2)
+        .any(|pair| matches!(pair, ["set" | "local" | "session" | "set_config", "role"]))
 }
 
 /// Whether a statement, or any other line, of `sql` starts with `use`
@@ -449,10 +466,12 @@ fn script(sql: &str, begin: Option<&str>) -> String {
         .rev()
         .map(str::trim)
         .find(|line| !line.is_empty() && !line.starts_with("--"));
-    // Only a comment has nothing to end, and one can follow the `;`.
+    // Only a comment has nothing to end. One can also follow the `;`, or end with one. Where a
+    // string looks like a comment there is a second `;`, which the clients ignore.
     let ended = last.is_none_or(|line| {
-        let code = line.rsplit_once("--").map_or(line, |(code, _)| code);
-        line.ends_with(';') || code.trim_end().ends_with(';')
+        let code = line.split('#').next().unwrap_or_default();
+        let code = code.split("--").next().unwrap_or_default();
+        code.trim_end().ends_with(';')
     });
     let end = if ended { "" } else { "\n;" };
     match begin {
@@ -1184,9 +1203,27 @@ mod tests {
             ),
             ("select 1;\n\n-- done", None, "select 1;\n\n-- done\n"),
             ("select 1; -- done", None, "select 1; -- done\n"),
+            ("select 1; -- a -- b", None, "select 1; -- a -- b\n"),
+            ("select 1 -- done;", None, "select 1 -- done;\n;\n"),
+            ("select 1 # done;", None, "select 1 # done;\n;\n"),
+            ("select '--';", None, "select '--';\n;\n"),
             ("-- nothing", None, "-- nothing\n"),
         ] {
             assert_eq!(script(sql, begin), expected, "{sql:?}");
+        }
+    }
+
+    #[test]
+    fn role_changes_are_found() {
+        for (sql, expected) in [
+            ("set role app;", true),
+            ("select 1;\nSET LOCAL\n  ROLE \"app\";", true),
+            ("set session role = app;", true),
+            ("select pg_catalog.set_config('role', 'app', false);", true),
+            ("create role app; alter role app login;", false),
+            ("update users set role_id = 1;", false),
+        ] {
+            assert_eq!(may_change_role(sql), expected, "{sql:?}");
         }
     }
 

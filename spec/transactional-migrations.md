@@ -76,9 +76,10 @@ migration: `MigrationFailed` with its tag, and `force` modes apply to it.
 ## TXN-10
 
 A migration can change where its session looks up unqualified table names: the `search_path` on
-Postgres, as the output of `pg_dump` does, or the default database (`use`) on MySQL. The migrator
-restores it after each migration, before writing the bookkeeping row, and after a rollback. Other
-session settings stay as the migration left them. Coverage: `server_dbs.rs`
+Postgres, as the output of `pg_dump` does, or the default database (`use`) on MySQL. On Postgres it
+can also change its role (`set role`), to one that has no rights to the bookkeeping table. The
+migrator restores them after each migration, before writing the bookkeeping row, and after a
+rollback. Other session settings stay as the migration left them. Coverage: `server_dbs.rs`
 `assert_session_scope_is_restored`.
 
 ## TXN-11

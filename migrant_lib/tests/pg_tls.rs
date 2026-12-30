@@ -1,7 +1,7 @@
 //! Postgres `sslmode` handling against a TLS server whose certificate is
-//! signed by a throwaway CA and valid for `localhost` only. Needs
-//! `POSTGRES_TLS_TEST_CONN_STR` and `TLS_TEST_CA`; `test.sh` starts
-//! the server with `tls-postgres.sh`.
+//! signed by a throwaway CA, the second in `TLS_TEST_CA`, and valid for
+//! `localhost` only. Needs `POSTGRES_TLS_TEST_CONN_STR` and `TLS_TEST_CA`;
+//! `test.sh` starts the server with `tls-postgres.sh`.
 #![cfg(feature = "postgres")]
 
 #[cfg(not(any(feature = "postgres-native-tls", feature = "postgres-rustls")))]

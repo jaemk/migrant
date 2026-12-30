@@ -109,9 +109,12 @@ See [the apply flags](cli.md).
 
 The migrations of a run share a connection, so what one sets for the session, e.g.
 `set statement_timeout`, applies to the ones after it. The exceptions are
-PostgreSQL's `search_path`, and MySQL's default database (`use`) and `autocommit`,
-which are restored after each migration. On PostgreSQL, `set local lock_timeout = '5s'`
-ends with the migration's transaction.
+PostgreSQL's `search_path` and role (`set role`), and MySQL's default database (`use`)
+and `autocommit`, which are restored after each migration. On PostgreSQL,
+`set local lock_timeout = '5s'` ends with the migration's transaction.
+
+The record of a migration is written with the restored role, so a role that owns the
+application's tables needs no rights to migrant's.
 
 ## Interaction with locking
 

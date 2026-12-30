@@ -145,6 +145,32 @@ fn a_url_for_another_client_has_a_hint() {
     }
 }
 
+// CLIMIG-7: only a `database_url` can have the clients' own parameter for it.
+#[test]
+fn a_root_certificate_among_the_parameters_has_a_hint() {
+    for (kind, parameter) in [
+        #[cfg(any(feature = "postgres", feature = "postgres-rustls"))]
+        ("postgres", "sslrootcert"),
+        #[cfg(any(feature = "mysql", feature = "mysql-rustls"))]
+        ("mysql", "ssl-ca"),
+    ] {
+        let dir = tempfile::tempdir().expect("create tempdir");
+        let settings = format!(
+            "database_type = \"{kind}\"\ndatabase_name = \"app\"\ndatabase_user = \"me\"\n\
+             database_host = \"127.0.0.1\"\ndatabase_port = 1\n\
+             [database_params]\n{parameter} = \"ca.pem\"\n"
+        );
+        std::fs::write(dir.path().join("Migrant.toml"), settings).expect("write Migrant.toml");
+        Command::cargo_bin("migrant")
+            .expect("binary built")
+            .current_dir(dir.path())
+            .arg("status")
+            .assert()
+            .code(1)
+            .stderr(contains(parameter).and(contains("hint: set `ssl_cert_file`")));
+    }
+}
+
 // SELFUP-1: here since CI builds the binary for these tests without `update`.
 #[cfg(not(feature = "update"))]
 #[test]
@@ -266,8 +292,8 @@ fn end_to_end(kind: &str, url: &str, failure: &[&str]) {
     let (begin, change, restore) = match kind {
         "postgres" => (
             "begin;",
-            "select pg_catalog.set_config('search_path', '', false);",
-            "reset search_path;\n".to_owned(),
+            "set role pg_monitor; select pg_catalog.set_config('search_path', '', false);",
+            "reset search_path;\nreset role;\n".to_owned(),
         ),
         _ => (
             "start transaction;",

@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+### Changed
+- `native-tls` is at least 0.2.16
+
+### Fixed
+- `postgres-native-tls` trusts every certificate in an `ssl_cert_file`. It only read the first, so a
+  bundle, e.g. the one of AWS RDS, could fail to verify the server
+- The role is restored after a postgres migration with a `set role`, as the `search_path` is. The
+  migration failed if that role had no rights to the migrations table, and the ones after it ran as
+  that role
+
 ## [1.0.0-rc.14]
 ### Changed
 - `DbKind` parses in any case, as `Direction` and `ForceMode` do
