@@ -1,5 +1,30 @@
 # Changelog
 
+## [1.0.0]
+The first stable release. The latest one before it was 0.14.0, and this is an overview of what is new
+  since. The entries of the release candidates and of 0.15.0, which was not published, have the details.
+
+[Upgrading to 1.0](https://jaemk.github.io/migrant/guide/upgrading.html) has what to change when coming
+  from 0.x or from a release candidate.
+
+### Added
+- `status`, `tui`, `check`, and `repair`
+- Repeatable migrations, which run again when their SQL changes
+- `--dry-run` for `apply` and `redo`, and `--format json` for scripts
+- `--step N` for `apply` and `redo`
+- A `-- migrant:no-transaction` directive for SQL that can't run in a transaction
+- Binaries for Linux and macOS on aarch64 and for Windows, and a Docker image for arm64
+
+### Changed
+- A migration and its record are applied in one transaction
+- Runs on postgres and mysql take a lock, so that concurrent ones take turns
+- `apply` applies every pending migration
+- A run fails before it applies anything when an applied migration has changed or is missing, or a
+  pending one is out of order
+- Update `migrant_lib` to 1.0.0. See the migrant_lib changelog
+- Update the dependencies that the release binaries and the Docker image are built with. There are no
+  other changes since 1.0.0-rc.15
+
 ## [1.0.0-rc.15]
 ### Added
 - A hint for `sslrootcert` or `ssl-ca` in `database_params`, which names `ssl_cert_file`

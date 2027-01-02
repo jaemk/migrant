@@ -68,7 +68,6 @@ Remember to update the changelog!
 - Tags must match the corresponding `Cargo.toml` version; tag `lib-v*` first when both change
 - The README, `migrant_lib/src/lib.rs` (then run its `readme.sh`), `docs/landing/index.html`,
   `docker/Dockerfile`, and `install.md`, `library.md`, `recipes.md`, and `upgrading.md` in `docs/src/`
-  name the release candidate to install. Update them with the version, which `docs/check.py` checks,
-  and for 1.0.0 remove the `--version` options and the notes about 0.x
+  name the version to install. Update them with the version, which `docs/check.py` checks
 - The notes of the GitHub release are the entries of both changelogs for the version. Print them with
   `python3 .github/release_notes.py <version>`
