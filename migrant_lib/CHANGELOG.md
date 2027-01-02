@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.0.0]
+The first stable release. The latest one before it was 0.34.0, and this is an overview of what is new
+  since. The entries of the release candidates and of 0.35.0, which was not published, have the details.
+  There are no changes since 1.0.0-rc.15.
+
+[Upgrading to 1.0](https://jaemk.github.io/migrant/guide/upgrading.html#library) has what to change when
+  coming from 0.x or from a release candidate.
+
+### Added
+- `embed_migrations!`, which embeds a directory of migrations at compile time, with the `embed` feature
+- Repeatable migrations, checksums of applied ones, and `Config::migration_statuses`
+- Function migrations use the connection of the run, and its transaction if built with `in_transaction()`
+- Async variants of the methods that use the database, with the `tokio` feature
+- TLS for mysql, with native-tls or rustls, and rustls in place of native-tls for postgres
+- In-memory sqlite databases
+- `Migrator::on_progress`, and a `Report` of what a run applied
+
+### Changed
+- An `Up` run applies every pending migration, and prints nothing
+- `Error` is an enum with `is_*` predicates
+- The features are `sqlite`, `postgres`, `mysql`, and `all`, without the `d-` prefix
+
 ## [1.0.0-rc.15]
 ### Changed
 - `native-tls` is at least 0.2.16
